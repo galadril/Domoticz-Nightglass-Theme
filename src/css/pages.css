@@ -5,7 +5,7 @@
 /* Widget container — border handled by outer .grid-stack-item-content glass card */
 .dd-widget {
     position: relative;
-    border-radius: 14px !important;
+    border-radius: var(--dz-widget-border-radius) !important;
     color: var(--dz-text) !important;
     overflow: hidden;
 }
@@ -69,7 +69,7 @@
     .dd-forecast-precip,
     .dd-forecast-wind {
         color: var(--dz-text-muted) !important;
-        font-size: 0.82rem;
+        font-size: var(--dz-fs-sm);
     }
     /* Sun/Moon widget */
     .dd-sun-moon {
@@ -192,7 +192,7 @@
         background: var(--dz-surface-2) !important;
         color: var(--dz-text) !important;
         border: 1px solid var(--dz-border) !important;
-        border-radius: 6px !important;
+        border-radius: var(--dz-r-sm) !important;
         padding: 4px 8px;
     }
 
@@ -216,7 +216,7 @@
         background: var(--dz-surface-2) !important;
         color: var(--dz-text) !important;
         border: 1px solid var(--dz-border) !important;
-        border-radius: 6px !important;
+        border-radius: var(--dz-r-sm) !important;
     }
 
         #settingscontent input[type="text"]:focus,
@@ -289,7 +289,7 @@
     }
     /* Credits link */
     .highcharts-credits {
-        fill: var(--dz-text-faint) !important;
+        fill: var(--dz-text-muted) !important;
     }
     /* Plot border */
     .highcharts-plot-border {
@@ -398,15 +398,15 @@
         gap: 10px;
         margin: 0;
         padding: 20px 24px 16px;
-        background: linear-gradient(135deg, rgba(var(--dz-accent-rgb), 0.10), rgba(var(--dz-accent-rgb), 0.03)), var(--dz-surface-2);
-        border: 1px solid rgba(var(--dz-accent-rgb), 0.18);
-        border-radius: 14px;
+        background: var(--dz-surface-2);
+        border: 1px solid var(--dz-border);
+        border-radius: var(--dz-r-xl);
     }
 
         #settingscontent .page-header-small h1::before {
             font-family: "Font Awesome 7 Free", FontAwesome, sans-serif;
             font-weight: 900;
-            font-size: 1.1rem;
+            font-size: var(--dz-fs-lg);
             color: var(--dz-accent);
             opacity: 0.85;
         }
@@ -415,12 +415,12 @@
         #settingscontent .page-header-small h1 i,
         #settingscontent .page-header-small h1 .fa-regular,
         #settingscontent .page-header-small h1 .fa-solid {
-            font-size: 0.85rem !important;
+            font-size: var(--dz-fs-sm) !important;
             vertical-align: middle;
         }
 
         #settingscontent .page-header-small h1 a.norm-link {
-            font-size: 0.85rem;
+            font-size: var(--dz-fs-sm);
             line-height: 1;
         }
 
@@ -451,7 +451,7 @@
 #settingscontent .row-fluid > .span12 {
     background: var(--dz-surface-2) !important;
     border: 1px solid var(--dz-border) !important;
-    border-radius: 14px !important;
+    border-radius: var(--dz-r-xl) !important;
     padding: 0 !important;
     overflow: hidden;
     margin-bottom: 16px;
@@ -463,14 +463,14 @@
 #settingscontent .row-fluid > .span6 > div > h2,
 #settingscontent .row-fluid > .span4 > div > h2,
 #settingscontent .row-fluid > .span12 > div > h2 {
-    font-size: 0.78rem !important;
+    font-size: var(--dz-fs-xs) !important;
     font-weight: 700 !important;
     text-transform: uppercase !important;
     letter-spacing: 0.06em !important;
     color: var(--dz-text-muted) !important;
     background: rgba(var(--dz-overlay-rgb), 0.02) !important;
     border-bottom: 1px solid var(--dz-border) !important;
-    border-radius: 14px 14px 0 0;
+    border-radius: var(--dz-r-xl) var(--dz-r-xl) 0 0;
     padding: 14px 20px !important;
     margin: 0 !important;
     display: flex;
@@ -536,7 +536,7 @@
         background: rgba(var(--dz-overlay-rgb), 0.02) !important;
         border-bottom: 1px solid var(--dz-border) !important;
         color: var(--dz-text-muted) !important;
-        font-size: 0.75rem !important;
+        font-size: var(--dz-fs-xs) !important;
         font-weight: 700 !important;
         text-transform: uppercase;
         letter-spacing: 0.05em;
@@ -554,7 +554,7 @@
 #settingscontent td[align="right"] label,
 #settingscontent td[align="right"] span[data-i18n] {
     color: var(--dz-text-muted) !important;
-    font-size: 0.82rem !important;
+    font-size: var(--dz-fs-sm) !important;
     white-space: nowrap;
 }
 
@@ -565,7 +565,7 @@
 #settingscontent p {
     color: var(--dz-text-soft) !important;
     padding: 8px 20px;
-    font-size: 0.85rem;
+    font-size: var(--dz-fs-sm);
     line-height: 1.5;
 }
 
@@ -580,7 +580,7 @@
     background: var(--dz-surface-3) !important;
     color: var(--dz-text) !important;
     border: 1px solid var(--dz-border-b) !important;
-    border-radius: 8px !important;
+    border-radius: var(--dz-r-md) !important;
     padding: 6px 12px !important;
     font-size: 0.86rem !important;
     transition: border-color 0.2s, box-shadow 0.2s;
@@ -602,7 +602,7 @@
     background: var(--dz-surface-3) !important;
     color: var(--dz-text) !important;
     border: 1px solid var(--dz-border-b) !important;
-    border-radius: 8px !important;
+    border-radius: var(--dz-r-md) !important;
     padding: 6px 12px !important;
     font-size: 0.86rem !important;
     transition: border-color 0.2s;
@@ -641,41 +641,43 @@
 #settingscontent .btn-info {
     background: var(--dz-accent) !important;
     border-color: var(--dz-accent) !important;
-    color: var(--dz-btn-on-color) !important;
-    border-radius: 8px !important;
+    color: var(--dz-on-accent) !important;
+    border-radius: var(--dz-r-md) !important;
     padding: 5px 16px !important;
-    font-size: 0.82rem !important;
+    font-size: var(--dz-fs-sm) !important;
     font-weight: 500;
     transition: background 0.15s;
 }
 
     #settingscontent .btn-info:hover {
         background: var(--dz-accent-hover) !important;
+        color: var(--dz-on-accent-hover) !important;
     }
 
 #settingscontent .btn-danger {
     background: var(--dz-danger) !important;
     border-color: var(--dz-danger) !important;
-    color: var(--dz-btn-on-color) !important;
-    border-radius: 8px !important;
+    color: var(--dz-on-danger) !important;
+    border-radius: var(--dz-r-md) !important;
     padding: 5px 16px !important;
-    font-size: 0.82rem !important;
+    font-size: var(--dz-fs-sm) !important;
     font-weight: 500;
 }
 
     #settingscontent .btn-danger:hover {
         background: var(--dz-danger-hover) !important;
+        color: var(--dz-on-danger-hover) !important;
     }
 
 #settingscontent .btn-primary {
-    border-radius: 8px !important;
+    border-radius: var(--dz-r-md) !important;
     padding: 8px 22px !important;
     font-size: 0.88rem !important;
     font-weight: 600;
 }
 
 #settingscontent .btn-warning {
-    border-radius: 8px !important;
+    border-radius: var(--dz-r-md) !important;
     padding: 8px 22px !important;
     font-size: 0.88rem !important;
     font-weight: 600;
@@ -686,7 +688,7 @@
 #settingscontent .card-header {
     background: rgba(var(--dz-overlay-rgb), 0.02) !important;
     border-bottom: 1px solid var(--dz-border) !important;
-    border-radius: 14px 14px 0 0;
+    border-radius: var(--dz-r-xl) var(--dz-r-xl) 0 0;
     padding: 0 !important;
     margin: 0;
 }
@@ -706,7 +708,7 @@
         }
 
     #settingscontent .card-header h2.mb-0 {
-        font-size: 0.78rem !important;
+        font-size: var(--dz-fs-xs) !important;
         font-weight: 700 !important;
         text-transform: uppercase !important;
         letter-spacing: 0.06em !important;
@@ -723,7 +725,7 @@
 
         #settingscontent .card-header h2.mb-0 i {
             color: var(--dz-text-muted) !important;
-            font-size: 0.75rem;
+            font-size: var(--dz-fs-xs);
             transition: transform 0.25s ease, color 0.2s;
             float: none !important;
             margin-left: auto;
@@ -740,7 +742,7 @@
     #settingscontent .card-body > .norm-link {
         display: inline-block;
         padding: 4px 0;
-        font-size: 0.82rem;
+        font-size: var(--dz-fs-sm);
         color: var(--dz-text-muted);
     }
 
@@ -751,7 +753,7 @@
 #tabnotifications .row-fluid > .span12 {
     background: var(--dz-surface-2) !important;
     border: 1px solid var(--dz-border) !important;
-    border-radius: 14px !important;
+    border-radius: var(--dz-r-xl) !important;
     overflow: hidden;
     margin-bottom: 16px;
 }
@@ -766,7 +768,7 @@
 
 #settingscontent #sunriseset {
     color: var(--dz-text-muted) !important;
-    font-size: 0.85rem;
+    font-size: var(--dz-fs-sm);
     padding: 8px 16px;
     display: block;
     line-height: 1.6;
@@ -778,7 +780,7 @@
 #tabnotifications .card-body > span {
     display: inline-block;
     padding: 4px 0;
-    font-size: 0.82rem;
+    font-size: var(--dz-fs-sm);
     color: var(--dz-text-muted);
 }
 
@@ -788,7 +790,7 @@
 #tabnotifications span[style*="color:red"],
 #tabnotifications span[style*="color: red"] {
     color: var(--dz-danger) !important;
-    font-size: 0.82rem;
+    font-size: var(--dz-fs-sm);
 }
 
 /* FCM / wide input tables — ensure textareas don't overflow */
@@ -801,15 +803,15 @@
 /* Inline help text (font-size:11px/12px spans inside table cells) */
 #settingscontent table.display td div[style*="font-size"],
 #settingscontent table.display td span[style*="font-size"] {
-    color: var(--dz-text-faint) !important;
-    font-size: 0.78rem !important;
+    color: var(--dz-text-muted) !important;
+    font-size: var(--dz-fs-xs) !important;
     margin-top: 4px;
 }
 
 /* File input inside settings */
 #settingscontent table.display input[type="file"] {
     color: var(--dz-text-soft);
-    font-size: 0.82rem;
+    font-size: var(--dz-fs-sm);
     max-width: 100%;
 }
 
@@ -867,7 +869,7 @@
 
 #settingscontent input[type="file"] {
     color: var(--dz-text-soft);
-    font-size: 0.84rem;
+    font-size: var(--dz-fs-sm);
 }
 
 /* ── Inline help text ────────────────────────────────────────── */
@@ -876,8 +878,8 @@
 #settingscontent td span[style*="font-size:12px"],
 #settingscontent td div[style*="font-size:11px"],
 #settingscontent td div[style*="font-size:12px"] {
-    color: var(--dz-text-faint) !important;
-    font-size: 0.78rem !important;
+    color: var(--dz-text-muted) !important;
+    font-size: var(--dz-fs-xs) !important;
 }
 
 /* ── Energy Dashboard specific — wider selects ───────────────── */
@@ -904,12 +906,6 @@
 }
 
 /* Stagger the cards */
-#settingscontent .row-fluid:nth-child(1) > [class^="span"] { animation-delay: 0.05s; }
-#settingscontent .row-fluid:nth-child(2) > [class^="span"] { animation-delay: 0.10s; }
-#settingscontent .row-fluid:nth-child(3) > [class^="span"] { animation-delay: 0.15s; }
-#settingscontent .row-fluid:nth-child(4) > [class^="span"] { animation-delay: 0.20s; }
-#settingscontent .row-fluid:nth-child(5) > [class^="span"] { animation-delay: 0.25s; }
-#settingscontent .row-fluid:nth-child(6) > [class^="span"] { animation-delay: 0.30s; }
 
 /* ── Textarea in settings ────────────────────────────────────── */
 
@@ -955,9 +951,9 @@
         gap: 10px;
         margin: 0;
         padding: 20px 24px 16px;
-        background: linear-gradient(135deg, rgba(var(--dz-accent-rgb), 0.10), rgba(var(--dz-accent-rgb), 0.03)), var(--dz-surface-2);
-        border: 1px solid rgba(var(--dz-accent-rgb), 0.18);
-        border-radius: 14px;
+        background: var(--dz-surface-2);
+        border: 1px solid var(--dz-border);
+        border-radius: var(--dz-r-xl);
         width: 100%;
         box-sizing: border-box;
     }
@@ -976,7 +972,7 @@
         display: inline-flex;
         align-items: center;
         gap: 6px;
-        font-size: 0.82rem !important;
+        font-size: var(--dz-fs-sm) !important;
         padding: 8px 16px !important;
         white-space: nowrap;
     }
@@ -1053,7 +1049,7 @@
     }
 
 .ng-icon-field-note {
-    font-size: 0.72rem;
+    font-size: var(--dz-fs-xs);
     font-style: normal;
     color: var(--dz-text-muted);
 }
@@ -1068,12 +1064,12 @@
     }
 
     .page-header-with-button h1 {
-        font-size: 0.92rem !important;
+        font-size: var(--dz-fs-md) !important;
         padding: 10px 12px 8px !important;
         word-break: break-word !important;
         width: 100% !important;
         box-sizing: border-box !important;
-        border-radius: 10px !important;
+        border-radius: var(--dz-r-md) !important;
         gap: 6px !important;
     }
 
@@ -1087,7 +1083,7 @@
     }
 
     .page-header-with-button > div > .btnstyle3 {
-        font-size: 0.72rem !important;
+        font-size: var(--dz-fs-xs) !important;
         padding: 5px 10px !important;
     }
 
@@ -1135,7 +1131,7 @@
     .js-device-logs .dataTables_wrapper,
     .js-device-timers .dataTables_wrapper,
     .js-device-notifications .dataTables_wrapper {
-        border-radius: 10px !important;
+        border-radius: var(--dz-r-md) !important;
         overflow-x: auto !important;
         max-width: 100% !important;
     }
@@ -1143,12 +1139,12 @@
     /* Table cells: tighter padding on mobile */
     .entity-log-table thead tr th {
         padding: 8px 10px !important;
-        font-size: 0.68rem !important;
+        font-size: var(--dz-fs-xs) !important;
     }
 
     .entity-log-table tbody tr td {
         padding: 8px 10px !important;
-        font-size: 0.78rem !important;
+        font-size: var(--dz-fs-xs) !important;
     }
 
     /* Toolbar / pagination: wrap for small screens */
@@ -1165,7 +1161,7 @@
     .js-device-logs h2,
     .js-device-timers h2,
     .js-device-notifications h2 {
-        font-size: 0.75rem !important;
+        font-size: var(--dz-fs-xs) !important;
         margin: 20px 0 8px;
     }
 
@@ -1175,13 +1171,13 @@
     }
 
     #updelclr .btnstyle3 {
-        font-size: 0.78rem !important;
+        font-size: var(--dz-fs-xs) !important;
         padding: 7px 14px !important;
     }
 
     /* Generic non-class page headers */
     .container:not(.bannercontent) > .page-header-small:not(.page-header-with-button) h1 {
-        font-size: 0.92rem !important;
+        font-size: var(--dz-fs-md) !important;
         padding: 10px 12px 8px;
         word-break: break-word;
     }
@@ -1229,7 +1225,7 @@
 .js-device-logs h2,
 .js-device-timers h2,
 .js-device-notifications h2 {
-    font-size: 0.82rem !important;
+    font-size: var(--dz-fs-sm) !important;
     font-weight: 700 !important;
     text-transform: uppercase !important;
     letter-spacing: 0.06em !important;
@@ -1243,7 +1239,7 @@
 
 .device-log-chart {
     margin-bottom: 20px;
-    border-radius: 12px !important;
+    border-radius: var(--dz-r-lg) !important;
     /* Fix #184: allow the Highcharts context menu (Print, Download,
        Repair Counter, Reset Prices, …) to extend past the chart's
        bottom edge instead of being vertically clipped. The wrapper
@@ -1267,7 +1263,7 @@
 .js-device-notifications .dataTables_wrapper {
     background: var(--dz-surface-2);
     border: 1px solid var(--dz-border);
-    border-radius: 14px;
+    border-radius: var(--dz-r-xl);
     overflow: hidden;
     margin-bottom: 20px;
 }
@@ -1280,7 +1276,7 @@
     .entity-log-table thead tr th {
         background: rgba(var(--dz-overlay-rgb), 0.03) !important;
         color: var(--dz-text-muted) !important;
-        font-size: 0.72rem !important;
+        font-size: var(--dz-fs-xs) !important;
         font-weight: 700 !important;
         text-transform: uppercase !important;
         letter-spacing: 0.06em !important;
@@ -1291,7 +1287,7 @@
     .entity-log-table tbody tr td {
         padding: 10px 16px !important;
         color: var(--dz-text) !important;
-        font-size: 0.82rem !important;
+        font-size: var(--dz-fs-sm) !important;
         border-bottom: 1px solid var(--dz-surface-3) !important;
     }
 
@@ -1330,11 +1326,11 @@
     background: var(--dz-surface-2) !important;
     background-image: none !important;
     border: 1px solid var(--dz-border-b) !important;
-    border-radius: 6px !important;
+    border-radius: var(--dz-r-sm) !important;
     color: var(--dz-text-soft) !important;
     padding: 4px 10px !important;
-    font-size: 0.78rem !important;
-    transition: all 0.2s ease;
+    font-size: var(--dz-fs-xs) !important;
+    transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease, opacity 0.2s ease;
 }
 
     .js-device-logs .fg-button:hover,
@@ -1360,7 +1356,7 @@
 }
 
     #updelclr .btnstyle3 {
-        font-size: 0.82rem !important;
+        font-size: var(--dz-fs-sm) !important;
         padding: 8px 20px !important;
     }
 
@@ -1371,7 +1367,7 @@ a[back-button].btnstyle3 {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    font-size: 0.82rem !important;
+    font-size: var(--dz-fs-sm) !important;
     padding: 8px 16px !important;
 }
 
@@ -1387,9 +1383,9 @@ a[back-button].btnstyle3 {
         font-weight: 700 !important;
         color: var(--dz-text) !important;
         padding: 20px 24px 16px;
-        background: linear-gradient(135deg, rgba(var(--dz-accent-rgb), 0.10), rgba(var(--dz-accent-rgb), 0.03)), var(--dz-surface-2);
-        border: 1px solid rgba(var(--dz-accent-rgb), 0.18);
-        border-radius: 14px;
+        background: var(--dz-surface-2);
+        border: 1px solid var(--dz-border);
+        border-radius: var(--dz-r-xl);
         margin: 0;
     }
 
@@ -1398,7 +1394,7 @@ a[back-button].btnstyle3 {
 .js-device-timers table.display {
     background: var(--dz-surface-2);
     border: 1px solid var(--dz-border);
-    border-radius: 14px;
+    border-radius: var(--dz-r-xl);
     overflow: hidden;
 }
 
@@ -1407,7 +1403,7 @@ a[back-button].btnstyle3 {
 .js-device-notifications table.display {
     background: var(--dz-surface-2);
     border: 1px solid var(--dz-border);
-    border-radius: 14px;
+    border-radius: var(--dz-r-xl);
     overflow: hidden;
 }
 
@@ -1458,7 +1454,7 @@ a[back-button].btnstyle3 {
     background: var(--dz-surface-2) !important;
     color: var(--dz-text) !important;
     border: 1px solid var(--dz-border) !important;
-    border-radius: 8px !important;
+    border-radius: var(--dz-r-md) !important;
     padding: 8px 16px !important;
 }
 
@@ -1470,14 +1466,6 @@ a[back-button].btnstyle3 {
     animation: dz-fade-in 0.35s ease both;
 }
 
-    .js-device-logs > *:nth-child(1) { animation-delay: 0.05s; }
-    .js-device-logs > *:nth-child(2) { animation-delay: 0.10s; }
-    .js-device-logs > *:nth-child(3) { animation-delay: 0.15s; }
-    .js-device-logs > *:nth-child(4) { animation-delay: 0.20s; }
-    .js-device-logs > *:nth-child(5) { animation-delay: 0.25s; }
-    .js-device-logs > *:nth-child(6) { animation-delay: 0.30s; }
-    .js-device-logs > *:nth-child(7) { animation-delay: 0.35s; }
-    .js-device-logs > *:nth-child(8) { animation-delay: 0.40s; }
 
 @keyframes dz-fade-in {
     from { opacity: 0; transform: translateY(8px); }
@@ -1500,7 +1488,7 @@ a[back-button].btnstyle3 {
     }
 
     .container.js-view > .page-header-small:not(.page-header-with-button) h3 {
-        font-size: 0.82rem !important;
+        font-size: var(--dz-fs-sm) !important;
         font-weight: 700 !important;
         text-transform: uppercase !important;
         letter-spacing: 0.06em !important;
@@ -1509,7 +1497,7 @@ a[back-button].btnstyle3 {
         padding: 14px 20px 12px;
         background: var(--dz-surface-2);
         border: 1px solid var(--dz-border);
-        border-radius: 12px 12px 0 0;
+        border-radius: var(--dz-r-lg) var(--dz-r-lg) 0 0;
     }
 
 /* ── Device detail form containers ───────────────────────────── */
@@ -1519,7 +1507,7 @@ a[back-button].btnstyle3 {
     background: var(--dz-surface-2);
     border: 1px solid var(--dz-border);
     border-top: none;
-    border-radius: 0 0 12px 12px;
+    border-radius: 0 0 var(--dz-r-lg) var(--dz-r-lg);
     padding: 16px 20px;
     margin-bottom: 24px;
 }
@@ -1541,7 +1529,7 @@ a[back-button].btnstyle3 {
     .container.js-view table#paramstable label {
         color: var(--dz-text-soft) !important;
         font-weight: 600;
-        font-size: 0.82rem;
+        font-size: var(--dz-fs-sm);
         white-space: nowrap;
     }
 
@@ -1559,9 +1547,9 @@ a[back-button].btnstyle3 {
         background: var(--dz-input-bg) !important;
         color: var(--dz-input-text) !important;
         border: 1px solid var(--dz-input-border) !important;
-        border-radius: 8px !important;
+        border-radius: var(--dz-r-md) !important;
         padding: 8px 12px !important;
-        font-size: 0.85rem;
+        font-size: var(--dz-fs-sm);
         max-width: 100%;
         box-sizing: border-box;
     }
@@ -1571,9 +1559,9 @@ a[back-button].btnstyle3 {
         background: var(--dz-input-bg) !important;
         color: var(--dz-input-text) !important;
         border: 1px solid var(--dz-input-border) !important;
-        border-radius: 8px !important;
+        border-radius: var(--dz-r-md) !important;
         padding: 6px 10px !important;
-        font-size: 0.85rem;
+        font-size: var(--dz-fs-sm);
     }
 
 /* Sub-device editor and similar naked sections after h3 panels */
@@ -1582,7 +1570,7 @@ a[back-button].btnstyle3 {
     background: var(--dz-surface-2);
     border: 1px solid var(--dz-border);
     border-top: none;
-    border-radius: 0 0 12px 12px;
+    border-radius: 0 0 var(--dz-r-lg) var(--dz-r-lg);
     padding: 16px 20px;
     margin-bottom: 24px;
     display: block;
@@ -1643,7 +1631,7 @@ a[back-button].btnstyle3 {
     }
 
     .container.js-view > .page-header-small:not(.page-header-with-button) h3 {
-        font-size: 0.72rem !important;
+        font-size: var(--dz-fs-xs) !important;
         padding: 8px 12px 6px;
     }
 }
@@ -1671,9 +1659,7 @@ body.dz-light .entity-log-table tbody tr:hover td {
     position: fixed;
     inset: 0;
     z-index: 99999;
-    background: rgba(0, 0, 0, 0.55);
-    backdrop-filter: blur(6px);
-    -webkit-backdrop-filter: blur(6px);
+    background: rgba(var(--dz-scrim-rgb), 0.6);
     display: flex;
     align-items: flex-start;
     justify-content: center;
@@ -1699,7 +1685,7 @@ body.dz-light .entity-log-table tbody tr:hover td {
     width: min(640px, calc(100vw - 32px));
     background: var(--dz-surface);
     border: 1px solid var(--dz-border);
-    border-radius: 14px;
+    border-radius: var(--dz-r-xl);
     box-shadow: 0 24px 80px rgba(0,0,0,0.55), 0 4px 16px rgba(0,0,0,0.3);
     overflow: hidden;
     animation: dzCmdSlideIn 0.15s cubic-bezier(0.22, 1, 0.36, 1);
@@ -1732,7 +1718,7 @@ body.dz-light .entity-log-table tbody tr:hover td {
 #dz-cmd-header > .fa-magnifying-glass,
 .dzt-cmd-header > .fa-magnifying-glass {
     color: var(--dz-text-muted);
-    font-size: 15px;
+    font-size: var(--dz-fs-md);
     flex-shrink: 0;
 }
 
@@ -1757,12 +1743,12 @@ body.dz-light .entity-log-table tbody tr:hover td {
 
 .dz-cmd-esc {
     flex-shrink: 0;
-    font-size: 11px;
+    font-size: var(--dz-fs-xs);
     font-family: inherit;
     color: var(--dz-text-muted);
     background: var(--dz-surface-2);
     border: 1px solid var(--dz-border);
-    border-radius: 5px;
+    border-radius: var(--dz-r-sm);
     padding: 3px 7px;
     cursor: pointer;
     user-select: none;
@@ -1783,7 +1769,7 @@ body.dz-light .entity-log-table tbody tr:hover td {
 
 .dz-cmd-section {
     padding: 8px 18px 4px;
-    font-size: 10px;
+    font-size: var(--dz-fs-xs);
     font-weight: 700;
     letter-spacing: 0.08em;
     text-transform: uppercase;
@@ -1817,13 +1803,13 @@ body.dz-light .entity-log-table tbody tr:hover td {
     flex-shrink: 0;
     width: 36px;
     height: 36px;
-    border-radius: 9px;
+    border-radius: var(--dz-r-md);
     background: var(--dz-surface-2);
     border: 1px solid var(--dz-border);
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 15px;
+    font-size: var(--dz-fs-md);
     color: var(--dz-text-muted);
     transition: background 0.15s, color 0.15s, border-color 0.15s;
 }
@@ -1850,7 +1836,7 @@ body.dz-light .entity-log-table tbody tr:hover td {
 }
 
 .dz-cmd-meta {
-    font-size: 11px;
+    font-size: var(--dz-fs-xs);
     color: var(--dz-text-muted);
     margin-top: 1px;
     white-space: nowrap;
@@ -1869,7 +1855,7 @@ mark.dz-cmd-mark {
 /* State badge — for sensors/readonly */
 .dz-cmd-state {
     flex-shrink: 0;
-    font-size: 12px;
+    font-size: var(--dz-fs-xs);
     font-weight: 600;
     color: var(--dz-text-muted);
     white-space: nowrap;
@@ -1896,8 +1882,8 @@ mark.dz-cmd-mark {
     display: inline-flex;
     align-items: center;
     padding: 3px 10px;
-    border-radius: 20px;
-    font-size: 11px;
+    border-radius: var(--dz-r-pill);
+    font-size: var(--dz-fs-xs);
     font-weight: 600;
     cursor: pointer;
     border: 1px solid var(--dz-border);
@@ -1924,8 +1910,8 @@ mark.dz-cmd-mark {
     align-items: center;
     gap: 5px;
     padding: 3px 9px;
-    border-radius: 6px;
-    font-size: 11px;
+    border-radius: var(--dz-r-sm);
+    font-size: var(--dz-fs-xs);
     font-weight: 500;
     cursor: pointer;
     border: 1px solid var(--dz-border);
@@ -1953,8 +1939,8 @@ mark.dz-cmd-mark {
     justify-content: center;
     width: 26px;
     height: 26px;
-    border-radius: 6px;
-    font-size: 11px;
+    border-radius: var(--dz-r-sm);
+    font-size: var(--dz-fs-xs);
     cursor: pointer;
     border: 1px solid var(--dz-border);
     background: var(--dz-surface-2);
@@ -1986,15 +1972,15 @@ mark.dz-cmd-mark {
     justify-content: center;
     width: 24px;
     height: 24px;
-    border-radius: 5px;
-    font-size: 10px;
+    border-radius: var(--dz-r-sm);
+    font-size: var(--dz-fs-xs);
     cursor: pointer;
     border: 1px solid var(--dz-border);
     background: transparent;
     color: var(--dz-text-muted);
     transition: background 0.1s, color 0.1s;
 }
-.dz-cmd-slider-off:hover { background: rgba(220,80,80,0.12); color: #e05555; border-color: #e05555; }
+.dz-cmd-slider-off:hover { background: rgba(var(--dz-danger-rgb), 0.12); color: var(--dz-danger-text); border-color: var(--dz-danger); }
 
 .dz-cmd-slider {
     flex: 1;
@@ -2004,7 +1990,7 @@ mark.dz-cmd-mark {
 }
 
 .dz-cmd-slider-val {
-    font-size: 12px;
+    font-size: var(--dz-fs-xs);
     color: var(--dz-text-muted);
     min-width: 34px;
     text-align: right;
@@ -2013,8 +1999,8 @@ mark.dz-cmd-mark {
 /* Selector option buttons — shown inline, wrap if many */
 .dz-cmd-controls .dz-cmd-sel-opt {
     padding: 3px 10px;
-    border-radius: 5px;
-    font-size: 11px;
+    border-radius: var(--dz-r-sm);
+    font-size: var(--dz-fs-xs);
     cursor: pointer;
     border: 1px solid var(--dz-border);
     background: var(--dz-surface-2);
@@ -2041,10 +2027,10 @@ mark.dz-cmd-mark {
     width: 26px;
     height: 26px;
     border: 1px solid var(--dz-border);
-    border-radius: 6px;
+    border-radius: var(--dz-r-sm);
     background: transparent;
     color: var(--dz-text-muted);
-    font-size: 11px;
+    font-size: var(--dz-fs-xs);
     cursor: pointer;
     opacity: 0;
     transition: opacity 0.1s, background 0.1s, color 0.1s, border-color 0.1s;
@@ -2074,7 +2060,7 @@ mark.dz-cmd-mark {
     padding: 24px 18px;
     text-align: center;
     color: var(--dz-text-muted);
-    font-size: 13px;
+    font-size: var(--dz-fs-sm);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -2090,7 +2076,7 @@ mark.dz-cmd-mark {
     gap: 16px;
     padding: 9px 18px;
     border-top: 1px solid var(--dz-border);
-    font-size: 11px;
+    font-size: var(--dz-fs-xs);
     color: var(--dz-text-muted);
 }
 
@@ -2106,12 +2092,12 @@ mark.dz-cmd-mark {
 }
 
 #dz-cmd-footer kbd {
-    font-size: 10px;
+    font-size: var(--dz-fs-xs);
     font-family: inherit;
     background: var(--dz-surface-2);
     border: 1px solid var(--dz-border);
     border-bottom-width: 2px;
-    border-radius: 4px;
+    border-radius: var(--dz-r-xs);
     padding: 1px 5px;
     margin-right: 2px;
 }
@@ -2125,7 +2111,7 @@ mark.dz-cmd-mark {
 /* ── Light mode overrides ────────────────────────────────────── */
 
 body.dz-light #dz-cmd-overlay {
-    background: rgba(0, 0, 0, 0.35);
+    background: rgba(var(--dz-scrim-rgb), 0.45);
 }
 
 body.dz-light #dz-cmd-box {
@@ -2142,7 +2128,7 @@ body.dz-light #dz-cmd-box {
     gap: 0 !important;
     padding: 0 !important;
     border: 1px solid var(--dz-border) !important;
-    border-radius: 8px !important;
+    border-radius: var(--dz-r-md) !important;
     vertical-align: middle !important;
     white-space: nowrap !important;
     overflow: hidden !important;
@@ -2178,7 +2164,7 @@ body.dz-light #dz-cmd-box {
 }
 
 #tbFiltSearch #tbSearch i {
-    font-size: 12px !important;
+    font-size: var(--dz-fs-xs) !important;
     color: var(--dz-text-muted) !important;
 }
 
@@ -2186,7 +2172,7 @@ body.dz-light #dz-cmd-box {
 #tbFiltSearch #tbSearch::after {
     content: "Filter Page" !important;
     display: inline-block !important;
-    font-size: 12px !important;
+    font-size: var(--dz-fs-xs) !important;
     font-weight: 500 !important;
     color: var(--dz-text) !important;
 }
@@ -2198,9 +2184,9 @@ body.dz-light #dz-cmd-box {
     background: var(--dz-surface-2) !important;
     border: 1px solid var(--dz-border) !important;
     border-bottom-width: 2px !important;
-    border-radius: 4px !important;
+    border-radius: var(--dz-r-xs) !important;
     padding: 2px 7px !important;
-    font-size: 11px !important;
+    font-size: var(--dz-fs-xs) !important;
     font-weight: 600 !important;
     color: var(--dz-text-muted) !important;
     font-family: monospace !important;
@@ -2228,7 +2214,7 @@ body.dz-light #dz-cmd-box {
     padding: 0 10px !important;
     cursor: pointer !important;
     transition: background 0.15s !important;
-    font-size: 12px !important;
+    font-size: var(--dz-fs-xs) !important;
     font-weight: 500 !important;
     color: var(--dz-text) !important;
     white-space: nowrap !important;
@@ -2246,9 +2232,9 @@ body.dz-light #dz-cmd-box {
     background: var(--dz-surface-2) !important;
     border: 1px solid var(--dz-border) !important;
     border-bottom-width: 2px !important;
-    border-radius: 4px !important;
+    border-radius: var(--dz-r-xs) !important;
     padding: 2px 6px !important;
-    font-size: 10px !important;
+    font-size: var(--dz-fs-xs) !important;
     font-weight: 500 !important;
     color: var(--dz-text-muted) !important;
     line-height: 1.4 !important;
@@ -2272,13 +2258,13 @@ body.dz-light #dz-cmd-box {
     .dz-cmd-palette-trigger {
         padding: 0 8px !important;
         gap: 4px !important;
-        font-size: 11px !important;
+        font-size: var(--dz-fs-xs) !important;
     }
 
     /* Shorten text labels on tablets */
     #tbFiltSearch #tbSearch::after {
         content: "Filter" !important;
-        font-size: 11px !important;
+        font-size: var(--dz-fs-xs) !important;
     }
 
     .dz-cmd-palette-trigger {
@@ -2294,13 +2280,13 @@ body.dz-light #dz-cmd-box {
     }
 
     .dz-cmd-palette-trigger-kbd {
-        font-size: 9px !important;
+        font-size: var(--dz-fs-xs) !important;
         padding: 1px 5px !important;
     }
 
     #tbFiltSearch #tbSearch::before {
         padding: 1px 6px !important;
-        font-size: 10px !important;
+        font-size: var(--dz-fs-xs) !important;
     }
 
     #tbFiltSearch::before {
@@ -2311,7 +2297,7 @@ body.dz-light #dz-cmd-box {
 /* Mobile phones (portrait) */
 @media (max-width: 480px) {
     #tbFiltSearch {
-        border-radius: 6px !important;
+        border-radius: var(--dz-r-sm) !important;
         height: 30px !important;
     }
 
@@ -2328,13 +2314,13 @@ body.dz-light #dz-cmd-box {
 
     /* Just show icon and badge */
     #tbFiltSearch #tbSearch i {
-        font-size: 13px !important;
+        font-size: var(--dz-fs-sm) !important;
         margin-right: 2px !important;
     }
 
     /* Command palette: just icon and badge */
     .dz-cmd-palette-trigger::before {
-        font-size: 13px !important;
+        font-size: var(--dz-fs-sm) !important;
         margin-right: 2px !important;
     }
 
@@ -2342,7 +2328,7 @@ body.dz-light #dz-cmd-box {
     #tbFiltSearch #tbSearch::before,
     .dz-cmd-palette-trigger-kbd {
         padding: 1px 4px !important;
-        font-size: 9px !important;
+        font-size: var(--dz-fs-xs) !important;
     }
 
     #tbFiltSearch::before {
@@ -2368,7 +2354,7 @@ body.dz-light #dz-cmd-box {
     overflow-y: auto;
     background: var(--dz-surface);
     border: 1px solid var(--dz-surface-3);
-    border-radius: 10px;
+    border-radius: var(--dz-r-lg);
     /* The page sets min/max-height inline; only the scrollbar is themed. */
     scrollbar-width: thin;
     scrollbar-color: var(--dz-surface-3) transparent;
@@ -2390,7 +2376,7 @@ body.dz-light #dz-cmd-box {
     overflow: hidden;
     background: var(--dz-surface-2);
     border: 1px solid transparent;
-    border-radius: 10px;
+    border-radius: var(--dz-r-md);
     cursor: pointer;
     transition: background 0.18s ease, border-color 0.18s ease, transform 0.18s ease;
 }
@@ -2450,8 +2436,8 @@ body.dz-light #dz-cmd-box {
     background: var(--dz-input-bg);
     color: var(--dz-text);
     border: 1px solid var(--dz-input-border);
-    border-radius: 6px;
-    font-size: 0.82rem;
+    border-radius: var(--dz-r-sm);
+    font-size: var(--dz-fs-sm);
 }
 
 #customiconedittable label {
@@ -2467,7 +2453,7 @@ body.dz-light #dz-cmd-box {
     margin-right: 8px;
     padding: 4px;
     background: var(--dz-surface-2);
-    border-radius: 8px;
+    border-radius: var(--dz-r-md);
     vertical-align: middle;
 }
 
@@ -2480,7 +2466,7 @@ body.dz-light #dz-cmd-box {
         padding: 8px 10px;
         border-bottom: 1px solid var(--dz-surface-3);
         color: var(--dz-text-muted);
-        font-size: 0.72rem;
+        font-size: var(--dz-fs-xs);
         font-weight: 600;
         letter-spacing: 0.04em;
         text-transform: uppercase;
@@ -2490,7 +2476,7 @@ body.dz-light #dz-cmd-box {
         padding: 9px 10px;
         border-bottom: 1px solid var(--dz-surface-2);
         color: var(--dz-text);
-        font-size: 0.82rem;
+        font-size: var(--dz-fs-sm);
         vertical-align: middle;
     }
 
@@ -2502,12 +2488,12 @@ body.dz-light #dz-cmd-box {
     #iconlibrarytable td:nth-child(4) {
         max-width: 320px;
         color: var(--dz-text-soft);
-        font-size: 0.76rem;
+        font-size: var(--dz-fs-xs);
     }
 
     #iconlibrarytable td:nth-child(5) {
         color: var(--dz-text-muted);
-        font-size: 0.76rem;
+        font-size: var(--dz-fs-xs);
         white-space: nowrap;
     }
 
@@ -2523,8 +2509,8 @@ body.dz-light #dz-cmd-box {
     background: var(--dz-surface-2);
     color: var(--dz-text-soft);
     border: 1px solid var(--dz-surface-3);
-    border-radius: 12px;
-    font-size: 0.75rem;
+    border-radius: var(--dz-r-lg);
+    font-size: var(--dz-fs-xs);
 }
 
     #iconlibraryaddtable .btn-xs.btn-default:hover {
@@ -2537,7 +2523,7 @@ body.dz-light #dz-cmd-box {
 #iconlibrariesmain > .page-content-container > p,
 #iconlibraryaddtable p {
     color: var(--dz-text-muted);
-    font-size: 0.78rem;
+    font-size: var(--dz-fs-xs);
 }
 
 /* ── Section headers on this page ────────────────────────────────
@@ -2553,7 +2539,7 @@ body.dz-light #dz-cmd-box {
     #iconsmain > .page-header-small h1,
     #iconlibrariesmain > .page-header-small h1 {
         margin: 0;
-        font-size: 1.15rem;
+        font-size: var(--dz-fs-lg);
         font-weight: 700;
         letter-spacing: -0.01em;
         color: var(--dz-text);

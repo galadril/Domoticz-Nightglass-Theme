@@ -10,9 +10,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    background: rgba(0, 0, 0, 0.55);
-    backdrop-filter: blur(4px);
-    -webkit-backdrop-filter: blur(4px);
+    background: rgba(var(--dz-scrim-rgb), 0.6);
     opacity: 0;
     transition: opacity 0.25s ease;
 }
@@ -28,7 +26,7 @@
     background: var(--dz-surface);
     color: var(--dz-text);
     border: 1px solid var(--dz-border);
-    border-radius: 20px;
+    border-radius: var(--dz-r-xl);
     box-shadow: 0 24px 80px rgba(0, 0, 0, 0.5);
     overflow: hidden;
     transform: scale(0.95);
@@ -48,17 +46,17 @@
 }
 
 .ng-doc-title {
-    font-size: 0.95rem;
+    font-size: var(--dz-fs-md);
     font-weight: 600;
     color: var(--dz-text);
 }
 
-    .ng-doc-title > i { color: var(--dz-accent); margin-right: 6px; }
+    .ng-doc-title > i { color: var(--dz-accent-text); margin-right: 6px; }
 
 .ng-doc-headline {
     flex: 1;
     min-width: 0;
-    font-size: 0.78rem;
+    font-size: var(--dz-fs-xs);
     font-weight: 600;
     color: var(--dz-text-muted);
 }
@@ -71,8 +69,8 @@
     min-width: 32px;
     min-height: 32px;
     padding: 4px 7px;
-    border-radius: 8px;
-    font-size: 0.9rem;
+    border-radius: var(--dz-r-md);
+    font-size: var(--dz-fs-md);
     line-height: 1;
     transition: color 0.15s, background 0.15s;
 }
@@ -86,18 +84,18 @@
     padding: 4px 12px;
     background: var(--dz-surface-3);
     border: 1px solid var(--dz-border);
-    border-radius: 8px;
+    border-radius: var(--dz-r-md);
     color: var(--dz-text);
-    font-size: 0.76rem;
+    font-size: var(--dz-fs-xs);
     cursor: pointer;
     transition: border-color 0.15s, color 0.15s, background 0.15s;
 }
 
-    .ng-doc-btn:hover:not(:disabled) { border-color: var(--dz-accent); color: var(--dz-accent); }
+    .ng-doc-btn:hover:not(:disabled) { border-color: var(--dz-accent); color: var(--dz-accent-text); }
     .ng-doc-btn:disabled { opacity: 0.5; cursor: default; }
 
-.ng-doc-btn--danger { color: var(--dz-danger); }
-    .ng-doc-btn--danger:hover:not(:disabled) { border-color: var(--dz-danger); color: var(--dz-danger); }
+.ng-doc-btn--danger { color: var(--dz-danger-text); }
+    .ng-doc-btn--danger:hover:not(:disabled) { border-color: var(--dz-danger); color: var(--dz-danger-text); }
 
 .ng-doc-body {
     flex: 1;
@@ -111,7 +109,7 @@
 
     .ng-doc-body::-webkit-scrollbar       { width: 6px; }
     .ng-doc-body::-webkit-scrollbar-track { background: transparent; }
-    .ng-doc-body::-webkit-scrollbar-thumb { background: var(--dz-border); border-radius: 3px; }
+    .ng-doc-body::-webkit-scrollbar-thumb { background: var(--dz-border); border-radius: var(--dz-r-xs); }
 
 .ng-doc-sec { border-bottom: 1px solid var(--dz-border); padding-bottom: 4px; }
 
@@ -125,7 +123,7 @@
     background: none;
     border: none;
     color: var(--dz-text);
-    font-size: 0.82rem;
+    font-size: var(--dz-fs-sm);
     font-weight: 600;
     text-align: left;
     cursor: pointer;
@@ -136,7 +134,7 @@
 
 .ng-doc-sec-name { flex: 1; }
 
-.ng-doc-chev { color: var(--dz-text-faint); font-size: 0.7rem; transition: transform 0.2s ease; }
+.ng-doc-chev { color: var(--dz-text-faint); font-size: 0.7rem; transition: transform 0.2s ease; } /* lint-allow-small-font */
     .ng-doc-sec--collapsed .ng-doc-chev { transform: rotate(-90deg); }
 
 .ng-doc-find {
@@ -144,7 +142,7 @@
     padding: 10px 0 6px;
     border: 1px solid var(--dz-border);
     border-left-width: 3px;
-    border-radius: 10px;
+    border-radius: var(--dz-r-lg);
     background: var(--dz-surface-2, var(--dz-surface));
 }
 
@@ -157,7 +155,7 @@
     align-items: center;
     gap: 8px;
     padding: 0 12px;
-    font-size: 0.84rem;
+    font-size: var(--dz-fs-sm);
     color: var(--dz-text);
 }
 
@@ -166,33 +164,33 @@
 .ng-doc-find-count {
     min-width: 20px;
     padding: 1px 7px;
-    border-radius: 10px;
+    border-radius: var(--dz-r-lg);
     background: var(--dz-surface-3);
     color: var(--dz-text-muted);
-    font-size: 0.7rem;
+    font-size: var(--dz-fs-xs);
     font-weight: 600;
     text-align: center;
 }
 
-    .ng-doc-find-count--hot { background: rgba(var(--dz-warning-rgb), 0.18); color: var(--dz-warning); }
+    .ng-doc-find-count--hot { background: rgba(var(--dz-warning-rgb), 0.18); color: var(--dz-warning-text); }
 
 .ng-doc-sev {
     padding: 1px 7px;
-    border-radius: 10px;
-    font-size: 0.65rem;
+    border-radius: var(--dz-r-lg);
+    font-size: var(--dz-fs-xs);
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.03em;
 }
 
-    .ng-doc-sev--problem    { background: rgba(var(--dz-danger-rgb), 0.18);  color: var(--dz-danger); }
-    .ng-doc-sev--suggestion { background: rgba(var(--dz-warning-rgb), 0.18); color: var(--dz-warning); }
+    .ng-doc-sev--problem    { background: rgba(var(--dz-danger-rgb), 0.18);  color: var(--dz-danger-text); }
+    .ng-doc-sev--suggestion { background: rgba(var(--dz-warning-rgb), 0.18); color: var(--dz-warning-text); }
     .ng-doc-sev--info       { background: var(--dz-surface-3); color: var(--dz-text-muted); }
 
 .ng-doc-why {
     padding: 4px 12px 8px;
-    font-size: 0.77rem;
-    color: var(--dz-text-faint);
+    font-size: var(--dz-fs-xs);
+    color: var(--dz-text-muted);
 }
 
 .ng-doc-rows { display: block; }
@@ -205,7 +203,7 @@
     padding: 3px 12px;
     border-top: 1px solid var(--dz-border);
     color: var(--dz-text);
-    font-size: 0.8rem;
+    font-size: var(--dz-fs-sm);
 }
 
 .ng-doc-row-name {
@@ -223,7 +221,7 @@
 }
 
 .ng-doc-row-name--nav { cursor: pointer; }
-    .ng-doc-row-name--nav:hover { color: var(--dz-accent); text-decoration: underline; }
+    .ng-doc-row-name--nav:hover { color: var(--dz-accent-text); text-decoration: underline; }
 
 .ng-doc-row-meta {
     flex-shrink: 1;
@@ -231,7 +229,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 0.72rem;
+    font-size: var(--dz-fs-xs);
     color: var(--dz-text-muted);
 }
 
@@ -243,8 +241,8 @@
     background: none;
     border: none;
     border-top: 1px solid var(--dz-border);
-    color: var(--dz-accent);
-    font-size: 0.78rem;
+    color: var(--dz-accent-text);
+    font-size: var(--dz-fs-xs);
     text-align: left;
     cursor: pointer;
 }
@@ -255,9 +253,9 @@
     margin: 6px 12px;
     padding: 10px 12px;
     border: 1px solid var(--dz-danger);
-    border-radius: 8px;
+    border-radius: var(--dz-r-md);
     background: rgba(var(--dz-danger-rgb), 0.08);
-    font-size: 0.78rem;
+    font-size: var(--dz-fs-xs);
 }
 
     .ng-doc-confirm ul { margin: 6px 0 8px; padding-left: 18px; color: var(--dz-text-muted); }
@@ -282,8 +280,8 @@
     background: none;
     border: none;
     padding: 2px 0;
-    color: var(--dz-accent);
-    font-size: 0.76rem;
+    color: var(--dz-accent-text);
+    font-size: var(--dz-fs-xs);
     cursor: pointer;
     text-decoration: none;
 }
@@ -304,34 +302,34 @@
         padding: 6px 4px;
         background: var(--dz-surface-3);
         border: 1px solid var(--dz-border);
-        border-radius: 6px;
+        border-radius: var(--dz-r-sm);
         color: var(--dz-text);
-        font-size: 0.75rem;
+        font-size: var(--dz-fs-xs);
         cursor: pointer;
     }
 
-        .ng-doc-ign-choices button:hover { border-color: var(--dz-accent); color: var(--dz-accent); }
+        .ng-doc-ign-choices button:hover { border-color: var(--dz-accent); color: var(--dz-accent-text); }
 
 .ng-doc-line {
     display: flex;
     align-items: center;
     gap: 8px;
     padding: 4px 20px;
-    font-size: 0.78rem;
+    font-size: var(--dz-fs-xs);
     color: var(--dz-text-muted);
 }
 
-    .ng-doc-line--ok > i  { color: var(--dz-success); }
+    .ng-doc-line--ok > i  { color: var(--dz-success-text); }
     .ng-doc-line--unk > i { color: var(--dz-text-faint); }
 
 .ng-doc-note,
 .ng-doc-foot {
     padding: 8px 20px;
-    font-size: 0.77rem;
-    color: var(--dz-text-faint);
+    font-size: var(--dz-fs-xs);
+    color: var(--dz-text-muted);
 }
 
-.ng-doc-note--warn { color: var(--dz-warning); }
+.ng-doc-note--warn { color: var(--dz-warning-text); }
 .ng-doc-foot { text-align: center; }
 
 /* Status / Undo line pinned under the scrolling body */
@@ -342,11 +340,11 @@
     padding: 8px 20px;
     border-top: 1px solid var(--dz-border);
     background: var(--dz-surface-2, var(--dz-surface));
-    font-size: 0.78rem;
+    font-size: var(--dz-fs-xs);
     color: var(--dz-text);
 }
 
-    .ng-doc-bar--warn { color: var(--dz-warning); }
+    .ng-doc-bar--warn { color: var(--dz-warning-text); }
 
 .ng-doc-bar-text { flex: 1; min-width: 0; }
 
@@ -427,10 +425,10 @@
     padding: 4px 8px;
     background: var(--dz-surface-2, var(--dz-surface));
     border: 1px solid var(--dz-border);
-    border-radius: 8px;
+    border-radius: var(--dz-r-md);
     color: var(--dz-text);
     font: inherit;
-    font-size: 0.78rem;
+    font-size: var(--dz-fs-xs);
 }
 
 .ng-doc-select { max-width: 160px; flex-shrink: 1; }
@@ -451,11 +449,11 @@
     padding: 8px 12px 2px;
 }
 
-.ng-doc-note-inline { font-size: 0.72rem; color: var(--dz-text-muted); }
+.ng-doc-note-inline { font-size: var(--dz-fs-xs); color: var(--dz-text-muted); }
 
-.ng-doc-rowstate { font-size: 0.72rem; font-weight: 600; }
-.ng-doc-rowstate--ok { color: var(--dz-success); }
-.ng-doc-rowstate--bad { color: var(--dz-danger); }
+.ng-doc-rowstate { font-size: var(--dz-fs-xs); font-weight: 600; }
+.ng-doc-rowstate--ok { color: var(--dz-success-text); }
+.ng-doc-rowstate--bad { color: var(--dz-danger-text); }
 
 .ng-doc-confirm--neutral {
     border-color: var(--dz-accent);
@@ -469,7 +467,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    background: rgba(0, 0, 0, 0.45);
+    background: rgba(var(--dz-scrim-rgb), 0.55);
     z-index: 1;
 }
 
@@ -482,7 +480,7 @@
     background: var(--dz-surface);
     color: var(--dz-text);
     border: 1px solid var(--dz-border);
-    border-radius: 16px;
+    border-radius: var(--dz-r-xl);
     box-shadow: 0 24px 80px rgba(0, 0, 0, 0.5);
     overflow: hidden;
     outline: none;
@@ -497,7 +495,7 @@
     border-bottom: 1px solid var(--dz-border);
 }
 
-.ng-doc-subbody { padding: 12px 18px; overflow-y: auto; font-size: 0.8rem; }
+.ng-doc-subbody { padding: 12px 18px; overflow-y: auto; font-size: var(--dz-fs-sm); }
 
 .ng-doc-subfoot {
     display: flex;
@@ -515,36 +513,36 @@
     padding: 8px 10px;
     margin-bottom: 10px;
     border: 1px solid var(--dz-warning);
-    border-radius: 8px;
+    border-radius: var(--dz-r-md);
     background: rgba(var(--dz-warning-rgb), 0.1);
     color: var(--dz-text);
-    font-size: 0.76rem;
+    font-size: var(--dz-fs-xs);
 }
 
-    .ng-doc-warnbox > i { color: var(--dz-warning); margin-top: 2px; }
+    .ng-doc-warnbox > i { color: var(--dz-warning-text); margin-top: 2px; }
 
 .ng-doc-warnbox--info {
     border-color: var(--dz-accent);
     background: rgba(var(--dz-accent-rgb), 0.08);
 }
 
-    .ng-doc-warnbox--info > i { color: var(--dz-accent); }
+    .ng-doc-warnbox--info > i { color: var(--dz-accent-text); }
 
 .ng-doc-sub-tools { margin-bottom: 8px; }
 .ng-doc-sub-row { margin-bottom: 10px; }
-.ng-doc-sub-lbl { display: block; margin-bottom: 4px; font-size: 0.74rem; color: var(--dz-text-muted); }
+.ng-doc-sub-lbl { display: block; margin-bottom: 4px; font-size: var(--dz-fs-xs); color: var(--dz-text-muted); }
 .ng-doc-sub-lbl b { color: var(--dz-text); font-weight: 600; }
 .ng-doc-sub-line { display: flex; align-items: center; gap: 8px; }
-.ng-doc-sub-err { min-height: 1em; margin-top: 3px; font-size: 0.72rem; color: var(--dz-danger); }
+.ng-doc-sub-err { min-height: 1em; margin-top: 3px; font-size: var(--dz-fs-xs); color: var(--dz-danger-text); }
 
 .ng-doc-sub-members {
     margin: 0 0 8px;
     padding: 6px 10px;
     border: 1px solid var(--dz-border);
-    border-radius: 8px;
+    border-radius: var(--dz-r-md);
 }
 
-    .ng-doc-sub-members legend { padding: 0 4px; font-size: 0.72rem; color: var(--dz-text-muted); }
+    .ng-doc-sub-members legend { padding: 0 4px; font-size: var(--dz-fs-xs); color: var(--dz-text-muted); }
 
 .ng-doc-sub-mem {
     display: flex;
@@ -554,8 +552,8 @@
     cursor: pointer;
 }
 
-.ng-doc-sub-log { margin: 6px 0 0; padding-left: 18px; font-size: 0.74rem; color: var(--dz-text-muted); }
-.ng-doc-log-bad { color: var(--dz-danger); }
+.ng-doc-sub-log { margin: 6px 0 0; padding-left: 18px; font-size: var(--dz-fs-xs); color: var(--dz-text-muted); }
+.ng-doc-log-bad { color: var(--dz-danger-text); }
 
 @media (max-width: 600px) {
     .ng-doc-select,
@@ -564,4 +562,234 @@
     .ng-doc-chk { width: 24px; height: 24px; }
     .ng-doc-select { max-width: 100%; }
     .ng-doc-subdlg { width: calc(100vw - 16px); max-height: 90dvh; }
+}
+
+
+/* ══════════════════════════════════════════════════════════════════
+   FOCUS AUDIT — visible keyboard indicators where an earlier rule
+   removed the outline and left nothing in its place.  Last file in the
+   import order, so these win without raising specificity.
+   Audited exceptions (outline:none kept on purpose): the
+   .dashboardMobile tr.dz-flash-* / dz-search-highlight rows and the
+   dd grid-stack content (not focusable), .ng-doc-dialog / .ng-doc-subdlg
+   (programmatic tabindex=-1 focus target, children carry the focus), and
+   inputs that already swap border-color / box-shadow on :focus.
+   ══════════════════════════════════════════════════════════════════ */
+
+.ui-slider .ui-slider-handle:focus-visible,
+body table[id^="itemtable"] tr .ui-slider .ui-slider-handle:focus-visible,
+.ng-rgbw-slider:focus-visible,
+.ng-slider-wrap input[type="range"]:focus-visible,
+#dz-theme-style-btn:focus-visible {
+    outline: 2px solid var(--dz-accent) !important;
+    outline-offset: 2px;
+}
+
+/* Bare inputs that live inside a styled shell: the shell shows the ring */
+.ng-is-search-wrap:focus-within,
+#dz-search-box:focus-within {
+    border-color: var(--dz-accent);
+    box-shadow: 0 0 0 2px rgba(var(--dz-accent-rgb), 0.25);
+}
+#dz-cmd-header:focus-within,
+.dzt-cmd-header:focus-within {
+    box-shadow: inset 0 -2px 0 var(--dz-accent);
+}
+.ng-is-manual-input:focus {
+    border-color: var(--dz-accent) !important;
+    box-shadow: 0 0 0 2px rgba(var(--dz-accent-rgb), 0.15);
+}
+
+
+/* ══════════════════════════════════════════════════════════════════
+   GLOBAL REDUCED MOTION
+   Placed in the last imported file so it follows every component rule.
+   .dz-search-highlight keeps its own longer duration (animations.css:
+   higher specificity wins over `*`), so the search hit stays visible.
+   Busy spinners (.fa-spin, .fa-pulse, .update-spin-icon) are excluded
+   from the freeze: a frozen spinner reads as a hung page, so under reduce
+   they keep turning, slowly (3s per turn, no easing jumps).
+   ══════════════════════════════════════════════════════════════════ */
+
+@media (prefers-reduced-motion: reduce) {
+    :where(*:not(.fa-spin, .fa-pulse, .update-spin-icon)),
+    :where(*:not(.fa-spin, .fa-pulse, .update-spin-icon))::before,
+    :where(*:not(.fa-spin, .fa-pulse, .update-spin-icon))::after {
+        animation-duration: 0.001ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.001ms !important;
+        scroll-behavior: auto !important;
+    }
+
+    .fa-spin,
+    .fa-pulse,
+    .update-spin-icon {
+        animation-duration: 3s !important;
+        animation-iteration-count: infinite !important;
+        animation-timing-function: linear !important;
+    }
+}
+
+
+/* ══════════════════════════════════════════════════════════════════
+   TOUCH TARGETS  (coarse pointers: phones, tablets, touch laptops)
+   ──────────────────────────────────────────────────────────────────
+   Rule: every tappable control is at least 44 x 44 CSS px on a coarse
+   pointer (40px is accepted for dense table rows). Where growing the
+   control would reflow a dense card, the visual stays small and an
+   invisible ::after widens only the hit area.
+   Lives at the end of the last-imported stylesheet on purpose: it is
+   additive (min-width / min-height only; a min-* constraint beats the
+   `height: Npx !important` of the earlier rules), and it must come
+   after the component rules that set their own min-height (doctor).
+   ────────────────────────────────────────────────────────────────── */
+
+@media (pointer: coarse) {
+
+    /* Top bar: every control and pill follows the variable */
+    #topBar { --topbar-h: 44px; }
+
+    /* Buttons */
+    .btn,
+    .btnsmall,
+    .btnsmall-sel,
+    .btn-modern {
+        min-height: 44px;
+        min-width: 44px;
+        box-sizing: border-box;
+    }
+
+    /* Dense table rows: 40px */
+    table .btn,
+    table .btnsmall,
+    table .btnsmall-sel,
+    table .btn-modern {
+        min-height: 40px;
+        min-width: 40px;
+    }
+
+    /* Navbar, bell, back-to-top */
+    .navbar .nav > li > a {
+        min-height: 44px;
+        min-width: 44px;
+        box-sizing: border-box;
+    }
+    #ng-notif-btn,
+    .gz-back-to-top {
+        min-width: 44px;
+        min-height: 44px;
+        box-sizing: border-box;
+    }
+
+    /* Topbar controls */
+    #dz-tb-more-btn,
+    #tbFiltSearch,
+    #tbLinks a.btn,
+    .ng-rf-toggle-btn,
+    .ng-dd-back-btn {
+        min-height: 44px;
+        min-width: 44px;
+        box-sizing: border-box;
+    }
+    #topBar.dz-tb-expanded #tbLinks a.btn,
+    #topBar.dz-tb-expanded #tbLinks a.btn.btn-xs { min-height: 44px !important; }
+
+    /* Room filter panel */
+    .ng-rf-pill,
+    .ng-rf-clear-all {
+        min-height: 44px;
+        box-sizing: border-box;
+    }
+    .ng-rf-drawer-close {
+        min-width: 44px;
+        min-height: 44px;
+    }
+    .ng-rf-section { min-height: 44px; }
+
+    /* Notification panel, attention centre */
+    .ng-notif-clr-btn,
+    .ng-notif-x-btn,
+    .ng-attn-undo,
+    .ng-attn-bulk-btn,
+    .ng-attn-snz-choices button {
+        min-width: 44px;
+        min-height: 44px;
+        box-sizing: border-box;
+    }
+
+    /* Doctor (was 30px / 32px) */
+    .ng-doc-btn { min-height: 44px; }
+    .ng-doc-hdr-btn { min-height: 44px; min-width: 44px; }
+
+    /* Dynamic Dashboard header buttons and library toggle */
+    .dd-widget-btn,
+    .dd-lib-view-btn {
+        min-width: 44px;
+        min-height: 44px;
+        box-sizing: border-box;
+    }
+
+    /* ── Dense cards: keep the look, widen only the hit area ─────── */
+    body table[id^="itemtable"] .btn,
+    body table[id^="itemtable"] .btnsmall,
+    body table[id^="itemtable"] .btnsmall-sel,
+    body table[id^="itemtable"] .btnsmall-dis,
+    body table[id^="itemtable"] .btn-modern {
+        min-height: 0;
+        min-width: 0;
+    }
+
+    body table[id^="itemtable"] tr td.options .btnsmall,
+    body table[id^="itemtable"] tr td.options .btnsmall-sel,
+    body table[id^="itemtable"] tr td.options .btnsmall-dis,
+    body table[id^="itemtable"] tr td#status .btn-group .btn,
+    body table[id^="itemtable"] tr td#status > a.btnstyle,
+    body table[id^="itemtable"] tr td#status > a.btnstyle3,
+    body table[id^="itemtable"] tr td#status > button,
+    body table[id^="itemtable"] tr td.options i.dz-fa-fav,
+    .ng-rf-chip-remove {
+        position: relative;
+    }
+
+    /* ~22px chips: +11px above and below, +4px at the sides */
+    body table[id^="itemtable"] tr td.options .btnsmall::after,
+    body table[id^="itemtable"] tr td.options .btnsmall-sel::after,
+    body table[id^="itemtable"] tr td.options .btnsmall-dis::after,
+    body table[id^="itemtable"] tr td#status .btn-group .btn::after,
+    body table[id^="itemtable"] tr td#status > a.btnstyle::after,
+    body table[id^="itemtable"] tr td#status > a.btnstyle3::after,
+    body table[id^="itemtable"] tr td#status > button::after {
+        content: "";
+        position: absolute;
+        top: -11px;
+        bottom: -11px;
+        left: -4px;
+        right: -4px;
+    }
+
+    /* Favourite star (~14-18px glyph) and the chip remove "x" (16px) */
+    body table[id^="itemtable"] tr td.options i.dz-fa-fav::after,
+    .ng-rf-chip-remove::after {
+        content: "";
+        position: absolute;
+        top: -14px;
+        bottom: -14px;
+        left: -14px;
+        right: -14px;
+    }
+
+    /* jQuery UI slider handle: 18px knob, 44px hit area */
+    .ui-slider .ui-slider-handle::after {
+        content: "";
+        position: absolute;
+        top: -15px;
+        bottom: -15px;
+        left: -15px;
+        right: -15px;
+    }
+}
+
+/* Room filter label stays centred on the first (44px) pill row */
+@media (pointer: coarse) and (min-width: 769px) {
+    .ng-rf-section-label { padding-top: 16px; }
 }

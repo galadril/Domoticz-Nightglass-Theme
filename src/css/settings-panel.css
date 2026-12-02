@@ -13,9 +13,9 @@
     align-items: center;
     justify-content: space-between;
     padding: 24px 28px;
-    background: linear-gradient(135deg, rgba(var(--dz-accent-rgb), 0.12), rgba(var(--dz-accent-rgb), 0.04)), var(--dz-surface-2);
-    border: 1px solid rgba(var(--dz-accent-rgb), 0.2);
-    border-radius: 16px;
+    background: var(--dz-surface-2);
+    border: 1px solid var(--dz-border);
+    border-radius: var(--dz-r-xl);
     margin-bottom: 24px;
 }
 
@@ -40,7 +40,7 @@
 }
 
 .ng-settings-subtitle {
-    font-size: 0.82rem;
+    font-size: var(--dz-fs-sm);
     color: var(--dz-text-muted);
     margin-top: 2px;
     display: block;
@@ -49,13 +49,13 @@
 .ng-reset-btn {
     background: rgba(var(--dz-accent-rgb), 0.08) !important;
     border: 1px solid rgba(var(--dz-accent-rgb), 0.25) !important;
-    border-radius: 10px !important;
+    border-radius: var(--dz-r-md) !important;
     color: var(--dz-text-soft) !important;
     padding: 8px 18px !important;
-    font-size: 0.82rem;
+    font-size: var(--dz-fs-sm);
     font-weight: 500;
     cursor: pointer;
-    transition: all 0.2s ease;
+    transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease, opacity 0.2s ease;
     display: flex;
     align-items: center;
     gap: 6px;
@@ -83,7 +83,7 @@
 .ng-settings-section {
     background: var(--dz-surface-2);
     border: 1px solid var(--dz-border);
-    border-radius: 14px;
+    border-radius: var(--dz-r-xl);
     padding: 0;
     overflow: visible;
     break-inside: avoid;
@@ -113,7 +113,7 @@
     width: 34px;
     height: 18px;
     background: var(--dz-border-b);
-    border-radius: 9px;
+    border-radius: var(--dz-r-pill);
     position: relative;
     transition: background 0.25s;
 }
@@ -192,7 +192,7 @@
 }
 
 .ng-dual-label {
-    font-size: 0.72rem;
+    font-size: var(--dz-fs-xs);
     font-weight: 600;
     color: var(--dz-text-muted);
     text-transform: uppercase;
@@ -203,7 +203,7 @@
 }
 
     .ng-dual-label i {
-        font-size: 0.7rem;
+        font-size: 0.7rem; /* lint-allow-small-font */
         opacity: 0.7;
     }
 
@@ -213,21 +213,21 @@
 
 .ng-section-header {
     padding: 14px 20px;
-    font-size: 0.78rem;
+    font-size: var(--dz-fs-xs);
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.06em;
     color: var(--dz-text-muted);
     background: rgba(var(--dz-overlay-rgb), 0.02);
     border-bottom: 1px solid var(--dz-border);
-    border-radius: 14px 14px 0 0;
+    border-radius: var(--dz-r-xl) var(--dz-r-xl) 0 0;
     display: flex;
     align-items: center;
     gap: 8px;
 }
 
     .ng-section-header i {
-        font-size: 0.9rem;
+        font-size: var(--dz-fs-md);
         color: var(--dz-accent);
         opacity: 0.7;
     }
@@ -267,7 +267,7 @@
 
 .ng-setting-desc {
     display: block;
-    font-size: 0.75rem;
+    font-size: var(--dz-fs-xs);
     color: var(--dz-text-muted);
     margin-top: 2px;
     line-height: 1.4;
@@ -296,7 +296,7 @@
     inset: 0;
     background: var(--dz-surface-3);
     border: 1px solid var(--dz-border-b);
-    border-radius: 24px;
+    border-radius: var(--dz-r-pill);
     transition: background 0.25s, border-color 0.25s;
 }
 
@@ -340,7 +340,7 @@
     width: 36px;
     height: 36px;
     border: 2px solid var(--dz-border-b) !important;
-    border-radius: 10px !important;
+    border-radius: var(--dz-r-md) !important;
     padding: 0 !important;
     cursor: pointer;
     transition: border-color 0.2s, box-shadow 0.2s;
@@ -354,11 +354,11 @@
 
 .ng-cp-hex {
     font-family: 'SF Mono', 'Cascadia Code', 'Courier New', monospace;
-    font-size: 0.82rem;
+    font-size: var(--dz-fs-sm);
     color: var(--dz-text) !important;
     background: var(--dz-surface-3) !important;
     border: 1px solid var(--dz-border-b) !important;
-    border-radius: 8px !important;
+    border-radius: var(--dz-r-md) !important;
     padding: 5px 10px !important;
     width: 82px;
     letter-spacing: 0.03em;
@@ -380,7 +380,7 @@
     z-index: 10000;
     background: var(--dz-surface-2);
     border: 1px solid var(--dz-border);
-    border-radius: 14px;
+    border-radius: var(--dz-r-xl);
     padding: 14px;
     box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(var(--dz-overlay-rgb), 0.04);
     width: 260px;
@@ -396,7 +396,7 @@
 .ng-cp-sv {
     width: 100%;
     height: 148px;
-    border-radius: 10px;
+    border-radius: var(--dz-r-md);
     cursor: crosshair;
     display: block;
     touch-action: none;
@@ -406,7 +406,7 @@
 .ng-cp-hue {
     width: 100%;
     height: 14px;
-    border-radius: 7px;
+    border-radius: var(--dz-r-pill);
     cursor: pointer;
     display: block;
     margin-top: 10px;
@@ -425,7 +425,7 @@
 .ng-cp-preset {
     width: 22px;
     height: 22px;
-    border-radius: 6px;
+    border-radius: var(--dz-r-sm);
     border: 2px solid transparent !important;
     padding: 0 !important;
     cursor: pointer;
@@ -465,9 +465,9 @@
     background: var(--dz-surface-3) !important;
     color: var(--dz-text) !important;
     border: 1px solid var(--dz-border-b) !important;
-    border-radius: 8px !important;
+    border-radius: var(--dz-r-md) !important;
     padding: 6px 12px !important;
-    font-size: 0.84rem !important;
+    font-size: var(--dz-fs-sm) !important;
     font-family: inherit !important;
     cursor: pointer;
     transition: border-color 0.2s;
@@ -501,12 +501,13 @@
         height: 6px;
         /* Travelled part of the track, same trick as the colour dialogs:
            --ng-range-fill is maintained by ngFillRange in core.js. */
+        /* lint-allow-gradient: hard-stop two-colour track split (no ramp); an input[type=range] has no fill element */
         background: linear-gradient(to right,
             var(--dz-accent) 0%,
             var(--dz-accent) var(--ng-range-fill, 0%),
             var(--dz-border) var(--ng-range-fill, 0%),
             var(--dz-border) 100%) !important;
-        border-radius: 6px !important;
+        border-radius: var(--dz-r-pill) !important;
         border: none !important;
         outline: none !important;
         cursor: pointer;
@@ -517,7 +518,7 @@
             width: 18px;
             height: 18px;
             background: var(--dz-accent);
-            border: 2px solid #fff;
+            border: 2px solid var(--dz-surface);
             border-radius: 50%;
             cursor: grab;
             box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
@@ -527,14 +528,14 @@
             width: 18px;
             height: 18px;
             background: var(--dz-accent);
-            border: 2px solid #fff;
+            border: 2px solid var(--dz-surface);
             border-radius: 50%;
             cursor: grab;
             box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
         }
 
 .ng-slider-value {
-    font-size: 0.82rem;
+    font-size: var(--dz-fs-sm);
     font-weight: 600;
     color: var(--dz-text);
     min-width: 36px;
@@ -562,10 +563,10 @@
     align-items: center;
     gap: 6px;
     padding: 7px 16px;
-    font-size: 0.82rem;
+    font-size: var(--dz-fs-sm);
     font-weight: 500;
     border: 1px solid var(--dz-border);
-    border-radius: 8px;
+    border-radius: var(--dz-r-md);
     background: var(--dz-surface-2);
     color: var(--dz-text-soft);
     cursor: pointer;
@@ -593,14 +594,14 @@
 
 .ng-action-btn:disabled {
     cursor: default;
-    border-color: var(--dz-success, #4caf7d);
-    color: var(--dz-success, #4caf7d);
+    border-color: var(--dz-success);
+    color: var(--dz-success);
 }
 
 .ng-action-btn:disabled:hover {
     background: var(--dz-surface-2);
-    border-color: var(--dz-success, #4caf7d);
-    color: var(--dz-success, #4caf7d);
+    border-color: var(--dz-success);
+    color: var(--dz-success);
 }
 
 .ng-export-btn i,
@@ -615,18 +616,19 @@
     align-items: center;
     gap: 6px;
     padding: 7px 16px;
-    font-size: 0.82rem;
+    font-size: var(--dz-fs-sm);
     font-weight: 600;
     border: 1px solid var(--dz-accent);
-    border-radius: 8px;
+    border-radius: var(--dz-r-md);
     background: var(--dz-accent);
-    color: #fff;
+    color: var(--dz-on-accent);
     cursor: pointer;
     transition: background 0.2s, border-color 0.2s, opacity 0.2s;
 }
 
 .ng-save-btn:hover {
     background: var(--dz-accent-hover, var(--dz-accent));
+    color: var(--dz-on-accent-hover) !important;
     filter: brightness(1.1);
 }
 
@@ -644,19 +646,19 @@
     align-items: center;
     gap: 6px;
     padding: 7px 14px;
-    font-size: 0.82rem;
+    font-size: var(--dz-fs-sm);
     font-weight: 600;
-    border: 1px solid var(--dz-danger, #e05555);
-    border-radius: 8px;
+    border: 1px solid var(--dz-danger);
+    border-radius: var(--dz-r-md);
     background: transparent;
-    color: var(--dz-danger, #e05555);
+    color: var(--dz-danger);
     cursor: pointer;
     transition: background 0.2s, color 0.2s, opacity 0.2s;
 }
 
 .ng-reset-all-btn:hover {
-    background: var(--dz-danger, #e05555);
-    color: #fff;
+    background: var(--dz-danger);
+    color: var(--dz-on-danger);
 }
 
 .ng-reset-all-btn:disabled {
@@ -669,8 +671,8 @@
 }
 
 .ng-footer-note {
-    font-size: 0.78rem;
-    color: var(--dz-text-faint);
+    font-size: var(--dz-fs-xs);
+    color: var(--dz-text-muted);
     display: inline-flex;
     align-items: center;
     gap: 6px;
@@ -688,10 +690,10 @@
     align-items: center;
     gap: 6px;
     padding: 6px 14px;
-    font-size: 0.8rem;
+    font-size: var(--dz-fs-sm);
     font-weight: 500;
     border: 1px solid var(--dz-border);
-    border-radius: 20px;
+    border-radius: var(--dz-r-pill);
     background: var(--dz-surface-2);
     color: var(--dz-text-muted);
     cursor: pointer;
@@ -712,9 +714,7 @@
     position: fixed;
     inset: 0;
     z-index: 9999;
-    background: rgba(0,0,0,0.55);
-    backdrop-filter: blur(4px);
-    -webkit-backdrop-filter: blur(4px);
+    background: rgba(var(--dz-scrim-rgb), 0.6);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -729,7 +729,7 @@
 .ng-bl-dialog {
     background: var(--dz-surface);
     border: 1px solid var(--dz-border);
-    border-radius: 20px;
+    border-radius: var(--dz-r-xl);
     box-shadow: 0 24px 80px rgba(0,0,0,0.5);
     width: 420px;
     max-width: calc(100vw - 32px);
@@ -757,7 +757,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    font-size: 0.95rem;
+    font-size: var(--dz-fs-md);
     font-weight: 600;
     color: var(--dz-text);
 }
@@ -778,7 +778,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 0.85rem;
+    font-size: var(--dz-fs-sm);
     transition: background 0.15s, color 0.15s;
 }
 
@@ -798,7 +798,7 @@
     top: 50%;
     transform: translateY(-50%);
     color: var(--dz-text-faint);
-    font-size: 0.8rem;
+    font-size: var(--dz-fs-sm);
     pointer-events: none;
 }
 
@@ -807,10 +807,10 @@
     box-sizing: border-box;
     padding: 8px 12px 8px 34px;
     border: 1px solid var(--dz-border);
-    border-radius: 10px;
+    border-radius: var(--dz-r-md);
     background: var(--dz-surface-2);
     color: var(--dz-text);
-    font-size: 0.85rem;
+    font-size: var(--dz-fs-sm);
     outline: none;
     transition: border-color 0.15s;
 }
@@ -829,8 +829,8 @@
 .ng-bl-empty {
     text-align: center;
     padding: 32px 16px;
-    color: var(--dz-text-faint);
-    font-size: 0.85rem;
+    color: var(--dz-text-muted);
+    font-size: var(--dz-fs-sm);
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -852,11 +852,11 @@
 }
 
 .ng-bl-row--active {
-    background: rgba(220, 53, 69, 0.06);
+    background: rgba(var(--dz-danger-rgb), 0.06);
 }
 
 .ng-bl-row--active:hover {
-    background: rgba(220, 53, 69, 0.1);
+    background: rgba(var(--dz-danger-rgb), 0.1);
 }
 
 .ng-bl-row-info {
@@ -866,7 +866,7 @@
 
 .ng-bl-row-name {
     display: block;
-    font-size: 0.85rem;
+    font-size: var(--dz-fs-sm);
     font-weight: 500;
     color: var(--dz-text);
     white-space: nowrap;
@@ -876,8 +876,8 @@
 
 .ng-bl-row-type {
     display: block;
-    font-size: 0.73rem;
-    color: var(--dz-text-faint);
+    font-size: var(--dz-fs-xs);
+    color: var(--dz-text-muted);
     margin-top: 1px;
     white-space: nowrap;
     overflow: hidden;
@@ -892,7 +892,7 @@
 .ng-bl-toggle-track {
     width: 38px;
     height: 20px;
-    border-radius: 10px;
+    border-radius: var(--dz-r-pill);
     background: var(--dz-border);
     flex-shrink: 0;
     position: relative;
@@ -900,7 +900,7 @@
 }
 
 .ng-bl-row--active .ng-bl-toggle-track {
-    background: rgba(220, 53, 69, 0.7);
+    background: rgba(var(--dz-danger-rgb), 0.7);
 }
 
 .ng-bl-toggle-thumb {
@@ -910,7 +910,7 @@
     width: 16px;
     height: 16px;
     border-radius: 50%;
-    background: #fff;
+    background: var(--dz-knob);
     transition: transform 0.2s;
     box-shadow: 0 1px 3px rgba(0,0,0,0.25);
 }
@@ -929,8 +929,8 @@
 }
 
 .ng-bl-count {
-    font-size: 0.78rem;
-    color: var(--dz-text-faint);
+    font-size: var(--dz-fs-xs);
+    color: var(--dz-text-muted);
     flex: 1;
 }
 
@@ -941,8 +941,8 @@
 
 .ng-bl-btn {
     padding: 7px 18px;
-    border-radius: 10px;
-    font-size: 0.82rem;
+    border-radius: var(--dz-r-md);
+    font-size: var(--dz-fs-sm);
     font-weight: 500;
     cursor: pointer;
     border: 1px solid var(--dz-border);
@@ -962,7 +962,7 @@
 .ng-bl-btn--save {
     background: var(--dz-accent-color);
     border-color: var(--dz-accent-color);
-    color: #fff;
+    color: var(--dz-on-accent);
 }
 
 .ng-bl-btn--save:hover {
@@ -974,13 +974,13 @@
 .ng-presets-section {
     background: var(--dz-surface-2);
     border: 1px solid var(--dz-border);
-    border-radius: 14px;
+    border-radius: var(--dz-r-xl);
     padding: 18px;
     margin-bottom: 20px;
 }
 
     .ng-presets-section .ng-section-header {
-        font-size: 0.95rem;
+        font-size: var(--dz-fs-md);
         font-weight: 600;
         color: var(--dz-text);
         margin-bottom: 14px;
@@ -1003,7 +1003,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    font-size: 0.95rem;
+    font-size: var(--dz-fs-md);
     font-weight: 600;
     color: var(--dz-text);
 }
@@ -1023,7 +1023,7 @@
     }
 
 .ng-presets-chevron {
-    font-size: 0.75rem;
+    font-size: var(--dz-fs-xs);
     color: var(--dz-text-muted);
     transition: transform 0.25s ease;
 }
@@ -1053,7 +1053,7 @@
     text-align: center;
     color: var(--dz-text-muted);
     padding: 20px;
-    font-size: 0.85rem;
+    font-size: var(--dz-fs-sm);
 }
 
     .ng-preset-loading i {
@@ -1063,10 +1063,10 @@
 .ng-preset-card {
     background: var(--dz-surface);
     border: 1px solid var(--dz-border);
-    border-radius: 12px;
+    border-radius: var(--dz-r-lg);
     padding: 0;
     cursor: pointer;
-    transition: all 0.25s ease;
+    transition: border-color 0.25s ease, box-shadow 0.25s ease, background 0.25s ease, opacity 0.25s ease, transform 0.25s ease;
     overflow: hidden;
     text-align: left;
     display: flex;
@@ -1086,7 +1086,7 @@
 
 .ng-preset-preview {
     height: 80px;
-    border-radius: 11px 11px 0 0;
+    border-radius: var(--dz-r-lg) var(--dz-r-lg) 0 0;
     overflow: hidden;
     position: relative;
     display: flex;
@@ -1108,7 +1108,7 @@
 
 .ng-preset-preview-card {
     flex: 1;
-    border-radius: 4px;
+    border-radius: var(--dz-r-xs);
     padding: 6px;
     display: flex;
     flex-direction: column;
@@ -1131,13 +1131,13 @@
 }
 
 .ng-preset-name {
-    font-size: 0.82rem;
+    font-size: var(--dz-fs-xs);
     font-weight: 600;
     color: var(--dz-text);
 }
 
 .ng-preset-desc {
-    font-size: 0.72rem;
+    font-size: var(--dz-fs-xs);
     color: var(--dz-text-muted);
     line-height: 1.3;
     display: -webkit-box;
@@ -1171,7 +1171,7 @@
     gap: 14px;
     background: var(--dz-surface-2);
     border: 1px solid var(--dz-border);
-    border-radius: 14px;
+    border-radius: var(--dz-r-xl);
     padding: 14px 22px;
     box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
     min-width: 280px;
@@ -1192,7 +1192,7 @@
 }
 
 .ng-preset-toast-label {
-    font-size: 0.85rem;
+    font-size: var(--dz-fs-sm);
     font-weight: 600;
     color: var(--dz-text);
 }
@@ -1201,20 +1201,20 @@
     width: 100%;
     height: 6px;
     background: var(--dz-surface-3);
-    border-radius: 6px;
+    border-radius: var(--dz-r-pill);
     overflow: hidden;
 }
 
 .ng-preset-toast-fill {
     width: 0;
     height: 100%;
-    background: linear-gradient(90deg, var(--dz-accent), var(--dz-accent-light, #6db3f8));
-    border-radius: 6px;
+    background: var(--dz-accent);
+    border-radius: var(--dz-r-sm);
     transition: width 0.25s ease;
 }
 
 .ng-preset-toast-pct {
-    font-size: 0.72rem;
+    font-size: var(--dz-fs-xs);
     color: var(--dz-text-muted);
     font-variant-numeric: tabular-nums;
 }
@@ -1226,7 +1226,7 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    font-size: 0.75rem;
+    font-size: var(--dz-fs-xs);
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.08em;
@@ -1260,7 +1260,7 @@
     justify-content: center;
     cursor: pointer;
     color: #fff;
-    font-size: 11px;
+    font-size: var(--dz-fs-xs);
     padding: 0;
     opacity: 0;
     transition: opacity 0.15s ease;
@@ -1270,8 +1270,15 @@
         opacity: 1;
     }
 
-    .ng-preset-delete-btn:hover {
-        background: var(--dz-danger, #e05c5c);
+    .ng-preset-delete-btn:hover,
+    .ng-preset-delete-btn:focus-visible {
+        background: var(--dz-danger);
+        color: var(--dz-on-danger);
+    }
+
+    .ng-preset-delete-btn:hover:active {
+        background: var(--dz-danger-hover);
+        color: var(--dz-on-danger-hover);
     }
 
 .ng-presets-save-row {
@@ -1283,16 +1290,16 @@
 .ng-save-preset-btn {
     background: transparent;
     border: 1px dashed var(--dz-border);
-    border-radius: 8px;
+    border-radius: var(--dz-r-md);
     padding: 7px 14px;
-    font-size: 0.82rem;
+    font-size: var(--dz-fs-sm);
     font-weight: 500;
     color: var(--dz-text-muted);
     cursor: pointer;
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    transition: all 0.2s ease;
+    transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease, opacity 0.2s ease;
 }
 
     .ng-save-preset-btn:hover {
@@ -1339,7 +1346,7 @@
     background:    var(--dz-surface-2);
     border:        1px solid var(--dz-border);
     border-left:   3px solid var(--ng-toast-color, var(--dz-accent));
-    border-radius: 14px;
+    border-radius: var(--dz-r-xl);
     box-shadow:    0 10px 36px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.2);
     padding:       13px 14px 13px 16px;
     min-width:     260px;
@@ -1389,7 +1396,7 @@
     text-overflow: ellipsis;
 }
 .ng-toast-body {
-    font-size: 0.78rem;
+    font-size: var(--dz-fs-xs);
     color:     var(--dz-text-muted);
     white-space: nowrap;
     overflow:  hidden;
@@ -1418,12 +1425,12 @@
     align-items: center;
     gap: 6px;
     padding: 5px 12px;
-    font-size: 0.78rem;
+    font-size: var(--dz-fs-xs);
     font-weight: 600;
     border: none;
-    border-radius: 7px;
+    border-radius: var(--dz-r-md);
     background: var(--dz-accent);
-    color: #fff;
+    color: var(--dz-on-accent);
     cursor: pointer;
     transition: background 0.12s, opacity 0.12s;
 }
@@ -1437,7 +1444,7 @@
     background:   none !important;
     border:       none !important;
     padding:      2px 4px !important;
-    font-size:    0.8rem !important;
+    font-size:    var(--dz-fs-sm) !important;
     color:        var(--dz-text-muted) !important;
     cursor:       pointer !important;
     opacity:      0.5;
@@ -1456,7 +1463,7 @@
     width:         100%;
     background:    var(--ng-toast-color, var(--dz-accent));
     opacity:       0.55;
-    border-radius: 0 0 0 12px;
+    border-radius: 0 0 0 var(--dz-r-lg);
 }
 
 /* ── Type tints ── */
@@ -1476,7 +1483,7 @@
 }
 .ng-toast-nav-arrow {
     flex-shrink:  0;
-    font-size:    0.75rem;
+    font-size:    var(--dz-fs-xs);
     color:        var(--ng-toast-color, var(--dz-accent));
     opacity:      0.5;
     margin-top:   3px;
@@ -1525,7 +1532,7 @@
     align-items: flex-start;
     gap: 7px;
     padding: 10px 16px;
-    font-size: 0.76rem;
+    font-size: var(--dz-fs-xs);
     line-height: 1.45;
     color: var(--dz-text-muted);
     background: rgba(var(--dz-accent-rgb), 0.05);
@@ -1556,8 +1563,8 @@
     align-items: center;
     gap: 4px;
     padding: 2px 7px;
-    border-radius: 10px;
-    font-size: 0.68rem;
+    border-radius: var(--dz-r-lg);
+    font-size: var(--dz-fs-xs);
     font-weight: 600;
     letter-spacing: 0.02em;
     white-space: nowrap;
@@ -1567,8 +1574,8 @@
     .ng-ov-mark i { font-size: 0.9em; }
 
 .ng-ov-mark--anim {
-    background: rgba(200, 160, 255, 0.13);
-    color: #c8a0ff;
+    background: rgba(var(--dz-widget-energy-price-rgb), 0.13);
+    color: var(--dz-widget-energy-price);
 }
 
 .ng-ov-mark-dots {
@@ -1607,7 +1614,7 @@ body.dz-light .ng-ov-mark-dot {
         font-size: 0;
         gap: 0;
     }
-        .ng-ov-mark i { font-size: 0.78rem; }
+        .ng-ov-mark i { font-size: var(--dz-fs-xs); }
 }
 
 /* Popular presets strip */
@@ -1617,7 +1624,7 @@ body.dz-light .ng-ov-mark-dot {
 }
 
 .ng-ov-popular-label {
-    font-size: 0.75rem;
+    font-size: var(--dz-fs-xs);
     font-weight: 600;
     color: var(--dz-text-muted);
     text-transform: uppercase;
@@ -1647,11 +1654,11 @@ body.dz-light .ng-ov-mark-dot {
     align-items: center;
     gap: 5px;
     padding: 4px 10px;
-    font-size: 0.78rem;
+    font-size: var(--dz-fs-xs);
     font-weight: 500;
     background: var(--dz-surface-3);
     border: 1px solid var(--dz-border);
-    border-radius: 14px;
+    border-radius: var(--dz-r-xl);
     color: var(--dz-text-soft);
     cursor: pointer;
     white-space: nowrap;
@@ -1717,7 +1724,7 @@ body.dz-light .ng-ov-mark-dot {
 }
 
     .ng-ov-row-fa {
-        font-size: 1.1rem;
+        font-size: var(--dz-fs-lg);
         transition: color 0.2s;
     }
 
@@ -1733,10 +1740,10 @@ body.dz-light .ng-ov-mark-dot {
     margin-left: auto;
     flex-shrink: 0;
     padding: 5px 10px;
-    font-size: 0.78rem;
+    font-size: var(--dz-fs-xs);
     background: var(--dz-surface-3);
     border: 1px solid var(--dz-border);
-    border-radius: 8px;
+    border-radius: var(--dz-r-md);
     color: var(--dz-text-muted);
     cursor: pointer;
     transition: background 0.15s, color 0.15s, border-color 0.15s;
@@ -1768,7 +1775,7 @@ body.dz-light .ng-ov-mark-dot {
     padding: 10px 14px;
     background: var(--dz-surface);
     border: 1px solid var(--dz-border);
-    border-radius: 10px;
+    border-radius: var(--dz-r-lg);
     margin-bottom: 12px;
 }
 
@@ -1780,7 +1787,7 @@ body.dz-light .ng-ov-mark-dot {
 }
 
 .ng-ov-preview-name {
-    font-size: 0.85rem;
+    font-size: var(--dz-fs-sm);
     font-weight: 600;
     color: var(--dz-text);
     text-transform: uppercase;
@@ -1805,7 +1812,7 @@ body.dz-light .ng-ov-mark-dot {
     display: flex;
     align-items: center;
     gap: 6px;
-    font-size: 0.8rem;
+    font-size: var(--dz-fs-sm);
     color: var(--dz-text-soft);
     flex-shrink: 0;
 }
@@ -1825,12 +1832,12 @@ body.dz-light .ng-ov-mark-dot {
         width: 22px;
         height: 22px;
         min-width: 22px;
-        border-radius: 5px;
+        border-radius: var(--dz-r-sm);
     }
 
     .ng-ov-color-label .ng-cp-hex {
         width: 72px;
-        font-size: 0.78rem;
+        font-size: var(--dz-fs-xs);
     }
 
 /* "Use default" — a reset, not a delete, so it reads neutral rather than
@@ -1841,10 +1848,10 @@ body.dz-light .ng-ov-mark-dot {
     align-items: center;
     gap: 5px;
     padding: 4px 10px;
-    font-size: 0.78rem;
+    font-size: var(--dz-fs-xs);
     background: var(--dz-surface-3);
     border: 1px solid var(--dz-border);
-    border-radius: 7px;
+    border-radius: var(--dz-r-md);
     color: var(--dz-text-muted);
     cursor: pointer;
     transition: background 0.15s, color 0.15s, border-color 0.15s;
@@ -1861,15 +1868,15 @@ body.dz-light .ng-ov-mark-dot {
 .ng-ov-demo-notice {
     margin: 0 0 10px;
     padding: 8px 12px;
-    background: rgba(240, 168, 50, 0.10);
-    border: 1px solid rgba(240, 168, 50, 0.28);
-    border-radius: 8px;
-    font-size: 0.78rem;
+    background: rgba(var(--dz-warning-rgb), 0.10);
+    border: 1px solid rgba(var(--dz-warning-rgb), 0.28);
+    border-radius: var(--dz-r-md);
+    font-size: var(--dz-fs-xs);
     color: var(--dz-text-soft);
 }
 
     .ng-ov-demo-notice .fa-circle-info {
-        color: #f0a832;
+        color: var(--dz-warning-text);
         margin-right: 5px;
     }
 
@@ -1891,7 +1898,7 @@ body.dz-light .ng-ov-mark-dot {
     background: rgba(var(--dz-accent-rgb), 0.1);
     border-top: 1px solid rgba(var(--dz-accent-rgb), 0.25);
     border-bottom: 1px solid rgba(var(--dz-accent-rgb), 0.25);
-    font-size: 0.84rem;
+    font-size: var(--dz-fs-sm);
     color: var(--dz-text-soft);
     animation: ngBannerIn 0.18s ease;
 }
@@ -1902,7 +1909,7 @@ body.dz-light .ng-ov-mark-dot {
 }
 
 .ng-ov-banner-icon {
-    font-size: 1.1rem;
+    font-size: var(--dz-fs-lg);
     flex-shrink: 0;
 }
 
@@ -1922,10 +1929,10 @@ body.dz-light .ng-ov-mark-dot {
     align-items: center;
     gap: 5px;
     padding: 4px 10px;
-    font-size: 0.78rem;
+    font-size: var(--dz-fs-xs);
     background: transparent;
     border: 1px solid var(--dz-border);
-    border-radius: 7px;
+    border-radius: var(--dz-r-md);
     color: var(--dz-text-muted);
     cursor: pointer;
     transition: background 0.15s, color 0.15s;
@@ -1953,7 +1960,7 @@ body.dz-light .ng-ov-mark-dot {
     padding: 6px 12px;
     background: rgba(var(--dz-accent-rgb), 0.07);
     border-top: 1px solid rgba(var(--dz-accent-rgb), 0.18);
-    font-size: 0.82rem;
+    font-size: var(--dz-fs-sm);
     color: var(--dz-text-muted);
 }
 
@@ -1964,11 +1971,11 @@ body.dz-light .ng-ov-mark-dot {
 
 .ng-ov-confirm-apply {
     padding: 3px 10px;
-    border-radius: 4px;
+    border-radius: var(--dz-r-xs);
     border: none;
     background: var(--dz-accent);
-    color: #fff;
-    font-size: 0.78rem;
+    color: var(--dz-on-accent);
+    font-size: var(--dz-fs-xs);
     font-weight: 600;
     cursor: pointer;
     transition: opacity 0.15s;
@@ -1978,11 +1985,11 @@ body.dz-light .ng-ov-mark-dot {
 
 .ng-ov-confirm-skip {
     padding: 3px 8px;
-    border-radius: 4px;
+    border-radius: var(--dz-r-xs);
     border: 1px solid var(--dz-border);
     background: transparent;
     color: var(--dz-text-muted);
-    font-size: 0.78rem;
+    font-size: var(--dz-fs-xs);
     cursor: pointer;
     transition: background 0.15s, color 0.15s;
 }
@@ -2015,7 +2022,7 @@ body.dz-light .ng-ov-mark-dot {
 }
 
 .ng-ov-preview-label {
-    font-size: 0.67rem;
+    font-size: var(--dz-fs-xs);
     font-weight: 700;
     color: var(--dz-text-muted);
     text-transform: uppercase;
@@ -2028,7 +2035,7 @@ body.dz-light .ng-ov-mark-dot {
 }
 
 .ng-ov-picker-label {
-    font-size: 0.76rem;
+    font-size: var(--dz-fs-xs);
     font-weight: 700;
     color: var(--dz-text-muted);
     text-transform: uppercase;
@@ -2038,7 +2045,7 @@ body.dz-light .ng-ov-mark-dot {
 }
 
 .ng-ov-picker-note {
-    font-size: 0.73rem;
+    font-size: var(--dz-fs-xs);
     color: var(--dz-text-muted);
     margin-bottom: 5px;
     padding-left: 2px;
@@ -2063,7 +2070,7 @@ body.dz-light .ng-ov-mark-dot {
 }
 
 .ng-ov-keepcolor-wrap label {
-    font-size: 0.8rem;
+    font-size: var(--dz-fs-sm);
     color: var(--dz-text-muted);
     cursor: pointer;
 }
@@ -2073,40 +2080,40 @@ body.dz-light .ng-ov-mark-dot {
     display: inline-block;
     padding: 1px 5px;
     margin-left: 4px;
-    font-size: 0.62rem;
+    font-size: var(--dz-fs-xs);
     font-weight: 600;
     letter-spacing: 0.05em;
     text-transform: uppercase;
-    background: rgba(176, 179, 198, 0.1);
+    background: rgba(var(--dz-overlay-rgb), 0.08);
     color: var(--dz-text-muted);
-    border-radius: 4px;
+    border-radius: var(--dz-r-xs);
     vertical-align: middle;
 }
 
-.ng-ov-group-tag--temp     { background: rgba(224, 85, 85, 0.1);   color: #e05555; }
-.ng-ov-group-tag--weather  { background: rgba(41, 182, 246, 0.12); color: #29b6f6; }
-.ng-ov-group-tag--security { background: rgba(224, 85, 85, 0.1);   color: #e05555; }
-.ng-ov-group-tag--utility  { background: rgba(200, 160, 255, 0.1); color: #c8a0ff; }
-.ng-ov-group-tag--scene    { background: rgba(76, 175, 125, 0.12); color: #4caf7d; }
+.ng-ov-group-tag--temp     { background: rgba(var(--dz-danger-rgb), 0.1);   color: var(--dz-danger-text); }
+.ng-ov-group-tag--weather  { background: rgba(var(--dz-widget-grid-rgb), 0.12); color: var(--dz-widget-grid); }
+.ng-ov-group-tag--security { background: rgba(var(--dz-danger-rgb), 0.1);   color: var(--dz-danger-text); }
+.ng-ov-group-tag--utility  { background: rgba(var(--dz-widget-energy-price-rgb), 0.1); color: var(--dz-widget-energy-price); }
+.ng-ov-group-tag--scene    { background: rgba(var(--dz-success-rgb), 0.12); color: var(--dz-success-text); }
 
 /* Device-model badge shown in the row type line */
 .ng-ov-model-badge {
     display: inline-block;
     padding: 1px 5px;
     margin-left: 5px;
-    font-size: 0.64rem;
+    font-size: var(--dz-fs-xs);
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.05em;
     background: rgba(var(--dz-accent-rgb), 0.14);
     color: var(--dz-accent);
-    border-radius: 4px;
+    border-radius: var(--dz-r-xs);
     vertical-align: middle;
 }
 
 .ng-ov-model-badge--sensor {
-    background: rgba(76, 175, 125, 0.15);
-    color: #4caf7d;
+    background: rgba(var(--dz-success-rgb), 0.15);
+    color: var(--dz-success-text);
 }
 
 /* Multi-icon summary slot (blinds: two icons side by side) */
@@ -2117,7 +2124,7 @@ body.dz-light .ng-ov-mark-dot {
 }
 
 .ng-ov-row-icon--multi .ng-ov-row-fa {
-    font-size: 0.95rem;
+    font-size: var(--dz-fs-md);
 }
 
 body.dz-light .ng-ov-dialog {
@@ -2153,9 +2160,7 @@ body.dz-light .ng-toast {
     display: flex;
     align-items: center;
     justify-content: center;
-    background: rgba(0, 0, 0, 0.55);
-    backdrop-filter: blur(3px);
-    -webkit-backdrop-filter: blur(3px);
+    background: rgba(var(--dz-scrim-rgb), 0.6);
     opacity: 0;
     transition: opacity 0.2s ease;
 }
@@ -2169,7 +2174,7 @@ body.dz-light .ng-toast {
     background: var(--dz-modal-bg);
     color: var(--dz-text);
     border: 1px solid var(--dz-border);
-    border-radius: 14px;
+    border-radius: var(--dz-r-xl);
     box-shadow: 0 18px 60px rgba(0, 0, 0, 0.55);
     overflow: hidden;
     transform: translateY(8px) scale(0.99);
@@ -2204,7 +2209,7 @@ body.dz-light .ng-toast {
     gap: 8px;
     background: var(--dz-input-bg);
     border: 1px solid var(--dz-border);
-    border-radius: 9px;
+    border-radius: var(--dz-r-md);
     padding: 0 12px;
 }
     .ng-is-search-wrap i { color: var(--dz-text-muted); }
@@ -2214,14 +2219,14 @@ body.dz-light .ng-toast {
     border: none !important;
     outline: none !important;
     color: var(--dz-input-text) !important;
-    font-size: 0.9rem;
+    font-size: var(--dz-fs-md);
     padding: 9px 0 !important;
 }
 .ng-is-close {
     flex-shrink: 0;
     width: 32px; height: 32px;
     border: none;
-    border-radius: 8px;
+    border-radius: var(--dz-r-md);
     background: var(--dz-surface-2);
     color: var(--dz-text-muted);
     cursor: pointer;
@@ -2254,10 +2259,10 @@ body.dz-light .ng-toast {
     width: 100%;
     padding: 9px 11px;
     border: none;
-    border-radius: 8px;
+    border-radius: var(--dz-r-md);
     background: none;
     color: var(--dz-text-soft);
-    font-size: 0.85rem;
+    font-size: var(--dz-fs-sm);
     text-align: left;
     cursor: pointer;
     transition: background 0.12s, color 0.12s;
@@ -2267,10 +2272,10 @@ body.dz-light .ng-toast {
     .ng-is-rail-item:hover { background: rgba(var(--dz-accent-rgb), 0.08); color: var(--dz-text); }
 .ng-is-rail-count {
     font-style: normal;
-    font-size: 0.7rem;
+    font-size: var(--dz-fs-xs);
     color: var(--dz-text-muted);
     background: var(--dz-surface-2);
-    border-radius: 10px;
+    border-radius: var(--dz-r-lg);
     padding: 1px 7px;
 }
 .ng-is-rail-item--active {
@@ -2302,13 +2307,13 @@ body.dz-light .ng-toast {
     padding: 10px 6px;
     background: var(--dz-surface-2);
     border: 1px solid var(--dz-border);
-    border-radius: 10px;
+    border-radius: var(--dz-r-md);
     cursor: pointer;
     transition: border-color 0.1s, background 0.1s, transform 0.08s;
 }
     .ng-is-tile i { font-size: 22px; color: var(--dz-text); }
     .ng-is-tile span {
-        font-size: 0.66rem;
+        font-size: var(--dz-fs-xs);
         color: var(--dz-text-muted);
         max-width: 100%;
         overflow: hidden;
@@ -2348,19 +2353,19 @@ body.dz-light .ng-toast {
 .ng-is-note {
     grid-column: 1 / -1;
     padding: 10px 2px;
-    font-size: 0.8rem;
+    font-size: var(--dz-fs-sm);
     color: var(--dz-text-muted);
     line-height: 1.5;
 }
     .ng-is-note a { color: var(--dz-accent); }
     .ng-is-note code {
         background: var(--dz-surface-2);
-        border-radius: 4px;
+        border-radius: var(--dz-r-xs);
         padding: 1px 5px;
         font-size: 0.9em;
     }
 .ng-is-section-title {
-    font-size: 0.85rem;
+    font-size: var(--dz-fs-sm);
     font-weight: 600;
     color: var(--dz-text-soft);
     margin-bottom: 10px;
@@ -2375,9 +2380,9 @@ body.dz-light .ng-toast {
 }
 .ng-is-chip {
     padding: 5px 12px;
-    font-size: 0.76rem;
+    font-size: var(--dz-fs-xs);
     border: 1px solid var(--dz-border-b);
-    border-radius: 20px;
+    border-radius: var(--dz-r-pill);
     background: var(--dz-surface-2);
     color: var(--dz-text-soft);
     cursor: pointer;
@@ -2387,7 +2392,7 @@ body.dz-light .ng-toast {
 .ng-is-chip--active {
     background: var(--dz-accent);
     border-color: transparent;
-    color: #fff;
+    color: var(--dz-on-accent);
 }
 
 /* Collapsible sections (All view) */
@@ -2410,11 +2415,11 @@ body.dz-light .ng-toast {
     .ng-is-section-head i { color: var(--dz-text-muted); width: 12px; }
     .ng-is-section-head em {
         font-style: normal;
-        font-weight: 500;
-        font-size: 0.72rem;
+        font-weight: 600;
+        font-size: var(--dz-fs-xs);
         color: var(--dz-text-muted);
         background: var(--dz-surface-2);
-        border-radius: 10px;
+        border-radius: var(--dz-r-lg);
         padding: 1px 7px;
     }
 .ng-is-section--collapsed .ng-is-section-body { display: none; }
@@ -2436,7 +2441,7 @@ body.dz-light .ng-toast {
 
 .ng-is-slotbar-lead {
     align-self: center;
-    font-size: 0.72rem;
+    font-size: var(--dz-fs-xs);
     font-weight: 700;
     color: var(--dz-text-muted);
     text-transform: uppercase;
@@ -2450,7 +2455,7 @@ body.dz-light .ng-toast {
     padding: 6px 14px 6px 10px;
     background: var(--dz-surface-2);
     border: 1px solid var(--dz-border);
-    border-radius: 10px;
+    border-radius: var(--dz-r-md);
     cursor: pointer;
     text-align: left;
     transition: border-color 0.1s, background 0.1s;
@@ -2459,7 +2464,7 @@ body.dz-light .ng-toast {
     .ng-is-slot > i {
         width: 24px;
         text-align: center;
-        font-size: 18px;
+        font-size: var(--dz-fs-lg);
         color: var(--dz-accent);
         flex-shrink: 0;
     }
@@ -2474,14 +2479,14 @@ body.dz-light .ng-toast {
     }
 
     .ng-is-slot-label {
-        font-size: 0.8rem;
+        font-size: var(--dz-fs-sm);
         font-weight: 600;
         color: var(--dz-text);
     }
 
     .ng-is-slot-cls {
         font-style: normal;
-        font-size: 0.72rem;
+        font-size: var(--dz-fs-xs);
         color: var(--dz-text-muted);
     }
 
@@ -2514,11 +2519,11 @@ body.dz-light .ng-toast {
     flex-shrink: 0;
     padding: 9px 18px;
     border: none;
-    border-radius: 9px;
+    border-radius: var(--dz-r-md);
     background: var(--dz-accent);
-    color: #fff;
+    color: var(--dz-on-accent);
     font-weight: 700;
-    font-size: 0.85rem;
+    font-size: var(--dz-fs-sm);
     cursor: pointer;
 }
 
@@ -2544,8 +2549,8 @@ body.dz-light .ng-toast {
     justify-content: center;
     background: var(--dz-surface);
     border: 1px solid var(--dz-border);
-    border-radius: 9px;
-    font-size: 18px;
+    border-radius: var(--dz-r-md);
+    font-size: var(--dz-fs-lg);
     color: var(--dz-accent);
 }
 .ng-is-manual-input {
@@ -2553,20 +2558,20 @@ body.dz-light .ng-toast {
     background: var(--dz-input-bg) !important;
     color: var(--dz-input-text) !important;
     border: 1px solid var(--dz-border) !important;
-    border-radius: 9px !important;
+    border-radius: var(--dz-r-md) !important;
     padding: 9px 12px !important;
-    font-size: 0.85rem;
+    font-size: var(--dz-fs-sm);
     outline: none;
 }
 .ng-is-manual-use {
     flex-shrink: 0;
     padding: 9px 18px;
     border: none;
-    border-radius: 9px;
+    border-radius: var(--dz-r-md);
     background: var(--dz-accent);
-    color: #fff;
+    color: var(--dz-on-accent);
     font-weight: 600;
-    font-size: 0.85rem;
+    font-size: var(--dz-fs-sm);
     cursor: pointer;
 }
     .ng-is-manual-use:hover { background: var(--dz-accent-light, var(--dz-accent)); }
@@ -2576,7 +2581,7 @@ body.dz-light .ng-toast {
 .ng-is-manual-msg {
     margin-top: 6px;
     padding-left: 48px;            /* clears the 38px preview swatch + gap */
-    font-size: 0.76rem;
+    font-size: var(--dz-fs-xs);
     color: var(--dz-danger);
 }
     .ng-is-manual-msg:empty { display: none; }
@@ -2596,7 +2601,7 @@ body.dz-light .ng-toast {
     display: flex;
     align-items: baseline;
     gap: 8px;
-    font-size: 0.76rem;
+    font-size: var(--dz-fs-xs);
     font-weight: 700;
     color: var(--dz-text-muted);
     text-transform: uppercase;
@@ -2605,7 +2610,7 @@ body.dz-light .ng-toast {
 }
 
     .ng-is-anim-head em {
-        font-size: 0.72rem;
+        font-size: var(--dz-fs-xs);
         font-weight: 400;
         text-transform: none;
         letter-spacing: 0;
@@ -2632,7 +2637,7 @@ body.dz-light .ng-toast {
     padding: 8px 4px 6px;
     background: var(--dz-surface-2);
     border: 1px solid var(--dz-border);
-    border-radius: 10px;
+    border-radius: var(--dz-r-md);
     cursor: pointer;
     transition: border-color 0.1s, background 0.1s;
 }
@@ -2659,7 +2664,7 @@ body.dz-light .ng-toast {
     }
 
     .ng-is-anim-tile span {
-        font-size: 0.66rem;
+        font-size: var(--dz-fs-xs);
         color: var(--dz-text-muted);
         max-width: 100%;
         overflow: hidden;
@@ -2698,7 +2703,7 @@ body.dz-light .ng-toast {
         width: 34px; height: 34px;
         display: flex; align-items: center; justify-content: center;
         background: var(--dz-surface); border: 1px solid var(--dz-border);
-        border-radius: 8px; font-size: 17px; color: var(--dz-accent);
+        border-radius: var(--dz-r-md); font-size: 17px; color: var(--dz-accent);
         flex-shrink: 0;
     }
     /* The uploaded-PNG twin of the preview above — same frame, so swapping
@@ -2709,12 +2714,12 @@ body.dz-light .ng-toast {
         box-sizing: border-box;
         object-fit: contain;
         background: var(--dz-surface); border: 1px solid var(--dz-border);
-        border-radius: 8px;
+        border-radius: var(--dz-r-md);
         flex-shrink: 0;
     }
 .ng-ov-picker-label {
     flex: 1;
-    font-size: 0.8rem;
+    font-size: var(--dz-fs-sm);
     color: var(--dz-text-muted);
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
@@ -2725,10 +2730,10 @@ body.dz-light .ng-toast {
     gap: 6px;
     padding: 7px 14px;
     border: 1px solid var(--dz-border-b);
-    border-radius: 8px;
+    border-radius: var(--dz-r-md);
     background: var(--dz-surface-2);
     color: var(--dz-text-soft);
-    font-size: 0.8rem;
+    font-size: var(--dz-fs-sm);
     font-weight: 500;
     cursor: pointer;
     transition: background 0.12s, border-color 0.12s, color 0.12s;
@@ -2747,10 +2752,10 @@ body.dz-light .ng-toast {
     align-items: center;
     gap: 5px;
     padding: 3px 9px;
-    border-radius: 20px;
+    border-radius: var(--dz-r-xl);
     background: rgba(var(--dz-accent-rgb), 0.12);
     color: var(--dz-accent);
-    font-size: 0.72rem;
+    font-size: var(--dz-fs-xs);
     font-weight: 600;
 }
 

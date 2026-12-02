@@ -33,14 +33,12 @@ body.dz-tour-open {
     align-items: center;
     justify-content: center;
     padding: 24px;
-    background: rgba(8, 9, 13, 0.74);
-    backdrop-filter: blur(10px) saturate(0.85);
-    -webkit-backdrop-filter: blur(10px) saturate(0.85);
+    background: rgba(var(--dz-scrim-rgb), 0.74);
     animation: dztPlate 0.18s ease;
 }
 
 body.dz-light .dzt-root {
-    background: rgba(28, 32, 44, 0.42);
+    background: rgba(var(--dz-scrim-rgb), 0.5);
 }
 
 .dzt-root--out {
@@ -101,7 +99,7 @@ body.dz-light .dzt-root {
     flex-direction: column;
     background: var(--dz-surface);
     border: 1px solid var(--dz-border);
-    border-radius: 18px;
+    border-radius: var(--dz-r-xl);
     box-shadow: 0 40px 120px rgba(0, 0, 0, 0.6), 0 6px 24px rgba(0, 0, 0, 0.35);
     /* x hidden so the stage's background still clips to the rounded
        corners; y scrolls, because the dialog chapter is tall and a short
@@ -119,8 +117,8 @@ body.dz-light .dzt-panel-shell {
     to   { transform: none;                          opacity: 1; }
 }
 
-/* The glass catching light. One hairline in the chapter's colour, and
-   the only place the hue touches the shell itself. */
+/* One solid hairline in the chapter's colour, and the only place the hue
+   touches the shell itself. */
 .dzt-panel-shell::before {
     content: '';
     position: absolute;
@@ -128,11 +126,7 @@ body.dz-light .dzt-panel-shell {
     left: 0;
     right: 0;
     height: 1px;
-    background: linear-gradient(90deg,
-        transparent,
-        rgba(var(--dzt-hue), 0.85) 22%,
-        rgba(var(--dzt-hue), 0.85) 78%,
-        transparent);
+    background: rgba(var(--dzt-hue), 0.85);
     transition: background 0.4s ease;
     pointer-events: none;
     z-index: 2;
@@ -143,10 +137,10 @@ body.dz-light .dzt-panel-shell {
     top: 14px;
     right: 16px;
     z-index: 3;
-    font-size: 12px;
+    font-size: var(--dz-fs-xs);
     color: var(--dz-text-soft);
     padding: 5px 10px !important;
-    border-radius: 7px;
+    border-radius: var(--dz-r-md);
     transition: color 0.15s, background 0.15s;
 }
 
@@ -167,24 +161,10 @@ body.dz-light .dzt-panel-shell {
     gap: 14px;
     min-height: 264px;
     padding: 44px 32px 32px;
-    background:
-        radial-gradient(ellipse 62% 78% at 50% 42%,
-            rgba(var(--dzt-hue), 0.13),
-            transparent 70%),
-        var(--dz-surface-2);
+    background: var(--dz-surface-2);
     border-bottom: 1px solid var(--dz-border);
     overflow: hidden;
     transition: background 0.4s ease;
-}
-
-/* The glow has to work harder on a white surface than on a dark one to
-   read as the same amount of light. */
-body.dz-light .dzt-stage {
-    background:
-        radial-gradient(ellipse 62% 78% at 50% 42%,
-            rgba(var(--dzt-hue), 0.20),
-            transparent 70%),
-        var(--dz-surface-2);
 }
 
 .dzt-stage--in > * {
@@ -213,7 +193,7 @@ body.dz-light .dzt-stage {
 .dzt-body {
     margin-top: 10px !important;
     max-width: 62ch;
-    font-size: 15px;
+    font-size: var(--dz-fs-md);
     line-height: 1.62;
     color: var(--dz-text-soft);
 }
@@ -243,10 +223,10 @@ body.dz-light .dzt-stage {
     display: flex !important;
     align-items: center;
     justify-content: center;
-    border-radius: 9px;
+    border-radius: var(--dz-r-pill);
     background: rgba(var(--dz-border-rgb), 0.5);
-    color: var(--dz-text-faint);
-    font-size: 13px;
+    color: var(--dz-text-muted);
+    font-size: var(--dz-fs-sm);
     transition: background 0.25s, color 0.25s, box-shadow 0.25s, transform 0.15s;
 }
 
@@ -277,7 +257,7 @@ body.dz-light .dzt-stage {
    chapter colour rather than the user's accent. */
 .dzt-btn {
     padding: 9px 18px !important;
-    border-radius: 9px;
+    border-radius: var(--dz-r-md);
     font-size: 14px;
     font-weight: 600;
     background: rgb(var(--dzt-hue));
@@ -317,7 +297,7 @@ body.dz-light .dzt-stage {
     padding: 12px 14px;
     background: var(--dz-surface);
     border: 1px solid var(--dz-border);
-    border-radius: 12px;
+    border-radius: var(--dz-r-lg);
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
     text-align: left;
 }
@@ -326,10 +306,10 @@ body.dz-light .dzt-card { box-shadow: 0 2px 8px rgba(24, 28, 40, 0.08); }
 
 .dzt-card--wide { width: 260px; }
 .dzt-card--mini { padding: 10px; }
-.dzt-card--mini .dzt-card-value { font-size: 13px; }
+.dzt-card--mini .dzt-card-value { font-size: var(--dz-fs-sm); }
 
 .dzt-card-name {
-    font-size: 12px;
+    font-size: var(--dz-fs-xs);
     font-weight: 700;
     color: var(--dz-text);
     white-space: nowrap;
@@ -345,7 +325,7 @@ body.dz-light .dzt-card { box-shadow: 0 2px 8px rgba(24, 28, 40, 0.08); }
 }
 
 .dzt-card-value {
-    font-size: 15px;
+    font-size: var(--dz-fs-md);
     font-weight: 600;
     color: var(--dz-text);
     white-space: nowrap;
@@ -357,8 +337,8 @@ body.dz-light .dzt-card { box-shadow: 0 2px 8px rgba(24, 28, 40, 0.08); }
     margin-top: 9px;
     padding-top: 7px;
     border-top: 1px solid var(--dz-border);
-    font-size: 10.5px;
-    color: var(--dz-text-faint);
+    font-size: var(--dz-fs-xs);
+    color: var(--dz-text-muted);
 }
 
 /* The icon frame, lifted from the card's icon cell so the two read as
@@ -377,11 +357,11 @@ body.dz-light .dzt-card { box-shadow: 0 2px 8px rgba(24, 28, 40, 0.08); }
     display: flex;
     align-items: center;
     justify-content: center;
-    border-radius: 10px;
+    border-radius: var(--dz-r-lg);
     overflow: hidden;
     background: rgba(var(--dz-accent-rgb), 0.08);
     color: var(--dz-text-muted);
-    font-size: 15px;
+    font-size: var(--dz-fs-md);
     transition: background 0.25s, box-shadow 0.25s, color 0.25s;
 }
 
@@ -394,7 +374,7 @@ body.dz-light .dzt-card { box-shadow: 0 2px 8px rgba(24, 28, 40, 0.08); }
 .dzt-frame--xl {
     width: 74px;
     height: 74px;
-    border-radius: 18px;
+    border-radius: var(--dz-r-xl);
     font-size: 32px;
 }
 
@@ -463,7 +443,7 @@ body.dz-light .dzt-card { box-shadow: 0 2px 8px rgba(24, 28, 40, 0.08); }
 }
 
 .dzt-annotation {
-    font-size: 11px;
+    font-size: var(--dz-fs-xs);
     color: var(--dz-text-muted);
     padding-left: 2px;
 }
@@ -478,7 +458,7 @@ body.dz-light .dzt-card { box-shadow: 0 2px 8px rgba(24, 28, 40, 0.08); }
     width: 7px;
     height: 7px;
     border-radius: 50%;
-    background: rgb(224, 85, 85);
+    background: var(--dz-danger);
     animation: dztStale 2s ease-in-out infinite;
 }
 
@@ -523,7 +503,7 @@ body.dz-light .dzt-card { box-shadow: 0 2px 8px rgba(24, 28, 40, 0.08); }
     display: flex !important;
     align-items: center;
     justify-content: center;
-    border-radius: 8px;
+    border-radius: var(--dz-r-md);
     background: var(--dz-surface);
     color: var(--dz-text-soft);
     font-size: 14px;
@@ -541,7 +521,7 @@ body.dz-light .dzt-card { box-shadow: 0 2px 8px rgba(24, 28, 40, 0.08); }
 
 .dzt-keys-caption {
     height: 18px;
-    font-size: 13px;
+    font-size: var(--dz-fs-sm);
     color: var(--dz-text-soft);
 }
 
@@ -562,11 +542,11 @@ body.dz-light .dzt-card { box-shadow: 0 2px 8px rgba(24, 28, 40, 0.08); }
     display: flex;
     align-items: center;
     justify-content: center;
-    border-radius: 10px;
+    border-radius: var(--dz-r-lg);
     background: var(--dz-surface);
     box-shadow: inset 0 0 0 1px var(--dz-border);
     color: var(--dz-text-soft);
-    font-size: 15px;
+    font-size: var(--dz-fs-md);
 }
 
 .dzt-bell--ring i { animation: dztRing 0.55s ease; transform-origin: 50% 15%; }
@@ -585,10 +565,10 @@ body.dz-light .dzt-card { box-shadow: 0 2px 8px rgba(24, 28, 40, 0.08); }
     min-width: 17px;
     height: 17px;
     padding: 0 4px;
-    border-radius: 9px;
-    background: rgb(224, 85, 85);
-    color: #fff;
-    font-size: 10px;
+    border-radius: var(--dz-r-pill);
+    background: var(--dz-danger);
+    color: var(--dz-on-danger);
+    font-size: var(--dz-fs-xs);
     font-weight: 700;
     display: flex;
     align-items: center;
@@ -600,11 +580,11 @@ body.dz-light .dzt-card { box-shadow: 0 2px 8px rgba(24, 28, 40, 0.08); }
     align-items: center;
     gap: 10px;
     padding: 10px 14px;
-    border-radius: 11px;
+    border-radius: var(--dz-r-lg);
     background: var(--dz-surface);
     box-shadow: inset 0 0 0 1px var(--dz-border), 0 12px 34px rgba(0, 0, 0, 0.4);
     color: var(--dz-text-soft);
-    font-size: 12.5px;
+    font-size: var(--dz-fs-xs);
     opacity: 0;
     transform: translateX(22px);
     transition: opacity 0.3s, transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
@@ -612,10 +592,10 @@ body.dz-light .dzt-card { box-shadow: 0 2px 8px rgba(24, 28, 40, 0.08); }
 
 .dzt-toast--in { opacity: 1; transform: none; }
 
-.dzt-toast i { color: rgb(240, 168, 50); }
+.dzt-toast i { color: var(--dz-warning-text); }
 .dzt-toast span { display: flex; flex-direction: column; line-height: 1.35; }
 .dzt-toast strong { color: var(--dz-text); font-weight: 600; }
-.dzt-toast em { font-style: normal; color: var(--dz-text-muted); font-size: 11.5px; }
+.dzt-toast em { font-style: normal; color: var(--dz-text-muted); font-size: var(--dz-fs-xs); }
 
 /* ── Chapter: rooms ────────────────────────────────────────────── */
 
@@ -628,8 +608,8 @@ body.dz-light .dzt-card { box-shadow: 0 2px 8px rgba(24, 28, 40, 0.08); }
 
 .dzt-pill {
     padding: 6px 13px !important;
-    border-radius: 20px;
-    font-size: 12px;
+    border-radius: var(--dz-r-pill);
+    font-size: var(--dz-fs-xs);
     background: var(--dz-surface);
     color: var(--dz-text-soft);
     box-shadow: inset 0 0 0 1px var(--dz-border);
@@ -739,7 +719,7 @@ body.dz-light .dzt-card { box-shadow: 0 2px 8px rgba(24, 28, 40, 0.08); }
     padding: 6px 16px 16px;
     background: var(--dz-surface);
     border: 1px solid var(--dz-border);
-    border-radius: 13px;
+    border-radius: var(--dz-r-lg);
     box-shadow: 0 14px 40px rgba(0, 0, 0, 0.34);
 }
 
@@ -750,7 +730,7 @@ body.dz-light .dzt-card { box-shadow: 0 2px 8px rgba(24, 28, 40, 0.08); }
     gap: 12px;
     padding: 11px 0;
     border-bottom: 1px solid var(--dz-border);
-    font-size: 13px;
+    font-size: var(--dz-fs-sm);
     color: var(--dz-text-soft);
 }
 
@@ -759,7 +739,7 @@ body.dz-light .dzt-card { box-shadow: 0 2px 8px rgba(24, 28, 40, 0.08); }
     position: relative;
     width: 36px;
     height: 20px;
-    border-radius: 11px;
+    border-radius: var(--dz-r-pill);
     background: var(--dz-surface-3);
     box-shadow: inset 0 0 0 1px var(--dz-border);
     cursor: pointer;
@@ -790,7 +770,7 @@ body.dz-light .dzt-card { box-shadow: 0 2px 8px rgba(24, 28, 40, 0.08); }
     --dzt-tint: 78, 154, 241;
     width: 28px;
     height: 28px;
-    border-radius: 9px;
+    border-radius: var(--dz-r-md);
     background: rgb(var(--dzt-tint));
     opacity: 0.55;
     transition: opacity 0.2s, transform 0.15s, box-shadow 0.2s;

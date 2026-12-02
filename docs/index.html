@@ -542,7 +542,7 @@
         and <code>src/js/</code> modules — and your dashboard is transformed.
     </p>
     <p>
-        The CSS layer handles all visual styling: color tokens, card layout, glassmorphism login,
+        The CSS layer handles all visual styling: color tokens, card layout, solid-card login,
         responsive navbar, and full dark/light mode support via a single <code>body.dz-light</code>
         class toggle. The JS layer adds intelligence: automatic Font Awesome icon replacement for
         every device type, live sparkline micro-charts, a command palette, keyboard shortcuts,
@@ -568,7 +568,7 @@
         <div class="feature-card">
             <div class="fc-icon" style="color:var(--amber);"><i class="fa-brands fa-font-awesome"></i></div>
             <div class="fc-title">Smart Icon System</div>
-            <div class="fc-desc">90+ device types automatically mapped to Font Awesome icons with correct on/off colors, glow effects, and wind rotation.</div>
+            <div class="fc-desc">90+ device types automatically mapped to Font Awesome icons with correct on/off colors, a tinted icon cell with an inset ring, and wind rotation.</div>
         </div>
         <div class="feature-card">
             <div class="fc-icon" style="color:#f06060;"><i class="fa-solid fa-circle-half-stroke"></i></div>
@@ -692,12 +692,12 @@
         <div class="feature-card">
             <div class="fc-icon" style="color:var(--accent);"><i class="fa-solid fa-layer-group"></i></div>
             <div class="fc-title">Elevation System</div>
-            <div class="fc-desc">Four elevation levels using surface-container tokens. Glassmorphism reserved for modals &amp; login — never on live device cards.</div>
+            <div class="fc-desc">Flat layered surfaces using surface-container tokens, solid scrims and modest shadows. No blur, no gradients, no glow.</div>
         </div>
         <div class="feature-card">
             <div class="fc-icon" style="color:var(--green);"><i class="fa-solid fa-circle-nodes"></i></div>
             <div class="fc-title">Smooth Animations</div>
-            <div class="fc-desc">State-change flash, 3D card tilt, ambient device glow, and staggered navbar entrance. All respect <code>prefers-reduced-motion</code>.</div>
+            <div class="fc-desc">State-change flash, 3D card tilt, and a tinted lit-icon cell. The navbar indicator slides between items. All respect <code>prefers-reduced-motion</code>.</div>
         </div>
         <div class="feature-card">
             <div class="fc-icon" style="color:var(--amber);"><i class="fa-solid fa-temperature-half"></i></div>
@@ -872,7 +872,7 @@
                 <tr><td><strong>Temperature ranges</strong></td><td>Thermometer icon color shifts from ice-blue (&le;0°C) through green (18–22°C) to red (&ge;35°C)</td></tr>
                 <tr><td><strong>Alert levels</strong></td><td>Alert icons adapt color to the device's alert level (0–4) from green to red</td></tr>
                 <tr><td><strong>Favorite stars</strong></td><td>Filled/outline star based on the device's favorite state</td></tr>
-                <tr><td><strong>Ambient glow</strong></td><td>On-state icons emit a soft <code>box-shadow</code> in <code>colorOn</code> tint</td></tr>
+                <tr><td><strong>Lit icon tint</strong></td><td>On-state icons get a tinted cell with a 1px inset ring in the <code>colorOn</code> hue (no blur, no glow)</td></tr>
                 <tr><td><strong>Skip patterns</strong></td><td>Camera defaults, RGB color picker, and evohome folder images are never replaced</td></tr>
             </tbody>
         </table>
@@ -1357,13 +1357,13 @@
                     <div class="ng-preset-preview-card" style="background:#002b36;border:1px solid #268bd230;">
                         <i class="fa-solid fa-sun" style="color:#268bd2;font-size:14px;"></i>
                         <div class="ng-preset-preview-lines">
-                            <div style="background:#93a1a1;width:70%;height:3px;border-radius:2px;opacity:0.7;"></div>
+                            <div style="background:#9ba8a8;width:70%;height:3px;border-radius:2px;opacity:0.7;"></div>
                             <div style="background:#268bd2;width:45%;height:3px;border-radius:2px;opacity:0.6;"></div>
                         </div>
                     </div>
                     <div class="ng-preset-preview-card" style="background:#002b36;border:1px solid #268bd230;">
                         <div class="ng-preset-preview-lines">
-                            <div style="background:#93a1a1;width:55%;height:3px;border-radius:2px;opacity:0.5;"></div>
+                            <div style="background:#9ba8a8;width:55%;height:3px;border-radius:2px;opacity:0.5;"></div>
                             <div style="background:#268bd2;width:35%;height:3px;border-radius:2px;opacity:0.4;"></div>
                         </div>
                     </div>
@@ -1584,11 +1584,11 @@
     <p>
         On current Domoticz builds the theme uses Domoticz's own <strong>per-user theme settings
         API</strong> — settings are attached to your Domoticz account, so two people sharing a
-        server can each have their own palette. On older builds without that API, the theme falls
-        back to <strong>user variables</strong> (<code>ngTheme_settings</code>, plus
-        <code>ngTheme_presets</code> for saved palettes, which are kept separate to stay under the
-        user-variable size cap). If the server cannot be reached at all, changes are held in
-        <code>localStorage</code> for the session so the interface still behaves — they just don't
+        server can each have their own palette. The latest Domoticz is required; older builds
+        without that API are not supported. Changes apply instantly and are saved to the server
+        with <strong>Save to Domoticz</strong>; edits you have not saved yet survive a page reload.
+        If the server cannot be reached at all, changes are held in
+        <code>localStorage</code> so the interface still behaves — they just don't
         sync anywhere.
     </p>
 
@@ -1596,8 +1596,7 @@
         <table>
             <thead><tr><th>Storage</th><th>What</th><th>When</th></tr></thead>
             <tbody>
-                <tr><td><strong>Domoticz theme settings (per user)</strong></td><td>All settings — primary store</td><td>On every change, debounced</td></tr>
-                <tr><td><strong>User variables</strong> <code>ngTheme_*</code></td><td>All settings — legacy fallback</td><td>Only on builds without the theme settings API</td></tr>
+                <tr><td><strong>Domoticz theme settings (per user)</strong></td><td>All settings — primary store</td><td>When you click Save to Domoticz (or Domoticz's Apply Settings)</td></tr>
                 <tr><td><strong>localStorage</strong></td><td>Dark/light preference (<code>dz-theme-style</code>), Ace theme, recent colours &amp; whites; whole-settings cache when the server is unreachable</td><td>Instantly — these are per browser by design</td></tr>
                 <tr><td><strong>JSON export file</strong></td><td>Full settings snapshot</td><td>Manual export</td></tr>
             </tbody>

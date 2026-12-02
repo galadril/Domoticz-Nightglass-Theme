@@ -16,7 +16,7 @@ tr.even td.sorting_1 {
 /* ── Wrapper ──────────────────────────────────────────────────── */
 .dataTables_wrapper {
     color: var(--dz-text);
-    font-size: 0.85rem;
+    font-size: var(--dz-fs-sm);
 }
 
 /* ── Top controls row (length + filter) ──────────────────────── */
@@ -27,7 +27,7 @@ tr.even td.sorting_1 {
     background: var(--dz-surface) !important;
     border: 1px solid var(--dz-border);
     border-bottom: none;
-    border-radius: 8px 8px 0 0;
+    border-radius: var(--dz-r-md) var(--dz-r-md) 0 0;
     padding: 6px 12px;
 }
 
@@ -35,7 +35,7 @@ tr.even td.sorting_1 {
     .dataTables_wrapper .dataTables_length,
     .dataTables_wrapper .dataTables_filter {
         color: var(--dz-text-muted);
-        font-size: 0.83rem;
+        font-size: var(--dz-fs-sm);
     }
 
 
@@ -44,11 +44,11 @@ tr.even td.sorting_1 {
     background: var(--dz-surface-2) !important;
     color: var(--dz-text) !important;
     border: 1px solid var(--dz-border-b) !important;
-    border-radius: 6px !important;
+    border-radius: var(--dz-r-sm) !important;
     padding: 4px 8px !important;
     outline: none !important;
     box-shadow: none !important;
-    font-size: 0.83rem;
+    font-size: var(--dz-fs-sm);
     transition: border-color 0.15s, box-shadow 0.15s;
 }
 
@@ -63,7 +63,7 @@ table.dataTable {
     border-spacing: 0 !important;
     width: 100% !important;
     border: 1px solid var(--dz-border) !important;
-    border-radius: 8px !important;
+    border-radius: var(--dz-r-md) !important;
     overflow: hidden;
     background: var(--dz-bg-alt);
 }
@@ -73,7 +73,7 @@ table.dataTable {
     table.dataTable thead td {
         background: var(--dz-surface-2) !important;
         color: var(--dz-text-muted) !important;
-        font-size: 0.75rem !important;
+        font-size: var(--dz-fs-xs) !important;
         font-weight: 700 !important;
         letter-spacing: 0.05em;
         text-transform: uppercase;
@@ -89,7 +89,7 @@ table.dataTable {
         table.dataTable thead td > i {
             vertical-align: middle;
             margin-right: 4px;
-            font-size: 0.85rem;
+            font-size: var(--dz-fs-sm);
             opacity: 0.6;
         }
 
@@ -152,7 +152,7 @@ table.dataTable tbody td {
     border-right: 1px solid var(--dz-border) !important;
     color: var(--dz-text-soft) !important;
     vertical-align: middle !important;
-    font-size: 0.85rem;
+    font-size: var(--dz-fs-sm);
     line-height: 1.45;
 }
 
@@ -191,7 +191,7 @@ table tbody tr.even.row_selected td {
     background: var(--dz-surface) !important;
     border: 1px solid var(--dz-border);
     border-top: none;
-    border-radius: 0 0 8px 8px;
+    border-radius: 0 0 var(--dz-r-md) var(--dz-r-md);
     margin-top: 0;
 }
 
@@ -205,7 +205,7 @@ table tbody tr.even.row_selected td {
 
 .dataTables_wrapper .dataTables_info {
     color: var(--dz-text-muted) !important;
-    font-size: 0.78rem !important;
+    font-size: var(--dz-fs-xs) !important;
     padding: 8px 0 4px !important;
 }
 
@@ -229,11 +229,11 @@ table tbody tr.even.row_selected td {
     text-align: center;
     padding: 0 9px !important;
     margin: 0 1px !important;
-    border-radius: 5px !important;
+    border-radius: var(--dz-r-sm) !important;
     border: 1px solid transparent !important;
     background: transparent !important;
     color: var(--dz-text-muted) !important;
-    font-size: 0.8rem;
+    font-size: var(--dz-fs-sm);
     vertical-align: middle;
     cursor: pointer;
     transition: background 0.12s, color 0.12s, border-color 0.12s;
@@ -252,9 +252,9 @@ table tbody tr.even.row_selected td {
     .dataTables_paginate .paginate_button.current:hover {
         background: var(--dz-accent) !important;
         border-color: var(--dz-accent) !important;
-        color: var(--dz-btn-on-color) !important;
+        color: var(--dz-on-accent) !important;
         font-weight: 600;
-        box-shadow: 0 2px 8px rgba(var(--dz-accent-rgb), 0.3) !important;
+        box-shadow: none !important;
     }
 
     .dataTables_paginate .paginate_button.disabled,
@@ -269,7 +269,7 @@ table tbody tr.even.row_selected td {
 /* Ellipsis between page numbers */
 .dataTables_paginate .ellipsis {
     display: inline-block;
-    color: var(--dz-text-faint);
+    color: var(--dz-text-muted);
     padding: 0 4px;
     vertical-align: middle;
     line-height: 28px;
@@ -301,9 +301,9 @@ table tbody tr.even.row_selected td {
         background: transparent !important;
         border: none !important;
         border-bottom: 2px solid transparent !important;
-        border-radius: 6px 6px 0 0 !important;
+        border-radius: var(--dz-r-sm) var(--dz-r-sm) 0 0 !important;
         padding: 8px 16px;
-        font-size: 0.82rem;
+        font-size: var(--dz-fs-sm);
         font-weight: 500;
         transition: color 0.2s ease, background 0.2s ease, border-color 0.2s ease;
         box-shadow: none !important;
@@ -327,7 +327,7 @@ table tbody tr.even.row_selected td {
         background: rgba(var(--dz-accent-rgb), 0.08) !important;
         border: none !important;
         border-bottom: 2px solid var(--dz-accent) !important;
-        border-radius: 6px 6px 0 0 !important;
+        border-radius: var(--dz-r-sm) var(--dz-r-sm) 0 0 !important;
         box-shadow: none !important;
         text-shadow: none !important;
         font-weight: 600;
@@ -336,19 +336,20 @@ table tbody tr.even.row_selected td {
     .sub-tabs > li > a.sub-tabs-apply {
         background: var(--dz-danger) !important;
         border: 1px solid var(--dz-danger) !important;
-        border-radius: 6px !important;
-        color: var(--dz-btn-on-color) !important;
+        border-radius: var(--dz-r-sm) !important;
+        color: var(--dz-on-danger) !important;
         font-weight: 600;
     }
 
         .sub-tabs > li > a.sub-tabs-apply:hover {
             background: var(--dz-danger-hover) !important;
+            color: var(--dz-on-danger-hover) !important;
             border-color: var(--dz-danger-hover) !important;
         }
 
 .sub-tabs-apply,
 .btn-success {
-    color: var(--dz-btn-on-color) !important;
+    color: var(--dz-on-success) !important;
     text-shadow: none !important;
 }
 
@@ -411,12 +412,12 @@ table tbody tr.even.row_selected td {
 div.log {
     border: 1px solid var(--dz-surface-3);
     background: var(--dz-surface-2);
-    border-radius: 8px;
+    border-radius: var(--dz-r-md);
 }
 
 .log-console-container {
     border: 1px solid var(--dz-surface-3);
-    border-radius: 10px;
+    border-radius: var(--dz-r-lg);
     background: var(--dz-surface);
 }
 
@@ -435,7 +436,7 @@ div.log {
     background: var(--dz-surface-2) !important;
     border: 1px solid var(--dz-border-b) !important;
     color: var(--dz-text) !important;
-    border-radius: 6px !important;
+    border-radius: var(--dz-r-sm) !important;
 }
 
     .log-search-input:focus {
@@ -450,13 +451,13 @@ div.log {
     background: var(--dz-surface-2) !important;
     border: 1px solid var(--dz-border-b) !important;
     color: var(--dz-text-soft) !important;
-    border-radius: 6px !important;
+    border-radius: var(--dz-r-sm) !important;
 }
 
 mark.log-highlight {
     background: rgba(var(--dz-accent-rgb), 0.25);
-    color: var(--dz-btn-on-color);
-    border-radius: 3px;
+    color: var(--dz-text);
+    border-radius: var(--dz-r-xs);
 }
 
 .log-scroll-indicator {
