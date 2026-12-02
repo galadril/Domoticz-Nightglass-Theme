@@ -693,6 +693,16 @@ document.addEventListener('DOMContentLoaded', function () {
         card.classList.add('dz-tilt-enabled');
         card.addEventListener('mousemove', function (e) {
             if (reducedMotion()) { if (card.style.transform) card.style.transform = ''; return; }
+            /* Over the options chips / buttons / sliders the card holds flat at the
+               hover lift.  Rotating the card under a pointer that is sitting on a
+               ~20px chip moves the chip out from under it (hover flicker on its
+               1px border) and re-rasterises the protruding options row at a new
+               sub-pixel offset on every mousemove (hairline seams). */
+            var t = e.target;
+            if (t && t.closest && t.closest('td.options, .btn, .btnsmall, .btnsmall-sel, .btnstyle, .btnstyle3, .ui-slider, .ui-selectmenu-button, select, input')) {
+                card.style.transform = 'translateY(-1px)';
+                return;
+            }
             var rect = card.getBoundingClientRect();
             var cx = rect.left + rect.width / 2;
             var cy = rect.top + rect.height / 2;
