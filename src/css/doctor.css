@@ -645,6 +645,9 @@ body table[id^="itemtable"] tr .ui-slider .ui-slider-handle:focus-visible,
    ────────────────────────────────────────────────────────────────── */
 
 @media (pointer: coarse) {
+    /* Custom Graphs device picker: bare text rows, so the line box is the hit area */
+    #devicecontainer { line-height: 44px !important; }
+    #devicecontainer input[type="checkbox"].devicecheckbox { width: 24px; height: 24px; }
 
     /* Top bar: every control and pill follows the variable */
     #topBar { --topbar-h: 44px; }
