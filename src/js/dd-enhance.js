@@ -103,60 +103,17 @@
         return cell ? cell.getAttribute('data-widget-id') : null;
     }
 
-    // ── 1. Widget entrance animation — stamp --dd-widget-idx ─────────────
+    // ── 1. Widget entrance animation — one short CSS fade, then switched off ──
 
-    function stampWidgetIndices() {
+    function markGridLoadedLater() {
         var grid = document.querySelector('.dd-grid');
         if (!grid) { return; }
-        var items = grid.querySelectorAll('.grid-stack-item');
-        if (!items.length) { return; }
-
-        /* Batch: set all CSS variables + pause animations, single forced
-           reflow, then restore — re-triggers animations with correct delays */
-        items.forEach(function (item, i) {
-            var c = item.querySelector('.grid-stack-item-content');
-            if (c) {
-                c.style.setProperty('--dd-widget-idx', i);
-                c.style.animationName = 'none';
-            }
-        });
-        void grid.offsetWidth; // single reflow to flush style changes
-        items.forEach(function (item) {
-            var c = item.querySelector('.grid-stack-item-content');
-            if (c) { c.style.animationName = ''; }
-        });
-
-        /* After all animations complete, stop re-animating on later renders */
-        var delay = items.length * 32 + 520;
+        var n = grid.querySelectorAll('.grid-stack-item').length;
+        /* After the entrance fade completes, stop re-animating on later renders */
         setTimeout(function () {
             var g = document.querySelector('.dd-grid');
             if (g) { g.classList.add('dd-grid-loaded'); }
-        }, delay);
-    }
-
-    function animateNewWidget(gsItem) {
-        var c = gsItem && gsItem.querySelector('.grid-stack-item-content');
-        if (!c) { return; }
-        c.style.setProperty('--dd-widget-idx', 0);
-        c.style.animationName = 'none';
-        void c.offsetWidth;
-        c.style.animationName = '';
-    }
-
-    function watchForNewWidgets() {
-        var grid = document.querySelector('.dd-grid');
-        if (!grid) { return; }
-        var mo = new MutationObserver(function (mutations) {
-            mutations.forEach(function (m) {
-                m.addedNodes.forEach(function (node) {
-                    if (node.nodeType === 1 && node.classList &&
-                        node.classList.contains('grid-stack-item')) {
-                        animateNewWidget(node);
-                    }
-                });
-            });
-        });
-        mo.observe(grid, { childList: true });
+        }, n * 32 + 520);
     }
 
     // ── 2. Drag snap-lines — toggle .dd-dragging on .dd-page ─────────────
@@ -598,8 +555,7 @@
         onDD(function (page, scope) {
             /* Grid features wait for ng-if="gridReady" to resolve */
             waitForGrid(function () {
-                stampWidgetIndices();
-                watchForNewWidgets();
+                markGridLoadedLater();
             });
             initSnapLines();
             initUnsavedIndicator(scope);

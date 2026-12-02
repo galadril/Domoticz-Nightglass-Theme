@@ -10,6 +10,9 @@
 (function () {
     'use strict';
 
+    /* Domoticz root-aware API URL (core.js ngApiUrl); relative fallback if it is not loaded. */
+    function apiUrl(q) { return window.ngApiUrl ? window.ngApiUrl(q) : 'json.htm?' + q; }
+
     var MAX_EVENTS    = 50;
     var _events       = [];   // circular buffer, oldest first
     var _unread       = 0;
@@ -305,7 +308,7 @@
     function fetchAllowedDevices() {
         // filter=all&used=true — Domoticz's API already scopes the result to
         // devices the logged-in user has permission to access.
-        var url = 'json.htm?type=command&param=getdevices&filter=all&used=true&order=Name';
+        var url = apiUrl('type=command&param=getdevices&filter=all&used=true&order=Name');
         fetch(url, { credentials: 'same-origin', cache: 'no-store' })
             .then(function (r) { return r.json(); })
             .then(function (data) {
@@ -415,14 +418,7 @@
     /* ── Angular hooks ─────────────────────────────────────────── */
 
     function attachAngularHooks() {
-        if (!window.angular) { setTimeout(attachAngularHooks, 600); return; }
-        var bodyEl = angular.element(document.body);
-        if (!bodyEl || !bodyEl.injector || !bodyEl.injector()) {
-            setTimeout(attachAngularHooks, 400);
-            return;
-        }
-        try {
-            var $rs = bodyEl.injector().get('$rootScope');
+        window.ngWhenAngular(function ($rs) {
             window.ngLog('[Notif]', 'Angular hooks attached');
             $rs.$on('device_update', function (evt, device) { recordEvent(device); });
             $rs.$on('$routeChangeSuccess', function () {
@@ -432,9 +428,7 @@
                     scrollToCard(name);
                 }
             });
-        } catch (e) {
-            setTimeout(attachAngularHooks, 600);
-        }
+        }, { name: 'notifications', immediate: true });
     }
 
     /* ── Keyboard shortcut: N ──────────────────────────────────── */
@@ -453,7 +447,7 @@
         fetchAllowedDevices();
         // Fetch tab config if command-palette.js hasn't done it yet
         if (!window._dzTabConfig) {
-            fetch('json.htm?type=command&param=getconfig', { credentials: 'same-origin', cache: 'no-store' })
+            fetch(apiUrl('type=command&param=getconfig'), { credentials: 'same-origin', cache: 'no-store' })
                 .then(function (r) { return r.json(); })
                 .then(function (data) {
                     if (!window._dzTabConfig) {

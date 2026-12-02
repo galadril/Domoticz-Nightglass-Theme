@@ -264,11 +264,7 @@
     /* ── Angular $rootScope hooks ────────────────────────────────── */
 
     function attachAngularHooks() {
-        if (!window.angular) { setTimeout(attachAngularHooks, 600); return; }
-        var bodyEl = angular.element(document.body);
-        if (!bodyEl || !bodyEl.injector || !bodyEl.injector()) { setTimeout(attachAngularHooks, 400); return; }
-        try {
-            var $rootScope = bodyEl.injector().get('$rootScope');
+        window.ngWhenAngular(function ($rootScope) {
             window.ngLog('[Toast]', 'Angular hooks attached');
             $rootScope.$on('device_update', function (event, device) { onDeviceUpdate(device); });
             $rootScope.$on('notification',  function (event, notif)  {
@@ -281,9 +277,7 @@
                     duration: 6000
                 });
             });
-        } catch (e) {
-            setTimeout(attachAngularHooks, 600);
-        }
+        }, { name: 'toasts', immediate: true });
     }
 
     /* ── Intercept & replace Domoticz's Bootstrap .alert divs ───── */

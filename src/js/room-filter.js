@@ -21,6 +21,9 @@
 (function () {
     'use strict';
 
+    /* Domoticz root-aware API URL (core.js ngApiUrl); relative fallback if it is not loaded. */
+    function apiUrl(q) { return window.ngApiUrl ? window.ngApiUrl(q) : 'json.htm?' + q; }
+
     /* ── Debug logging ──────────────────────────────────────────── */
 
     function isDebugEnabled() {
@@ -255,7 +258,7 @@
 
     /* Fetch all used devices and plan list once on module init. */
     function initDeviceData() {
-        $.getJSON('json.htm?type=command&param=getdevices&filter=all&used=true&order=Name')
+        $.getJSON(apiUrl('type=command&param=getdevices&filter=all&used=true&order=Name'))
             .done(function (data) {
                 buildPlanMapFromDevices(data.result || []);
             })
@@ -268,7 +271,7 @@
             });
 
         if (_planOptions.length < 2) {
-            $.getJSON('json.htm?type=command&param=getplans&order=name&used=true')
+            $.getJSON(apiUrl('type=command&param=getplans&order=name&used=true'))
                 .done(function (data) {
                     if (!data.result || !data.result.length) return;
                     var opts = [{ label: 'All', index: 0, planIdx: '0' }];
@@ -1563,15 +1566,8 @@
     /* ══ Angular hooks ══════════════════════════════════════════════ */
 
     function attachHooks() {
-        if (!window.angular) { setTimeout(attachHooks, 600); return; }
-        var bodyEl = angular.element(document.body);
-        if (!bodyEl || !bodyEl.injector || !bodyEl.injector()) {
-            setTimeout(attachHooks, 400);
-            return;
-        }
-        try {
-            var $rs = bodyEl.injector().get('$rootScope');
-            try { _$route = bodyEl.injector().get('$route'); } catch (e) {}
+        window.ngWhenAngular(function ($rs) {
+            try { _$route = angular.element(document.body).injector().get('$route'); } catch (e) {}
 
             patchAngularServices();
 
@@ -1672,9 +1668,7 @@
                 if (isAnyFilterActive()) setTimeout(applyFilter, 80);
             });
 
-        } catch (e) {
-            setTimeout(attachHooks, 600);
-        }
+        }, { name: 'room-filter', immediate: true });
     }
 
     /* ══ Init ════════════════════════════════════════════════════════ */

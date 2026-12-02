@@ -1,6 +1,9 @@
 (function () {
     'use strict';
 
+    /* Domoticz root-aware API URL (core.js ngApiUrl); relative fallback if it is not loaded. */
+    function apiUrl(q) { return window.ngApiUrl ? window.ngApiUrl(q) : 'json.htm?' + q; }
+
     // ── State ──────────────────────────────────────────────────────
     var _overlay    = null;
     var _input      = null;
@@ -26,7 +29,7 @@
     };
 
     function fetchConfig() {
-        var url = 'json.htm?type=command&param=getconfig';
+        var url = apiUrl('type=command&param=getconfig');
         fetch(url, { credentials: 'same-origin', cache: 'no-store' })
             .then(function (r) { return r.json(); })
             .then(function (data) {
@@ -49,7 +52,7 @@
     function fetchAll() {
         // filter=all&used=true — Domoticz's API already scopes the result to
         // devices the logged-in user has permission to access.
-        var url = 'json.htm?type=command&param=getdevices&filter=all&used=true&order=Name';
+        var url = apiUrl('type=command&param=getdevices&filter=all&used=true&order=Name');
         fetch(url, { credentials: 'same-origin', cache: 'no-store' })
             .then(function (r) { return r.json(); })
             .then(function (data) {
@@ -617,8 +620,8 @@
         } else {
             cmd = 'Toggle';
         }
-        fetch('json.htm?type=command&param=' + param +
-              '&idx=' + d.idx + '&switchcmd=' + cmd,
+        fetch(apiUrl('type=command&param=' + param +
+              '&idx=' + d.idx + '&switchcmd=' + cmd),
               { credentials: 'same-origin' })
             .then(function (r) { return r.json(); })
             .then(function () {
@@ -634,8 +637,8 @@
 
     function apiCommand(d, cmd, cb) {
         var param = (d.Type === 'Scene' || d.Type === 'Group') ? 'switchscene' : 'switchlight';
-        fetch('json.htm?type=command&param=' + param +
-              '&idx=' + d.idx + '&switchcmd=' + encodeURIComponent(cmd),
+        fetch(apiUrl('type=command&param=' + param +
+              '&idx=' + d.idx + '&switchcmd=' + encodeURIComponent(cmd)),
               { credentials: 'same-origin' })
             .then(function (r) { return r.json(); })
             .then(function () { d.Status = cmd; if (cb) cb(); })
@@ -643,16 +646,16 @@
     }
 
     function apiSetLevel(d, level, cb) {
-        fetch('json.htm?type=command&param=switchlight&idx=' + d.idx +
-              '&switchcmd=Set+Level&level=' + level,
+        fetch(apiUrl('type=command&param=switchlight&idx=' + d.idx +
+              '&switchcmd=Set+Level&level=' + level),
               { credentials: 'same-origin' })
             .then(function () { if (cb) cb(); })
             .catch(function () {});
     }
 
     function apiSetSelector(d, level, cb) {
-        fetch('json.htm?type=command&param=switchlight&idx=' + d.idx +
-              '&switchcmd=Set+Level&level=' + level,
+        fetch(apiUrl('type=command&param=switchlight&idx=' + d.idx +
+              '&switchcmd=Set+Level&level=' + level),
               { credentials: 'same-origin' })
             .then(function () { if (cb) cb(); })
             .catch(function () {});
@@ -1044,11 +1047,7 @@
     // ── Track recent device changes + pending highlight after navigation ──
 
     function hookAngular() {
-        if (!window.angular) { setTimeout(hookAngular, 600); return; }
-        var body = angular.element(document.body);
-        if (!body || !body.injector || !body.injector()) { setTimeout(hookAngular, 400); return; }
-        try {
-            var $rootScope = body.injector().get('$rootScope');
+        window.ngWhenAngular(function ($rootScope) {
             $rootScope.$on('device_update', function (evt, d) { patchDevice(d); });
             $rootScope.$on('$routeChangeSuccess', function () {
                 if (_pendingHighlight) {
@@ -1057,7 +1056,7 @@
                     scrollToCard(idx);
                 }
             });
-        } catch (e) { setTimeout(hookAngular, 600); }
+        }, { name: 'command-palette', immediate: true });
     }
 
     // ── Intercept Domoticz search bar ──────────────────────────────
@@ -1174,21 +1173,12 @@
 
         // Also hook into Angular route changes if available
         function hookAngularRoutes() {
-            if (!window.angular) {
-                setTimeout(hookAngularRoutes, 300);
-                return;
-            }
-            var body = angular.element(document.body);
-            if (!body || !body.injector || !body.injector()) {
-                setTimeout(hookAngularRoutes, 300);
-                return;
-            }
-            try {
-                body.injector().get('$rootScope').$on('$routeChangeSuccess', function() {
+            window.ngWhenAngular(function ($rootScope) {
+                $rootScope.$on('$routeChangeSuccess', function() {
                     // Re-add button after route change
                     setTimeout(addCommandPaletteTrigger, 50);
                 });
-            } catch (e) {}
+            }, { name: 'command-palette-routes', immediate: true, delay: 300 });
         }
 
         hookAngularRoutes();

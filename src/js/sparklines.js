@@ -29,14 +29,9 @@
         // Resolve accent color at render time (CSS vars don't resolve in innerHTML SVGs)
         var color = getComputedStyle(document.documentElement)
                         .getPropertyValue('--dz-accent-color').trim() || '#4e9af1';
-        var gid = 'dzsg' + (idx || '0');
         return '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none"' +
                ' xmlns="http://www.w3.org/2000/svg">' +
-               '<defs><linearGradient id="' + gid + '" x1="0" y1="0" x2="0" y2="1">' +
-               '<stop offset="0%" stop-color="' + color + '" stop-opacity="0.9"/>' +
-               '<stop offset="100%" stop-color="' + color + '" stop-opacity="0.1"/>' +
-               '</linearGradient></defs>' +
-               '<path d="' + areaPath + '" fill="url(#' + gid + ')"/>' +
+               '<path d="' + areaPath + '" fill="' + color + '" fill-opacity="0.18"/>' +
                '<polyline points="' + linePts + '" fill="none" stroke="' + color + '"' +
                ' stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>' +
                '</svg>';
@@ -47,37 +42,105 @@
        never disagree about what a sparkline looks like. */
     window._dzSparklineSVG = svgSparkline;
 
-    // Base path: strips the hash and trailing filename, keeps the directory
-    // e.g. "http://server:8080/"        → ""
-    //      "http://server/domoticz/"    → "domoticz/"
-    var BASE = (function () {
-        var p = window.location.pathname.replace(/\/[^/]*$/, '/');
-        return p;
-    })();
+    /* API URL via core.js's ngApiUrl (root derived from the theme's script URL). */
+    function apiUrl(q) {
+        return window.ngApiUrl ? window.ngApiUrl(q) : 'json.htm?' + q;
+    }
 
-    function tryNextSensor(idx, wrap, si) {
-        if (si >= SENSORS.length) return;
-        var url = BASE + 'json.htm?type=command&param=graph&sensor=' + SENSORS[si] + '&idx=' + idx + '&range=day';
-        fetch(url, { credentials: 'same-origin', cache: 'no-store' })
-            .then(function (r) { return r.json(); })
-            .then(function (data) {
-                var result = data && data.result;
-                if (!result || !result.length) { tryNextSensor(idx, wrap, si + 1); return; }
-                var field = null;
-                VALUE_KEYS.forEach(function (k) {
-                    if (field === null && result[0][k] !== undefined) field = k;
-                });
-                if (!field) { tryNextSensor(idx, wrap, si + 1); return; }
-                var vals = result.map(function (r) { return parseFloat(r[field]); })
-                                 .filter(function (v) { return !isNaN(v); });
-                if (vals.length < 4) { tryNextSensor(idx, wrap, si + 1); return; }
-                cache[idx] = vals;
-                window.ngLog('[Spark]', 'idx:', idx, 'sensor:', SENSORS[si],
-                    'field:', field, 'points:', vals.length);
-                wrap.innerHTML = svgSparkline(vals, idx);
-                wrap.style.display = '';
-            })
-            .catch(function () { tryNextSensor(idx, wrap, si + 1); });
+    /* Everything below is gated on the 'sparklines' setting, read lazily
+       (settings arrive after this file runs).  Without the settings module
+       the feature stays on, as before. */
+    function enabled() {
+        var st = window.dzNightglassSettings;
+        return !st || !!st.get('sparklines');
+    }
+
+    var CARD_SEL = 'div.item.itemBlock, .itemBlock > div.item';
+
+    /* Strict: itemtable cards only, because markup is injected into the result. */
+    function findCardByIdx(idx) {
+        return window._dzFindCard ? window._dzFindCard(idx, true) : null;
+    }
+
+    // ── Negative cache (sessionStorage, 10 min) ──────────────────────
+    // A device with no graph data would otherwise cost up to six requests on
+    // every route change.  Failed idx are remembered for the session.
+    var FAIL_KEY = 'ngSparkFail';
+    var FAIL_TTL = 10 * 60 * 1000;
+
+    function failMap() {
+        try { return JSON.parse(sessionStorage.getItem(FAIL_KEY) || '{}') || {}; }
+        catch (e) { return {}; }
+    }
+    function isFailed(idx) {
+        var t = failMap()[idx];
+        return !!t && (Date.now() - t) < FAIL_TTL;
+    }
+    function markFailed(idx) {
+        try {
+            var m = failMap(), now = Date.now();
+            Object.keys(m).forEach(function (k) { if (now - m[k] >= FAIL_TTL) delete m[k]; });
+            m[idx] = now;
+            sessionStorage.setItem(FAIL_KEY, JSON.stringify(m));
+        } catch (e) { /* storage unavailable: just refetch next time */ }
+    }
+
+    // ── Request limiter: at most MAX_CONCURRENT graph requests in flight ──
+    var MAX_CONCURRENT = 3;
+    var _active = 0;
+    var _queue  = [];
+
+    function pump() {
+        while (_active < MAX_CONCURRENT && _queue.length) {
+            var job = _queue.shift();
+            _active++;
+            job();
+        }
+    }
+    // Resolves with the parsed JSON (or rejects); the slot frees either way.
+    function graphFetch(sensor, idx, range) {
+        return new Promise(function (resolve, reject) {
+            _queue.push(function () {
+                var url = apiUrl('type=command&param=graph&sensor=' + sensor +
+                                 '&idx=' + idx + '&range=' + range);
+                fetch(url, { credentials: 'same-origin', cache: 'no-store' })
+                    .then(function (r) { return r.json(); })
+                    .then(function (d) { _active--; pump(); resolve(d); },
+                          function (e) { _active--; pump(); reject(e); });
+            });
+            pump();
+        });
+    }
+
+    function valuesFrom(data, minPoints) {
+        var result = data && data.result;
+        if (!result || !result.length) return null;
+        var field = null;
+        VALUE_KEYS.forEach(function (k) {
+            if (field === null && result[0][k] !== undefined) field = k;
+        });
+        if (!field) return null;
+        var vals = result.map(function (r) { return parseFloat(r[field]); })
+                         .filter(function (v) { return !isNaN(v); });
+        return vals.length >= minPoints ? { vals: vals, field: field } : null;
+    }
+
+    /* sawResponse: at least one fetch returned parseable JSON (without usable
+       values).  Only then is the device recorded as having no history; if every
+       fetch rejected (network down) nothing is marked, so a later pass retries. */
+    function tryNextSensor(idx, wrap, si, sawResponse) {
+        if (si >= SENSORS.length) { wrap._dzBusy = false; if (sawResponse) markFailed(idx); return; }
+        if (!enabled()) { wrap._dzBusy = false; return; }
+        graphFetch(SENSORS[si], idx, 'day').then(function (data) {
+            var got = valuesFrom(data, 4);
+            if (!got) { tryNextSensor(idx, wrap, si + 1, true); return; }
+            cache[idx] = got.vals;
+            window.ngLog('[Spark]', 'idx:', idx, 'sensor:', SENSORS[si],
+                'field:', got.field, 'points:', got.vals.length);
+            wrap.innerHTML = svgSparkline(got.vals, idx);
+            wrap.style.display = '';
+            wrap._dzBusy = false;
+        }, function () { tryNextSensor(idx, wrap, si + 1, sawResponse); });
     }
 
     function getCardIdx(card) {
@@ -100,13 +163,60 @@
         return null;
     }
 
+    // ── History fetch only for cards near the viewport ───────────────
+    var _io = null;
+    var _ioTargets = typeof WeakMap === 'function' ? new WeakMap() : null;
+
+    function seedCard(idx, wrap) {
+        if (!wrap.isConnected && wrap.isConnected !== undefined) return;
+        if (cache[idx]) {
+            wrap.innerHTML = svgSparkline(cache[idx], idx);
+            wrap.style.display = '';
+        } else if (!isFailed(idx)) {
+            wrap._dzBusy = true;   // fetch in flight: later passes must not duplicate it
+            tryNextSensor(idx, wrap, 0, false);
+        }
+    }
+
+    function getObserver() {
+        if (_io || typeof IntersectionObserver !== 'function' || !_ioTargets) return _io;
+        _io = new IntersectionObserver(function (entries) {
+            for (var i = 0; i < entries.length; i++) {
+                if (!entries[i].isIntersecting) continue;
+                var card = entries[i].target;
+                _io.unobserve(card);
+                var job = _ioTargets.get(card);
+                _ioTargets.delete(card);
+                if (job && enabled()) seedCard(job.idx, job.wrap);
+            }
+        }, { rootMargin: '200px 0px' });
+        return _io;
+    }
+
+    function stopViewportObserver() {
+        if (_io) { _io.disconnect(); _io = null; }
+    }
+
     function addSparklines() {
-        var cards = document.querySelectorAll('div.item.itemBlock, .itemBlock > div.item');
+        if (!enabled()) return;
+        var cards = document.querySelectorAll(CARD_SEL);
         window.ngLog('[Spark]', 'addSparklines: scanning', cards.length, 'cards');
         var added = 0;
         for (var c = 0; c < cards.length; c++) {
             var card = cards[c];
-            if (card.querySelector('.dz-sparkline-wrap')) continue;
+            var oldWrap = card.querySelector('.dz-sparkline-wrap');
+            if (oldWrap) {
+                /* Done: it has content. Failed: nothing to show. Otherwise the
+                   card was observed but never seeded (observer disconnected on
+                   navigation), so re-observe it. */
+                var oidx = getCardIdx(card);
+                if (oldWrap.firstChild || oldWrap._dzBusy || !oidx || isFailed(oidx)) continue;
+                if (_ioTargets && _ioTargets.has(card)) continue;
+                var oio = cache[oidx] ? null : getObserver();
+                if (oio) { _ioTargets.set(card, { idx: oidx, wrap: oldWrap }); oio.observe(card); }
+                else seedCard(oidx, oldWrap);
+                continue;
+            }
             if (!card.querySelector('table[id^="itemtable"]')) continue;
             // Any card showing a numeric reading is a candidate
             var bigtext = card.querySelector('td#bigtext');
@@ -121,24 +231,30 @@
             wrap.style.display = 'none';
             // Insert as first child so it sits behind all card content
             card.insertBefore(wrap, card.firstChild);
-            if (cache[idx]) {
-                wrap.innerHTML = svgSparkline(cache[idx], idx);
-                wrap.style.display = '';
+            var io = cache[idx] ? null : getObserver();
+            if (io) {
+                _ioTargets.set(card, { idx: idx, wrap: wrap });
+                io.observe(card);
             } else {
-                tryNextSensor(idx, wrap, 0);
+                seedCard(idx, wrap);   // cached data, or no IntersectionObserver
             }
         }
         window.ngLog('[Spark]', 'addSparklines: added wraps to', added, 'new cards');
     }
 
     // addSparklines is NOT in _dzExtraProcessors (avoids flooding param=graph calls).
-    // It runs on DOMContentLoaded (with retries, since Angular renders after DOMContentLoaded),
-    // on hashchange, and on Angular's $routeChangeSuccess.
+    // One schedule per navigation: hashchange and Angular's $routeChangeSuccess
+    // both announce the same navigation, so a new request restarts the timers
+    // instead of stacking a second set.  Retries catch Angular's lazy rendering.
+    var _initTimers = [];
     function scheduleSparklineInit() {
-        // Three retries to catch Angular's lazy rendering on initial load / route change
-        setTimeout(addSparklines, 400);
-        setTimeout(addSparklines, 1200);
-        setTimeout(addSparklines, 2500);
+        _initTimers.forEach(clearTimeout);
+        _initTimers = [];
+        if (!enabled()) return;
+        stopViewportObserver();            // old cards are gone after navigating
+        [400, 1200, 2500].forEach(function (ms) {
+            _initTimers.push(setTimeout(addSparklines, ms));
+        });
     }
 
     if (document.readyState === 'loading') {
@@ -156,17 +272,16 @@
     var REFRESH_COOLDOWN = 30 * 1000;  // ignore re-triggers for same device within 30 s
     var lastRefresh      = {};         // idx → timestamp (ms)
 
-    function findCardByIdx(idx) {
-        var tbl = document.getElementById('itemtable' + idx);
-        if (!tbl) return null;
-        var el = tbl.parentElement;
-        while (el && el !== document.body) {
-            if (el.classList.contains('itemBlock')) return el;
-            if (el.classList.contains('item') &&
-                el.parentElement && el.parentElement.classList.contains('itemBlock')) return el;
-            el = el.parentElement;
+    function ensureWrap(card) {
+        var wrap = card.querySelector('.dz-sparkline-wrap');
+        if (!wrap) {
+            // Angular re-rendered the card and removed our wrap — re-insert it
+            card.style.position = 'relative';
+            wrap = document.createElement('div');
+            wrap.className = 'dz-sparkline-wrap';
+            card.insertBefore(wrap, card.firstChild);
         }
-        return null;
+        return wrap;
     }
 
     function refreshSingle(idx) {
@@ -186,96 +301,159 @@
         window.ngLog('[Spark]', 'refreshSingle idx:', idx, '— fetching hour data');
 
         (function fetchHour(si) {
-            if (si >= SENSORS.length) return;
-            var url = BASE + 'json.htm?type=command&param=graph&sensor=' + SENSORS[si] +
-                      '&idx=' + idx + '&range=hour';
-            fetch(url, { credentials: 'same-origin', cache: 'no-store' })
-                .then(function (r) { return r.json(); })
-                .then(function (data) {
-                    var result = data && data.result;
-                    if (!result || !result.length) { fetchHour(si + 1); return; }
-                    var field = null;
-                    VALUE_KEYS.forEach(function (k) {
-                        if (field === null && result[0][k] !== undefined) field = k;
-                    });
-                    if (!field) { fetchHour(si + 1); return; }
-                    var vals = result.map(function (r) { return parseFloat(r[field]); })
-                                     .filter(function (v) { return !isNaN(v); });
-                    if (vals.length < 2) { fetchHour(si + 1); return; }
-                    if (vals.length > MAX_POINTS) vals = vals.slice(vals.length - MAX_POINTS);
-                    cache[idx] = vals;
-                    // Re-look up card and wrap from live DOM — the pre-fetch
-                    // reference (guardCard) may now be detached/stale.
-                    var card = findCardByIdx(idx);
-                    if (!card) return;
-                    var wrap = card.querySelector('.dz-sparkline-wrap');
-                    if (!wrap) {
-                        // Wrap was removed while request was in flight — re-insert.
-                        card.style.position = 'relative';
-                        wrap = document.createElement('div');
-                        wrap.className = 'dz-sparkline-wrap';
-                        card.insertBefore(wrap, card.firstChild);
-                    }
-                    wrap.innerHTML = svgSparkline(vals, idx);
-                    wrap.style.display = '';
-                })
-                .catch(function () { fetchHour(si + 1); });
+            if (si >= SENSORS.length || !enabled()) return;
+            graphFetch(SENSORS[si], idx, 'hour').then(function (data) {
+                var got = valuesFrom(data, 2);
+                if (!got) { fetchHour(si + 1); return; }
+                var vals = got.vals;
+                if (vals.length > MAX_POINTS) vals = vals.slice(vals.length - MAX_POINTS);
+                cache[idx] = vals;
+                // Re-look up card and wrap from live DOM — the pre-fetch
+                // reference (guardCard) may now be detached/stale.
+                var card = findCardByIdx(idx);
+                if (!card) return;
+                var wrap = ensureWrap(card);
+                wrap.innerHTML = svgSparkline(vals, idx);
+                wrap.style.display = '';
+            }, function () { fetchHour(si + 1); });
         })(0);
     }
 
-    // Read the current bigtext value from the DOM and append to cache — no HTTP.
-    function appendFromBigtext(idx, td) {
-        if (!cache[idx]) return;
-        var text = td ? (td.textContent || td.innerText || '') : '';
-        var val = parseSparklineValue(text);
-        if (isNaN(val)) return;
-        cache[idx].push(val);
-        if (cache[idx].length > MAX_POINTS) cache[idx].splice(0, cache[idx].length - MAX_POINTS);
-        lastRefresh[idx] = Date.now();
-        var snap = cache[idx].slice();
-        setTimeout(function () {
-            var card = findCardByIdx(idx);
-            if (!card) return;
-            var wrap = card.querySelector('.dz-sparkline-wrap');
-            if (!wrap) return;
-            wrap.innerHTML = svgSparkline(snap, idx);
-            wrap.style.display = '';
-        }, 0);
+    // ── One reading, one point ───────────────────────────────────────
+    // A device update reaches us twice: as Angular's device_update event
+    // and, a moment later, as the rewritten #bigtext cell.  Both call
+    // appendPoint; an identical value arriving within DEDUPE_MS of the last
+    // point for that device is the same reading and is dropped.
+    var DEDUPE_MS = 3000;
+    var _lastPoint = {};       // idx → { v, t }
+    var _drawIdx   = {};       // idx → true, drawn once per frame
+    var _drawRaf   = 0;
+
+    function parseSparklineValue(data) {
+        // Extracts the leading numeric value from strings like "21.5 C",
+        // "45 %", "250 Watt", "1.234 kWh", etc.  Returns NaN for non-numeric
+        // payloads like "On" / "Off" so those are silently skipped.
+        if (!data) return NaN;
+        var m = String(data).match(/^-?[\d.]+/);
+        return m ? parseFloat(m[0]) : NaN;
     }
 
-    // Watch for bigtext mutations (Angular rewrites text nodes when a device updates)
-    var _sparkObs = null;
+    function flushDraw() {
+        _drawRaf = 0;
+        if (document.hidden) return;       // redrawn on visibilitychange
+        var idxs = Object.keys(_drawIdx);
+        _drawIdx = {};
+        idxs.forEach(function (idx) {
+            if (!cache[idx]) return;
+            var card = findCardByIdx(idx);
+            if (!card) return;
+            var wrap = ensureWrap(card);
+            wrap.innerHTML = svgSparkline(cache[idx], idx);
+            wrap.style.display = '';
+        });
+    }
+
+    function scheduleDraw(idx) {
+        _drawIdx[idx] = true;
+        if (_drawRaf || document.hidden) return;
+        // After Angular's digest: updating innerHTML inside the $on handler
+        // could be overwritten when the digest finishes re-rendering the card.
+        _drawRaf = (window.requestAnimationFrame || function (f) { return setTimeout(f, 16); })(flushDraw);
+    }
+
+    document.addEventListener('visibilitychange', function () {
+        if (!document.hidden && Object.keys(_drawIdx).length) scheduleDraw(Object.keys(_drawIdx)[0]);
+    });
+
+    function appendPoint(idx, val) {
+        if (!enabled() || !cache[idx] || isNaN(val)) return; // only sparklines already seeded
+        var now  = Date.now();
+        var last = _lastPoint[idx];
+        if (last && last.v === val && (now - last.t) < DEDUPE_MS) return;
+        _lastPoint[idx] = { v: val, t: now };
+        cache[idx].push(val);
+        if (cache[idx].length > MAX_POINTS) cache[idx].splice(0, cache[idx].length - MAX_POINTS);
+        // Real-time update: the periodic-refresh path need not fetch for 30 s.
+        lastRefresh[idx] = now;
+        scheduleDraw(idx);
+    }
+
+    // Watch for bigtext mutations (Angular rewrites the cell when a device updates).
+    var _sparkObs  = null;
+    var _pendingTds = [];
+    var _obsRaf    = 0;
+
+    function bigtextOf(node) {
+        if (!node || node.nodeType !== 1) node = node && node.parentElement;
+        if (!node) return null;
+        if (node.id === 'bigtext' && node.tagName === 'TD') return node;
+        return node.closest ? node.closest('td#bigtext') : null;
+    }
+
+    function processPendingTds() {
+        _obsRaf = 0;
+        var tds = _pendingTds;
+        _pendingTds = [];
+        for (var i = 0; i < tds.length; i++) {
+            var td = tds[i];
+            var card = td.closest ? td.closest(CARD_SEL) : null;
+            if (!card) continue;
+            var idx = getCardIdx(card);
+            // Use DOM value directly — zero HTTP calls
+            if (idx) appendPoint(idx, parseSparklineValue(td.textContent || ''));
+        }
+    }
+
     function startSparklineObserver() {
-        if (_sparkObs || !window.MutationObserver) return;
+        if (_sparkObs || !window.MutationObserver || !enabled()) return;
+        var root = document.getElementById('main-view') || document.getElementById('main-content') || document.body;
+        if (!root) return;
         window.ngLog('[Spark]', 'MutationObserver started for bigtext changes');
         _sparkObs = new MutationObserver(function (mutations) {
+            if (!enabled()) { stopSparklineObserver(); return; }
             for (var i = 0; i < mutations.length; i++) {
-                var target = mutations[i].target;
-                var td = null;
-                if (target.id === 'bigtext' && target.tagName === 'TD') {
-                    td = target;
-                } else if (target.querySelector) {
-                    td = target.querySelector('td#bigtext');
-                }
-                if (!td) continue;
-                var card = td.closest
-                    ? td.closest('div.item.itemBlock, .itemBlock > div.item')
-                    : null;
-                if (!card) continue;
-                var idx = getCardIdx(card);
-                // Use DOM value directly — zero HTTP calls
-                if (idx) appendFromBigtext(idx, td);
+                // Only the cell that changed: a container-level target must
+                // never resolve to some other card's cell.
+                var td = bigtextOf(mutations[i].target);
+                if (td && _pendingTds.indexOf(td) === -1) _pendingTds.push(td);
+            }
+            if (_pendingTds.length && !_obsRaf) {
+                _obsRaf = (window.requestAnimationFrame || function (f) { return setTimeout(f, 16); })(processPendingTds);
             }
         });
-        if (!document.body) return;
-        _sparkObs.observe(document.body, { subtree: true, childList: true });
+        _sparkObs.observe(root, { subtree: true, childList: true });
     }
+
+    function stopSparklineObserver() {
+        if (_sparkObs) { _sparkObs.disconnect(); _sparkObs = null; }
+        _pendingTds = [];
+    }
+
+    // Called by the settings panel whenever settings are applied: off -> on
+    // starts the feature without a navigation, on -> off stops all work.
+    var _wasEnabled = null;
+    window._dzSparklinesApply = function () {
+        var on = enabled();
+        if (on === _wasEnabled) return;
+        var first = _wasEnabled === null;
+        _wasEnabled = on;
+        if (on) {
+            startSparklineObserver();
+            if (!first) scheduleSparklineInit();
+        } else {
+            _initTimers.forEach(clearTimeout);
+            _initTimers = [];
+            stopViewportObserver();
+            stopSparklineObserver();
+        }
+    };
 
     // Safety-net: re-fetch graph data every 10 min as absolute fallback.
     // Normal updates come from device_update (WebSocket) + bigtext DOM observer.
     function schedulePeriodicRefresh() {
         setInterval(function () {
-            var cards = document.querySelectorAll('div.item.itemBlock, .itemBlock > div.item');
+            if (document.hidden || !enabled()) return;
+            var cards = document.querySelectorAll(CARD_SEL);
             for (var c = 0; c < cards.length; c++) {
                 var wrap = cards[c].querySelector('.dz-sparkline-wrap');
                 if (!wrap || wrap.style.display === 'none') continue;
@@ -294,65 +472,13 @@
 
     // ── WebSocket-driven sparkline updates ───────────────────────────
     // Appends new sensor values directly from Angular's device_update event
-    // (broadcast whenever Domoticz's WebSocket feed delivers a device change),
-    // completely replacing the HTTP-fetch path for subsequent data points.
-
-    function parseSparklineValue(data) {
-        // Extracts the leading numeric value from strings like "21.5 C",
-        // "45 %", "250 Watt", "1.234 kWh", etc.  Returns NaN for non-numeric
-        // payloads like "On" / "Off" so those are silently skipped.
-        if (!data) return NaN;
-        var m = String(data).match(/^-?[\d.]+/);
-        return m ? parseFloat(m[0]) : NaN;
-    }
+    // (broadcast whenever Domoticz's WebSocket feed delivers a device change).
 
     function wsAppendSparkline(device) {
+        if (!device || !enabled()) return;
         var idx = String(device.idx || device.ID || '');
-        if (!idx || !cache[idx]) return; // only update sparklines already seeded with history
-
-        var val = parseSparklineValue(device.Data || '');
-        if (isNaN(val)) return;
-
-        // Append and trim rolling window
-        cache[idx].push(val);
-        if (cache[idx].length > MAX_POINTS) cache[idx].splice(0, cache[idx].length - MAX_POINTS);
-
-        // Update lastRefresh immediately so the periodic-refresh path won't
-        // fire an HTTP fetch for 30 s after this real-time update.
-        lastRefresh[idx] = Date.now();
-
-        // Defer DOM update to AFTER Angular's digest cycle.  The $on handler
-        // fires while Angular is still digesting; updating innerHTML now can
-        // be overwritten when Angular finishes re-rendering the card bindings.
-        // setTimeout(fn, 0) lets Angular finish first.
-        var snapCache = cache[idx].slice(); // snapshot so late mutations don't affect this paint
-        setTimeout(function () {
-            var card = findCardByIdx(idx);
-            if (!card) return;
-            var wrap = card.querySelector('.dz-sparkline-wrap');
-            if (!wrap) {
-                // Angular re-rendered the card and removed our wrap — re-insert it
-                card.style.position = 'relative';
-                wrap = document.createElement('div');
-                wrap.className = 'dz-sparkline-wrap';
-                card.insertBefore(wrap, card.firstChild);
-            }
-            wrap.innerHTML = svgSparkline(snapCache, idx);
-            wrap.style.display = '';
-        }, 0);
-    }
-
-    function refreshAllVisible() {
-        // Refresh every visible sparkline card via HTTP (respects REFRESH_COOLDOWN).
-        // Called on time_update (~60 s) so sparklines stay fresh even when
-        // device_update events are not broadcast for sensor-type devices.
-        var cards = document.querySelectorAll('div.item.itemBlock, .itemBlock > div.item');
-        for (var c = 0; c < cards.length; c++) {
-            var wrap = cards[c].querySelector('.dz-sparkline-wrap');
-            if (!wrap || wrap.style.display === 'none') continue;
-            var idx = getCardIdx(cards[c]);
-            if (idx) refreshSingle(idx);
-        }
+        if (!idx) return;
+        appendPoint(idx, parseSparklineValue(device.Data || ''));
     }
 
     // Flash a device card when it receives a WebSocket update.
@@ -361,6 +487,9 @@
     var FLASH_MIN_INTERVAL = 1500; // ms
 
     function wsFlashCard(device) {
+        if (!device) return;
+        var st = window.dzNightglassSettings;
+        if (st && st.get('stateFlash') === false) return;
         var idx = String(device.idx || device.ID || '');
         if (!idx) return;
         var now = Date.now();
@@ -376,27 +505,14 @@
         var cls = (!hasBinary || on) ? 'dz-flash-on' : 'dz-flash-off';
 
         setTimeout(function () {
-            // Primary lookup: standard dashboard/switch card via itemtable{idx}
-            var flashEl = findCardByIdx(idx);
+            // itemtable{idx} card first, then the weather-widget / template-id fallbacks
+            var flashEl = window._dzFindCard ? window._dzFindCard(idx) : null;
 
             // Always use the outermost itemBlock so outline isn't clipped by inner overflow
             if (flashEl && !flashEl.classList.contains('itemBlock')) {
                 var outer = flashEl.closest ? flashEl.closest('.itemBlock') : flashEl.parentElement;
                 if (outer) flashEl = outer;
             }
-
-            // Fallback: weather widgets use id="{idx}" directly inside #weatherwidgets
-            if (!flashEl) {
-                var byId = document.getElementById(idx);
-                if (byId) flashEl = byId;
-            }
-
-            // Fallback: any element whose id ends with the idx (covers various page templates)
-            if (!flashEl) {
-                var any = document.querySelector('[id$="_' + idx + '"], [id="domoticz_' + idx + '"]');
-                if (any) flashEl = any;
-            }
-
             if (!flashEl) return;
 
             flashEl.classList.remove('dz-flash-on', 'dz-flash-off');
@@ -410,11 +526,7 @@
     }
 
     function attachSparklineWsHook() {
-        if (!window.angular) { setTimeout(attachSparklineWsHook, 600); return; }
-        var bodyEl = angular.element(document.body);
-        if (!bodyEl || !bodyEl.injector || !bodyEl.injector()) { setTimeout(attachSparklineWsHook, 400); return; }
-        try {
-            var $rootScope = bodyEl.injector().get('$rootScope');
+        window.ngWhenAngular(function ($rootScope) {
             $rootScope.$on('device_update', function (evt, device) {
                 wsAppendSparkline(device);
                 wsFlashCard(device);
@@ -422,13 +534,12 @@
             $rootScope.$on('scene_update', function (evt, scene) {
                 wsFlashCard(scene);
             });
-            // Re-seed sparklines after Angular route changes
+            // Re-seed sparklines after Angular route changes (restarts the
+            // timers a hashchange just started: one schedule per navigation)
             $rootScope.$on('$routeChangeSuccess', function () {
                 scheduleSparklineInit();
             });
-        } catch (e) {
-            setTimeout(attachSparklineWsHook, 600);
-        }
+        }, { name: 'sparklines', immediate: true, delay: 500 });
     }
 
     if (document.readyState === 'loading') {
