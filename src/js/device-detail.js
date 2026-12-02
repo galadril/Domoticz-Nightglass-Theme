@@ -30,6 +30,9 @@
 (function () {
     'use strict';
 
+    /* Domoticz root-aware API URL (core.js ngApiUrl); relative fallback if it is not loaded. */
+    function apiUrl(q) { return window.ngApiUrl ? window.ngApiUrl(q) : 'json.htm?' + q; }
+
     /* Mark the document as managed as early as this module executes (well
        before any device page / utility dialog renders). CSS keys off this to
        hide the native icon combos from first paint, so the user never sees the
@@ -160,7 +163,7 @@
 
     function fetchCustomSet(cb) {
         if (_customSet) { cb(_customSet); return; }
-        fetch('json.htm?type=command&param=getcustomiconset', { credentials: 'same-origin' })
+        fetch(apiUrl('type=command&param=getcustomiconset'), { credentials: 'same-origin' })
             .then(function (r) { return r.json(); })
             .then(function (d) { _customSet = (d && d.result) || []; cb(_customSet); })
             .catch(function () { _customSet = []; cb(_customSet); });
@@ -168,7 +171,7 @@
 
     function fetchDevice(idx, cb) {
         if (_devByIdx[idx]) { cb(_devByIdx[idx]); return; }
-        fetch('json.htm?type=command&param=getdevices&rid=' + encodeURIComponent(idx),
+        fetch(apiUrl('type=command&param=getdevices&rid=' + encodeURIComponent(idx)),
               { credentials: 'same-origin' })
             .then(function (r) { return r.json(); })
             .then(function (d) {
@@ -783,13 +786,13 @@
         /* A glyph wins if both were somehow given, matching the precedence the
            server renders with, so what is stored is what will be drawn. */
         var image = icon ? 0 : (parseInt(spec.image, 10) || 0);
-        var url = 'json.htm?type=command&param=setused&used=true' +
+        var url = apiUrl('type=command&param=setused&used=true' +
                   '&idx=' + encodeURIComponent(idx) +
                   '&icon=' + encodeURIComponent(icon) +
                   '&customimage=' + image +
                   /* Unchanged, and only here because customimage needs it. */
                   '&name=' + encodeURIComponent(device.Name) +
-                  '&protected=' + (device.Protected ? 'true' : 'false');
+                  '&protected=' + (device.Protected ? 'true' : 'false'));
         var denied = false;
         fetch(url, { credentials: 'same-origin' })
             .then(function (r) {

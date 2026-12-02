@@ -312,7 +312,7 @@
 
 /* ==================================================================
  *  Navbar sliding indicator + hover tracking
- *  Positions a glowing pill under the active nav item and smoothly
+ *  Positions a flat underline under the active nav item and smoothly
  *  slides it to hovered items, returning to active on mouse-leave.
  * ================================================================== */
 
@@ -516,35 +516,22 @@
 /* ==================================================================
  *  Nightglass Theme Settings Panel
  *  Injects a themed config panel into the Domoticz Settings page.
- *  On Domoticz build ≥ 17806 settings are persisted via the ThemeSettings
- *  API (preferences DB).  On older builds the legacy ngTheme_settings user
- *  variable is used as a fallback.  localStorage is always kept in sync as
- *  a local cache so settings apply instantly on every page load.
+ *  Settings are persisted through Domoticz's per-user ThemeSettings API
+ *  (themesettings_get / themesettings_set, the preferences DB).  When that
+ *  API is unreachable or the session has no identity, the settings stay in
+ *  localStorage only.  localStorage is always kept in sync as a local cache:
+ *  it is applied synchronously at load (first paint) and reconciled once the
+ *  server copy arrives.
  * ================================================================== */
 
 (function () {
     'use strict';
 
-    // Domoticz build ≥ 17806 supports ThemeSettings in the preferences DB.
-    // Older builds use a user variable (ngTheme_settings) as fallback.
     var THEME_NAME = 'Nightglass';
-    var UVAR_NAME  = 'ngTheme_settings'; // legacy user-variable name
-    var UVAR_TYPE  = 2;                  // Domoticz "string" type
 
-    // User-saved color presets are stored in their own Domoticz user variable
-    // rather than inside the ThemeSettings blob.  A single preset is ~660 chars
-    // (full dark+light color sets + preview + metadata), so a handful would blow
-    // past the 2500-char Preferences cap (issue #203).  User variables live in
-    // the UserVariables table — no size cap, and still server-side so presets
-    // sync across browsers.  Bounded scalar config stays in ThemeSettings;
-    // unbounded user data lives here.
-    var PRESETS_UVAR = 'ngTheme_presets';
-    var PRESETS_KEY  = 'userPresets';    // the _settings key held externally
-
-    // Base path for API calls
-    var BASE = (function () {
-        return window.location.pathname.replace(/\/[^/]*$/, '/');
-    })();
+    // The key of _settings that holds the user-saved colour presets (a JSON
+    // array string, part of the ThemeSettings blob).
+    var PRESETS_KEY  = 'userPresets';
 
     /* ── Default settings ──────────────────────────────────────── */
     var DEFAULTS = {
@@ -554,14 +541,13 @@
         /* favStarIcons / trendArrowIcons / actionIcons were dropped once
            Domoticz started rendering those three as Font Awesome itself.
            Stored values from older installs are read and ignored. */
-        showThemeToggle:    true,
         defaultMode:        'dark',
         themeMode:          'toggle',
         accentColor:        '#4e9af1',
         dangerColor:        '#e05555',
         warningColor:       '#f0a832',
         successColor:       '#4caf7d',
-        accentColorLight:   '#2a7de1',
+        accentColorLight:   '#1d6bc8',
         dangerColorLight:   '#d63b3b',
         warningColorLight:  '#c07818',
         successColorLight:  '#2e8c58',
@@ -644,17 +630,41 @@
     };
 
     var _settings      = null;
-    var _uvarIdx       = null;  // Domoticz idx of the ngTheme_settings variable
     var _panelInjected = false;
     var _apiAvailable  = true;  // false if Domoticz API is unreachable
-    var _useNewApi     = false; // true when ThemeSettingsAPI is supported (domoticz/domoticz#6950)
-    var _saveTimer     = null;  // debounce handle for API writes
+    var _saveTimer     = null;  // debounce handle for the unsaved-changes toast
     var _dirty         = false; // true when in-memory changes not yet saved to DB
     var _lastupdate    = '';    // concurrency token received from the last server read/write
     var _perUser       = true;  // false when session maps to a shared account (no-auth / trusted net)
-    var _presetsUvarIdx  = null; // Domoticz idx of the ngTheme_presets variable (legacy)
-    var _presetsSaveTimer = null; // debounce handle for legacy preset writes
+    var _loaded        = false; // true once the server copy has been read (or the read failed)
+    var _preloadBase   = null;  // whether a local copy existed when the first pre-load edit came in
+    var _pendingOps    = [];    // set()/setAndPersist() calls made before the load finished
     var LS_KEY         = 'ngThemeSettings';
+    /* Set while there are edits that never reached the server, so a reload
+       prefers this browser's copy over the (older) server copy instead of
+       silently discarding them.  LOCAL_ONLY marks a session the server
+       refuses to store for (no identity): its localStorage copy is the only
+       one there is, and an empty server answer must not wipe it. */
+    var DIRTY_KEY      = 'ngThemeSettingsDirty';
+    var LOCAL_ONLY_KEY = 'ngThemeSettingsLocalOnly';
+    /* The concurrency token this browser last synced with (read or saved).
+       Needed when unsaved local edits survive a reload: the server token read
+       at load may be newer than the copy those edits were based on, and the
+       next Save must then still hit the conflict prompt instead of silently
+       overwriting the other browser's changes. */
+    var TOKEN_KEY      = 'ngThemeSettingsToken';
+    function _lsGetToken() {
+        try { return localStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; }
+    }
+    function _lsSetToken(t) {
+        try { if (t) localStorage.setItem(TOKEN_KEY, t); else localStorage.removeItem(TOKEN_KEY); } catch (e) {}
+    }
+    function _lsFlag(key, on) {
+        try { if (on) localStorage.setItem(key, '1'); else localStorage.removeItem(key); } catch (e) {}
+    }
+    function _lsHas(key) {
+        try { return localStorage.getItem(key) === '1'; } catch (e) { return false; }
+    }
 
     /* get() answers from DEFAULTS while _settings is still null, so a caller
        cannot tell "nothing stored" from "not read yet" — and one that acts on
@@ -673,9 +683,7 @@
     /* Collection fields are held in _settings as JSON *strings* (the shape the
        get/set API and every caller expects), but persisted as native
        objects/arrays so their quotes are NOT double-escaped inside the
-       ThemeSettings blob.  On the new API (16 KB limit) userPresets are
-       included in the blob; on the legacy user-variable path they remain in a
-       dedicated variable to stay under the 2500-char cap (issue #203). */
+       ThemeSettings blob (16 KB limit, userPresets included). */
     var COLLECTION_FIELDS = ['deviceIconOverrides', 'userPresets', 'toastBlacklist',
                              'statusBarLightsDevices', 'attentionSnoozed', 'attentionSections',
                              'doctorIgnored', 'doctorChecks'];
@@ -683,9 +691,9 @@
     /* ── Domoticz API helpers ─────────────────────────────────────── */
 
     function apiCall(params) {
-        var url = BASE + 'json.htm?' + Object.keys(params).map(function (k) {
+        var url = window.ngApiUrl(Object.keys(params).map(function (k) {
             return encodeURIComponent(k) + '=' + encodeURIComponent(params[k]);
-        }).join('&');
+        }).join('&'));
         return fetch(url, {
             credentials: 'same-origin',
             headers: { 'X-Requested-With': 'XMLHttpRequest' }
@@ -697,7 +705,7 @@
         var body = Object.keys(params).map(function (k) {
             return encodeURIComponent(k) + '=' + encodeURIComponent(params[k]);
         }).join('&');
-        return fetch(BASE + 'json.htm', {
+        return fetch(window.ngApiUrl(''), {
             method: 'POST',
             credentials: 'same-origin',
             headers: {
@@ -720,29 +728,13 @@
     }
 
     /* State-changing commands go out as POST so they cannot be triggered by a
-       cross-site GET (img/link) and do not end up in access logs.  Only if the
-       server answers with a non-JSON error (an older build that rejects POST on
-       json.htm) does it retry once as GET, which is what those builds expect. */
+       cross-site GET (img/link) and do not end up in access logs. */
     function apiMutate(params) {
-        return apiPost(params).then(function (d) {
-            if (d && d.status === 'ERR' && d.error === 'http_error') return apiCall(params);
-            return d;
-        });
+        return apiPost(params);
     }
     window.ngApiMutate = apiMutate;
 
-    /* ── New API: per-user ThemeSettings (domoticz/domoticz#6950) ── */
-
-    // Resolves true when the core exposes the ThemeSettingsAPI flag in getversion,
-    // or when the build number indicates a build that already merged the feature.
-    // Falls back gracefully so older cores keep using user variables.
-    function detectThemeSettingsApi() {
-        return apiCall({ type: 'command', param: 'getversion' }).then(function (data) {
-            if (data && data.ThemeSettingsAPI) return true;
-            // Fallback: honour the old build-number threshold while the flag rolls out
-            return ((data && (data.Revision || data.build_number)) || 0) >= 17806;
-        }).catch(function () { return false; });
-    }
+    /* ── Per-user ThemeSettings API (domoticz/domoticz#6950) ───────── */
 
     // Reads this theme's settings via the dedicated themesettings_get command.
     // Unlike getsettings (which returns only the *merged* value and no token),
@@ -781,7 +773,6 @@
 
     // Shows or dismisses the persistent "unsaved changes" toast notification.
     function _showUnsavedToast(show) {
-        if (!_useNewApi) return;
         if (show) {
             if (_unsavedToastEl && _unsavedToastEl.parentNode) return; // already visible
             if (typeof window.ngShowToast !== 'function') return;
@@ -817,11 +808,38 @@
         }
     }
 
-    // Updates the in-memory dirty flag and surfaces the "unsaved changes" toast
-    // so the user knows they need to click "Save to Domoticz".
+    /* The toast needs toasts.js, which loads after this module: when a caller
+       (the load path) fires before it exists, try again shortly. */
+    function _showUnsavedToastSoon(tries) {
+        if (!_dirty) return;
+        if (typeof window.ngShowToast === 'function') { _showUnsavedToast(true); return; }
+        if (tries > 0) setTimeout(function () { _showUnsavedToastSoon(tries - 1); }, 500);
+    }
+
+    // Updates the in-memory dirty flag, remembers it in localStorage (so a
+    // reload does not discard the edit) and surfaces the "unsaved changes"
+    // toast so the user knows they need to click "Save to Domoticz".
     function _markDirty() {
         _dirty = true;
+        _lsFlag(DIRTY_KEY, true);
         _showUnsavedToast(true);
+    }
+
+    // Everything the server needs is stored: forget the unsaved state.
+    function _clearDirty() {
+        _dirty = false;
+        _lsFlag(DIRTY_KEY, false);
+        _showUnsavedToast(false);
+    }
+
+    // Debounced "something changed" for saveSetting(): the flag is set at once
+    // (a tab closed within the debounce window must still be remembered), only
+    // the toast waits so a burst of changes raises it once.
+    function queueDirty() {
+        _dirty = true;
+        _lsFlag(DIRTY_KEY, true);
+        clearTimeout(_saveTimer);
+        _saveTimer = setTimeout(function () { _showUnsavedToast(true); }, 400);
     }
 
     // POSTs theme settings to the new per-user themesettings_set endpoint
@@ -877,8 +895,9 @@
             if (data.status === 'OK') {
                 // The server hands back the new token so our next save's CAS matches.
                 if (data.lastupdate) _lastupdate = data.lastupdate;
-                _dirty = false;
-                _showUnsavedToast(false);
+                _lsSetToken(_lastupdate);
+                _clearDirty();
+                _lsFlag(LOCAL_ONLY_KEY, false);
                 if (btn) {
                     btn.innerHTML = '<i class="fa-solid fa-check"></i> Saved!';
                     setTimeout(function () { btn.innerHTML = SAVE_BTN_HTML; btn.disabled = false; }, 2000);
@@ -947,8 +966,8 @@
                             saveToLocalStorage();
                             applySettings();
                         }
-                        _dirty = false;
-                        _showUnsavedToast(false);
+                        _lsSetToken(_lastupdate); // synced with the server copy again
+                        _clearDirty();
                         return false;
                     }
                     // User chose to overwrite — retry WITH the fresh token so the
@@ -967,8 +986,8 @@
                 // OAuth / token sessions have no user row — fall back to localStorage.
                 _apiAvailable = false;
                 saveToLocalStorage();
-                _dirty = false;
-                _showUnsavedToast(false);
+                _lsFlag(LOCAL_ONLY_KEY, true);
+                _clearDirty();
                 errorToast('var(--dz-warning, #f0a832)', 'Settings not synced',
                     'Your session type does not support per-user settings. ' +
                     'Settings are stored in this browser only.');
@@ -998,118 +1017,6 @@
             restoreBtn();
             return false;
         });
-    }
-
-    /* ── Legacy: single-variable JSON storage (user variables) ───────── */
-    // Loads all user variables, finds ngTheme_settings and parses its JSON.
-    // If that variable doesn't exist but old per-key ngTheme_* variables do,
-    // migrates them transparently (no data loss on first upgrade).
-    function loadJsonUvar() {
-        return apiCall({ type: 'command', param: 'getuservariables' }).then(function (data) {
-            if (!data || !data.result) return null;
-
-            // Look for the new consolidated variable first
-            for (var i = 0; i < data.result.length; i++) {
-                var uv = data.result[i];
-                if (uv.Name === UVAR_NAME) {
-                    _uvarIdx = uv.idx;
-                    try { return JSON.parse(uv.Value); } catch (e) { return null; }
-                }
-            }
-
-            // Migration path: absorb old per-key ngTheme_<key> variables
-            var migrated = {};
-            var oldPrefix = 'ngTheme_';
-            data.result.forEach(function (uv) {
-                if (uv.Name.indexOf(oldPrefix) === 0 && uv.Name !== UVAR_NAME &&
-                    uv.Name !== PRESETS_UVAR) {
-                    var key = uv.Name.slice(oldPrefix.length);
-                    if (key in DEFAULTS) {
-                        var raw = uv.Value;
-                        // Old variables stored booleans as the strings "true"/"false"
-                        migrated[key] = typeof DEFAULTS[key] === 'boolean' ? raw === 'true' : raw;
-                    }
-                }
-            });
-            return Object.keys(migrated).length ? migrated : null;
-        });
-    }
-
-    // Legacy path: store the blob as a JSON user variable (compact form too, so
-    // the user-variable value stays small and round-trips identically).
-    // Resolves true when the variable was written, for callers that need to know.
-    function writeJsonUvar() {
-        var json = JSON.stringify(serializeSettings());
-        if (_uvarIdx) {
-            return apiMutate({
-                type: 'command', param: 'updateuservariable',
-                idx: _uvarIdx, vname: UVAR_NAME, vtype: UVAR_TYPE, vvalue: json
-            }).then(function (d) {
-                return !!(d && d.status === 'OK');
-            }, function () { return false; });
-        }
-        return apiMutate({
-            type: 'command', param: 'adduservariable',
-            vname: UVAR_NAME, vtype: UVAR_TYPE, vvalue: json
-        }).then(function (d) {
-            var ok = !!(d && d.status === 'OK');
-            // Re-fetch so we have the idx for future update calls
-            return apiCall({ type: 'command', param: 'getuservariables' }).then(function (data) {
-                if (data && data.result) {
-                    data.result.forEach(function (uv) {
-                        if (uv.Name === UVAR_NAME) _uvarIdx = uv.idx;
-                    });
-                }
-                return ok;
-            }, function () { return ok; });
-        }, function () { return false; });
-    }
-
-    // Debounced persistence helper called from saveSetting().
-    // On the new API, just marks the in-memory state dirty so the user knows
-    // to click "Save to Domoticz" — the actual POST happens then.
-    // On legacy builds writes to the ngTheme_settings user variable directly.
-    function saveJsonUvar() {
-        clearTimeout(_saveTimer);
-        _saveTimer = setTimeout(function () {
-            if (_useNewApi) {
-                _markDirty();
-                return;
-            }
-            writeJsonUvar();
-        }, 400);
-    }
-
-    // Persist userPresets to their dedicated ngTheme_presets user variable on
-    // legacy builds (debounced so rapid save/delete clicks coalesce into one
-    // write).  On the new API userPresets are part of the main blob and are
-    // sent with the next "Save to Domoticz" click — no separate call needed.
-    function savePresetsUvar() {
-        if (_useNewApi) { _markDirty(); return; }
-        clearTimeout(_presetsSaveTimer);
-        _presetsSaveTimer = setTimeout(function () {
-            if (!_apiAvailable) return;
-            var json = _settings ? (_settings[PRESETS_KEY] || '[]') : '[]';
-            if (_presetsUvarIdx) {
-                apiMutate({
-                    type: 'command', param: 'updateuservariable',
-                    idx: _presetsUvarIdx, vname: PRESETS_UVAR, vtype: UVAR_TYPE, vvalue: json
-                });
-            } else {
-                apiMutate({
-                    type: 'command', param: 'adduservariable',
-                    vname: PRESETS_UVAR, vtype: UVAR_TYPE, vvalue: json
-                }).then(function () {
-                    // Re-fetch so we have the idx for future update calls
-                    return apiCall({ type: 'command', param: 'getuservariables' });
-                }).then(function (data) {
-                    if (!data || !data.result) return;
-                    data.result.forEach(function (uv) {
-                        if (uv.Name === PRESETS_UVAR) _presetsUvarIdx = uv.idx;
-                    });
-                }).catch(function () {});
-            }
-        }, 400);
     }
 
     /* ── Settings persistence ─────────────────────────────────────── */
@@ -1156,17 +1063,12 @@
     /* Build the compact object actually written to storage: only settings that
        differ from DEFAULTS, collection fields as pruned NATIVE objects/arrays
        (omitted entirely when empty), and session-only keys excluded.
-       On the new API (16 KB limit) userPresets are included in the blob so the
-       separate ngTheme_presets user variable is no longer needed.
-       On legacy builds presets are still persisted in their own variable (no
-       blob-size cap relief there), so they continue to be excluded here. */
+       userPresets are part of the blob (16 KB limit). */
     function serializeSettings() {
         var out = {};
         if (!_settings) return out;
         Object.keys(_settings).forEach(function (key) {
             if (SESSION_ONLY_KEYS.indexOf(key) !== -1) return;
-            // On legacy builds userPresets live in their own user variable.
-            if (!_useNewApi && key === PRESETS_KEY) return;
             var v = _settings[key];
             if (COLLECTION_FIELDS.indexOf(key) !== -1) {
                 var parsed;
@@ -1185,13 +1087,25 @@
 
     /* Inverse of serializeSettings: layer stored values over DEFAULTS and
        convert collection fields back to the JSON-string form callers expect.
-       Accepts both the new compact form (native collections, diff only) and
-       the legacy form (collections already strings, every key present), so
-       existing installs upgrade transparently. */
+       Collection values may be native objects/arrays (compact form) or
+       already JSON strings (the localStorage cache). */
     /* Settings come from a shared server-side store and from imported files, so
        nothing in them is trusted: colours must be hex, flags must be booleans,
        and every string is scrubbed of markup-breaking characters before it can
        reach an innerHTML / style / class sink. */
+    /* Theme colours are interpolated into generated CSS and fed through
+       parseInt() slices by darkenHex / lightenHex / hexToRgb, so they must be
+       strict #rrggbb.  #rgb is expanded; anything else (named colours, rgb(),
+       #rrggbbaa, junk) yields '' and is rejected by the callers. */
+    function normHex(c) {
+        if (typeof c !== 'string') return '';
+        var t = c.trim();
+        if (/^#[0-9a-f]{6}$/i.test(t)) return t.toLowerCase();
+        var m = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/i.exec(t);
+        return m ? ('#' + m[1] + m[1] + m[2] + m[2] + m[3] + m[3]).toLowerCase() : '';
+    }
+    var COLOR_KEY_RE = /Color(Light)?$/;
+
     function sanitizeSettings(obj) {
         var out = {};
         Object.keys(obj || {}).forEach(function (key) {
@@ -1200,8 +1114,8 @@
             var def = DEFAULTS[key];
             if (typeof def === 'boolean') {
                 if (typeof v !== 'boolean') return;
-            } else if (/Color(Light)?$/.test(key)) {
-                v = window.ngSafeColor(v, '');
+            } else if (COLOR_KEY_RE.test(key)) {
+                v = normHex(v);
                 if (!v) return;
             } else if (typeof def === 'string' && COLLECTION_FIELDS.indexOf(key) === -1 &&
                        (typeof v !== 'string' && typeof v !== 'number')) {
@@ -1242,132 +1156,71 @@
         try { localStorage.setItem(LS_KEY, JSON.stringify(_settings)); } catch (e) {}
     }
 
+    /* Reads the server copy and reconciles it with the localStorage cache that
+       was already applied for first paint.  Normally the server wins.  Two
+       cases prefer this browser's copy: unsaved edits (DIRTY_KEY: they were
+       made here and never reached the server) and a session the server cannot
+       store for (LOCAL_ONLY_KEY: the cache is the only copy, whatever the
+       server now holds, e.g. an instance-wide default).  Unsaved edits keep
+       the token they were based on: if the server's token has moved since,
+       _lastupdate stays at the old one so the next Save fails the CAS and
+       reaches the overwrite confirm.  If the read fails the cache is all
+       there is and saving is switched off. */
     function loadSettings() {
-        // Detect ThemeSettingsAPI support first so we know which storage backend to use.
-        return detectThemeSettingsApi().then(function (hasNewApi) {
-            if (hasNewApi) {
-                // New API: read from themesettings_get (captures the concurrency
-                // token + PerUser flag), fall back to user vars for migration.
-                _useNewApi    = true;
-                _apiAvailable = true;
-                return loadFromThemeApi().then(function (res) {
-                    var stored = res ? res.stored : null;
-                    if (stored) {
-                        // Settings already persisted via new API — use them.
-                        _settings = deserializeSettings(stored);
-                    } else {
-                        // Nothing in ThemeSettings yet; pull from user variables
-                        // as a one-time migration source (read-only — saves will
-                        // now go through the new API).
-                        return loadJsonUvar().then(function (migrated) {
-                            _settings = deserializeSettings(migrated);
-                            return _settings;
-                        }).catch(function () {
-                            _settings = deserializeSettings(null);
-                            return _settings;
-                        });
-                    }
-                    return _settings;
-                }).catch(function () {
-                    // themesettings_get failed — degrade to user variables.
-                    return loadJsonUvar().then(function (stored) {
-                        _settings = deserializeSettings(stored);
-                        return _settings;
-                    }).catch(function () {
-                        _settings = deserializeSettings(loadFromLocalStorage());
-                        return _settings;
-                    });
-                }).then(function (s) {
-                    saveToLocalStorage();
-                    return s;
-                });
-            }
-
-            // Older build — use user variables.
-            _useNewApi    = false;
-            return loadJsonUvar().then(function (stored) {
-                _apiAvailable = true;
+        var cached = loadFromLocalStorage();
+        var wasDirty = _lsHas(DIRTY_KEY);
+        var localOnly = _lsHas(LOCAL_ONLY_KEY);
+        return loadFromThemeApi().then(function (res) {
+            _apiAvailable = true;
+            var stored = res ? res.stored : null;
+            var serverToken = _lastupdate;
+            if (cached && (wasDirty || localOnly)) {
+                _settings = deserializeSettings(cached);
+                if (wasDirty) {
+                    _dirty = true;
+                    var based = _lsGetToken();
+                    if (based !== serverToken) _lastupdate = based; // stale base: Save must conflict
+                    else _lsSetToken(serverToken);
+                } else {
+                    _lsSetToken(serverToken);
+                }
+            } else {
                 _settings = deserializeSettings(stored);
-                saveToLocalStorage();
-                return _settings;
-            }).catch(function () {
-                _apiAvailable = false;
-                _settings = deserializeSettings(loadFromLocalStorage());
-                return _settings;
-            });
+                _lsSetToken(serverToken);
+                if (wasDirty) _lsFlag(DIRTY_KEY, false); // nothing local left to keep
+            }
+            return _settings;
+        }, function () {
+            _apiAvailable = false;
+            _settings = deserializeSettings(cached);
+            return _settings;
+        }).then(function (s) {
+            saveToLocalStorage();
+            return s;
         });
     }
 
-    /* Reconcile userPresets with the legacy ngTheme_presets user variable.
-       Runs once after loadSettings() has populated _settings.
-
-       New API: presets live inside the ThemeSettings blob, NOT in a user
-       variable.  The only thing left to do is a one-time INBOUND migration:
-       if the blob has no presets yet but the pre-migration ngTheme_presets
-       variable still holds some, fold them into _settings and mark the state
-       dirty so they persist into the blob on the next save.  We never WRITE the
-       variable on the new API; the old row stays as a read-only source until the
-       user saves (Save to Domoticz / Apply Settings), after which the blob wins.
-
-       Legacy builds (unchanged): the variable is authoritative — read it if it
-       exists, otherwise create it from any inline blob copy.
-       Best-effort — resolves to _settings even if the API is unreachable. */
-    function reconcilePresets() {
-        if (!_apiAvailable) { return Promise.resolve(_settings); }
-
-        if (_useNewApi) {
-            // Already have presets in the blob? Nothing to migrate.
-            var current = [];
-            try { current = JSON.parse((_settings && _settings[PRESETS_KEY]) || '[]') || []; } catch (e) {}
-            if (current.length) { return Promise.resolve(_settings); }
-
-            return apiCall({ type: 'command', param: 'getuservariables' }).then(function (data) {
-                var found = null;
-                if (data && data.result) {
-                    data.result.forEach(function (uv) {
-                        if (uv.Name === PRESETS_UVAR) { found = uv; }
-                    });
-                }
-                if (found) {
-                    var legacy = [];
-                    try { legacy = JSON.parse(found.Value || '[]') || []; } catch (e) {}
-                    if (legacy.length) {
-                        window.ngLog('[Settings]', 'migrating legacy ' + PRESETS_UVAR +
-                            ' presets into the ThemeSettings blob (' + legacy.length + ')');
-                        _settings[PRESETS_KEY] = JSON.stringify(legacy);
-                        saveToLocalStorage();
-                        // Mark dirty so the next Save/Apply writes them into the blob.
-                        // The old variable is left untouched as a source of truth
-                        // until that save lands (so nothing is lost mid-migration).
-                        _markDirty();
-                    }
-                }
-                return _settings;
-            }).catch(function () { return _settings; });
+    /* Replays what was set before the load finished, on top of the loaded
+       values, through the normal paths (so each lands in localStorage, the dirty
+       state and, for setAndPersist, the server). */
+    function _finishLoad() {
+        _loaded = true;
+        var ops = _pendingOps;
+        _pendingOps = [];
+        var persistOps = [];
+        ops.forEach(function (op) {
+            saveSetting(op.key, op.value);
+            if (op.resolve) persistOps.push(op);
+        });
+        if (!persistOps.length) return;
+        if (!_apiAvailable) {
+            persistOps.forEach(function (op) { op.resolve(true); }); // this browser only, but stored
+            return;
         }
-
-        return apiCall({ type: 'command', param: 'getuservariables' }).then(function (data) {
-            var found = null;
-            if (data && data.result) {
-                data.result.forEach(function (uv) {
-                    if (uv.Name === PRESETS_UVAR) { found = uv; }
-                });
-            }
-            if (found) {
-                _presetsUvarIdx = found.idx;
-                _settings[PRESETS_KEY] = found.Value || '[]';
-            } else {
-                var legacy = (_settings && _settings[PRESETS_KEY]) || '[]';
-                var hasLegacy = false;
-                try { hasLegacy = (JSON.parse(legacy) || []).length > 0; } catch (e) {}
-                if (hasLegacy) {
-                    window.ngLog('[Settings]', 'migrating userPresets → ' + PRESETS_UVAR);
-                    savePresetsUvar(); // creates the variable from the legacy value
-                }
-            }
-            saveToLocalStorage();
-            return _settings;
-        }).catch(function () { return _settings; });
+        clearTimeout(_saveTimer);
+        Promise.resolve(_postThemeSettings(null, 0, true)).then(function (ok) {
+            persistOps.forEach(function (op) { op.resolve(!!ok); });
+        });
     }
 
     /* Keys listed here are session-only: they live only in _settings for the
@@ -1376,15 +1229,32 @@
     var SESSION_ONLY_KEYS = ['debugLogs'];
 
     function saveSetting(key, value) {
+        if (COLOR_KEY_RE.test(key)) {
+            value = normHex(value);
+            if (!value) return; // not a colour: refuse rather than poison the CSS
+        }
+        if (!_settings) _settings = deserializeSettings(null);
         _settings[key] = value;
+        if (!_loaded) {
+            /* The server copy has not arrived: keep the value visible to get()
+               and the page, and replay it once the load has finished. */
+            _pendingOps.push({ key: key, value: value });
+            if (SESSION_ONLY_KEYS.indexOf(key) === -1) {
+                /* A tab closed before the load ends must not lose the edit.
+                   Only flag it unsaved when a local copy already existed to be
+                   the base: with no cache the blob is just defaults plus this
+                   edit, and letting that beat the server copy would be wrong
+                   (the replay after the load merges it in instead). */
+                if (_preloadBase === null) _preloadBase = !!loadFromLocalStorage();
+                saveToLocalStorage();
+                if (_preloadBase) _lsFlag(DIRTY_KEY, true);
+            }
+            applySettings();
+            return;
+        }
         window.ngLog('[Settings]', 'set', key, '=', value);
         if (SESSION_ONLY_KEYS.indexOf(key) === -1) {
-            if (key === PRESETS_KEY && !_useNewApi) {
-                // Legacy: presets have their own user variable, outside the blob.
-                if (_apiAvailable) savePresetsUvar();
-            } else if (_apiAvailable) {
-                saveJsonUvar(); // debounced, batches rapid changes
-            }
+            if (_apiAvailable) queueDirty(); // debounced toast, batches rapid changes
             saveToLocalStorage();
         }
         applySettings();
@@ -1397,51 +1267,137 @@
        not make by hand and so cannot be asked to confirm: the icon-shape
        migration has already written DeviceStatus by the time it trims the blob,
        so leaving that trim to a click that may never come would keep the two
-       stores disagreeing.  It writes the whole blob, as every save does — safe
+       stores disagreeing.  It writes the whole blob, as every save does - safe
        here only because the migration runs before the settings panel exists and
        therefore before there can be pending hand edits to sweep up with it.
+       Called before the load finished, it waits for it and then does the same.
        Resolves true when the value reached durable storage. */
     function persistNow(key, value) {
+        if (!_loaded) {
+            if (COLOR_KEY_RE.test(key)) { value = normHex(value); if (!value) return Promise.resolve(false); }
+            return new Promise(function (resolve) {
+                if (!_settings) _settings = deserializeSettings(null);
+                _settings[key] = value;
+                _pendingOps.push({ key: key, value: value, resolve: resolve });
+            });
+        }
         if (!_settings) return Promise.resolve(false);
+        if (COLOR_KEY_RE.test(key)) { value = normHex(value); if (!value) return Promise.resolve(false); }
         _settings[key] = value;
         window.ngLog('[Settings]', 'set+persist', key);
         saveToLocalStorage();
         applySettings();
         if (!_apiAvailable) return Promise.resolve(true); // this browser only, but stored
-        if (_useNewApi) {
-            /* Any debounced save still pending would fire after ours and do
-               nothing but raise the unsaved-changes toast for a blob already on
-               the server. */
-            clearTimeout(_saveTimer);
-            return Promise.resolve(_postThemeSettings(null, 0, true)).then(function (ok) {
-                return !!ok;
-            });
-        }
-        return writeJsonUvar();
+        /* Any debounced save still pending would fire after ours and do
+           nothing but raise the unsaved-changes toast for a blob already on
+           the server. */
+        clearTimeout(_saveTimer);
+        return Promise.resolve(_postThemeSettings(null, 0, true)).then(function (ok) {
+            return !!ok;
+        });
     }
 
-    /* Colour derivation helpers used by applySettings(). */
-    function darkenHex(hex, amt) {
-        var r = Math.max(0, parseInt(hex.slice(1, 3), 16) - amt);
-        var g = Math.max(0, parseInt(hex.slice(3, 5), 16) - amt);
-        var b = Math.max(0, parseInt(hex.slice(5, 7), 16) - amt);
-        var toH = function (n) { var h = n.toString(16); return h.length < 2 ? '0' + h : h; };
-        return '#' + toH(r) + toH(g) + toH(b);
+    /* Colour derivation helpers used by applySettings().  They normalise their
+       input, so a value that slipped past validation degrades to black rather
+       than to NaN in the generated CSS. */
+    function _toH(n) { var h = n.toString(16); return h.length < 2 ? '0' + h : h; }
+    function _shift(hex, amt, sign) {
+        hex = normHex(hex) || '#000000';
+        var out = '#';
+        for (var i = 1; i < 7; i += 2) {
+            var v = parseInt(hex.slice(i, i + 2), 16) + sign * amt;
+            out += _toH(Math.max(0, Math.min(255, v)));
+        }
+        return out;
     }
-    function lightenHex(hex, amt) {
-        var r = Math.min(255, parseInt(hex.slice(1, 3), 16) + amt);
-        var g = Math.min(255, parseInt(hex.slice(3, 5), 16) + amt);
-        var b = Math.min(255, parseInt(hex.slice(5, 7), 16) + amt);
-        var toH = function (n) { var h = n.toString(16); return h.length < 2 ? '0' + h : h; };
-        return '#' + toH(r) + toH(g) + toH(b);
+    function darkenHex(hex, amt)  { return _shift(hex, amt, -1); }
+    function lightenHex(hex, amt) { return _shift(hex, amt, 1); }
+    function hexToRgb(hex) {
+        hex = normHex(hex) || '#000000';
+        return parseInt(hex.slice(1, 3), 16) + ', ' + parseInt(hex.slice(3, 5), 16) + ', ' + parseInt(hex.slice(5, 7), 16);
     }
-    /* soft / muted / faint text tiers derived from the base text colour. */
-    function textTiers(hex, isLight) {
+    /* WCAG relative luminance / contrast of two #rrggbb colours. */
+    function _lum(hex) {
+        hex = normHex(hex) || '#000000';
+        var c = [1, 3, 5].map(function (i) {
+            var v = parseInt(hex.slice(i, i + 2), 16) / 255;
+            return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+        });
+        return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    }
+    function contrastRatio(a, b) {
+        var x = _lum(a), y = _lum(b);
+        return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+    }
+    /* Readable text colour for a solid fill: white when it reaches 4.5:1,
+       else near-black when that does, else pure black (a mid-tone fill around
+       L=0.18 gives neither white nor #0f1117 4.5:1, black always reaches 4.58). */
+    function pickOn(hex) {
+        var w = contrastRatio('#ffffff', hex);
+        if (w >= 4.5) return '#fff';
+        if (contrastRatio('#0f1117', hex) >= 4.5) return '#0f1117';
+        return contrastRatio('#000000', hex) > w ? '#000000' : '#fff';
+    }
+    /* Blend fg over bg at alpha (hex in, hex out); mix(a, b, t) is the same
+       thing with t = share of b. */
+    function _mixHex(a, b, t) {
+        a = normHex(a) || '#000000';
+        b = normHex(b) || '#000000';
+        var out = '#';
+        for (var i = 1; i < 7; i += 2) {
+            var x = parseInt(a.slice(i, i + 2), 16), y = parseInt(b.slice(i, i + 2), 16);
+            out += _toH(Math.max(0, Math.min(255, Math.round(x + (y - x) * t))));
+        }
+        return out;
+    }
+    /* A semantic colour (accent / danger / warning / success) usable as TEXT:
+       the colour itself when it already reaches 4.5:1 on every surface in
+       `surfaces` AND on its own 18% tint over every surface in `tintSurfaces`
+       (status chips), otherwise nudged towards white (dark mode) or black
+       (light mode) in 2% steps until it does.  Hue is kept as far as the
+       mix allows; pure white / black is the floor. */
+    function semanticText(hex, isLight, surfaces, tintSurfaces) {
+        hex = normHex(hex) || '#000000';
+        var S = [].concat(surfaces || []);
+        var T = [].concat(tintSurfaces || surfaces || []);
+        var target = isLight ? '#000000' : '#ffffff';
+        function ok(c) {
+            return S.every(function (s) { return contrastRatio(c, s) >= 4.5; }) &&
+                   T.every(function (s) { return contrastRatio(c, _mixHex(s, hex, 0.18)) >= 4.5; });
+        }
+        for (var k = 0; k <= 50; k++) {
+            var c = k ? _mixHex(hex, target, k * 0.02) : hex;
+            if (ok(c)) return c;
+        }
+        return target;
+    }
+    function semanticTextTokens(a, d, w, s, isLight, surfaces, tintSurfaces) {
+        return '  --dz-accent-text: ' + semanticText(a, isLight, surfaces, tintSurfaces) + ';\n' +
+            '  --dz-danger-text: ' + semanticText(d, isLight, surfaces, tintSurfaces) + ';\n' +
+            '  --dz-warning-text: ' + semanticText(w, isLight, surfaces, tintSurfaces) + ';\n' +
+            '  --dz-success-text: ' + semanticText(s, isLight, surfaces, tintSurfaces) + ';\n';
+    }
+    /* soft / muted / faint text tiers derived from the base text colour.
+       With `surface` (a hex or an array of hexes the text can sit on) the
+       soft and muted tiers are clamped to >= 4.5:1 and the faint tier to >= 3:1
+       by stepping back towards the base colour (so soft is never dimmer than
+       muted); without it nothing is clamped. */
+    function textTiers(hex, isLight, surface) {
         var f = isLight ? lightenHex : darkenHex;
-        return { soft: f(hex, 30), muted: f(hex, 60), faint: f(hex, 90) };
+        var surfaces = surface ? [].concat(surface) : [];
+        function clamp(amt, min) {
+            for (var a = amt; a > 0; a -= 2) {
+                var c = f(hex, a);
+                if (surfaces.every(function (s) { return contrastRatio(c, s) >= min; })) return c;
+            }
+            return normHex(hex) || '#000000';
+        }
+        return { soft: surfaces.length ? clamp(30, 4.5) : f(hex, 30), muted: clamp(60, 4.5), faint: clamp(90, 3) };
     }
 
     /* ── Apply settings to the page ────────────────────────────── */
+
+    var _bodyRetryHooked = false;
 
     function applySettings() {
         if (!_settings) return;
@@ -1520,10 +1476,6 @@
 
         // Theme mode: toggle (manual navbar button), auto, dark, light
         var themeMode = _settings.themeMode || 'toggle';
-        // Backward compat: if themeMode not set, derive from old keys
-        if (!_settings.themeMode && _settings.showThemeToggle === false) {
-            themeMode = _settings.defaultMode || 'dark';
-        }
         var toggleNav = document.getElementById('dz-theme-style-nav');
         if (themeMode === 'toggle') {
             if (toggleNav) toggleNav.style.display = '';
@@ -1535,40 +1487,57 @@
             } else {
                 wantLight = themeMode === 'light';
             }
-            var isLight = document.body.classList.contains('dz-light');
-            if (isLight !== wantLight) {
-                if (wantLight) document.body.classList.add('dz-light');
-                else document.body.classList.remove('dz-light');
+            if (document.body) {
+                var isLight = document.body.classList.contains('dz-light');
+                if (isLight !== wantLight) {
+                    if (wantLight) document.body.classList.add('dz-light');
+                    else document.body.classList.remove('dz-light');
+                }
+                if (typeof applyHighchartsTheme === 'function') applyHighchartsTheme(!wantLight);
+            } else if (!_bodyRetryHooked) {
+                /* Early apply (first paint) can run before <body> exists. */
+                _bodyRetryHooked = true;
+                document.addEventListener('DOMContentLoaded', function () { applySettings(); });
             }
-            localStorage.setItem('dz-theme-style', themeMode);
-            if (typeof applyHighchartsTheme === 'function') applyHighchartsTheme(!wantLight);
+            try { localStorage.setItem('dz-theme-style', themeMode); } catch (e) {}
         }
 
-        // Accent colors — apply via a dynamic <style> so both :root and body.dz-light are covered
-        var hexToRgb = function (hex) {
-            var r = parseInt(hex.slice(1, 3), 16);
-            var g = parseInt(hex.slice(3, 5), 16);
-            var b = parseInt(hex.slice(5, 7), 16);
-            return r + ', ' + g + ', ' + b;
-        };
-        var ac = _settings.accentColor;
-        var dc = _settings.dangerColor;
-        var wc = _settings.warningColor;
-        var sc = _settings.successColor;
-        var acL = _settings.accentColorLight  || darkenHex(ac, 15);
-        var dcL = _settings.dangerColorLight  || darkenHex(dc, 15);
-        var wcL = _settings.warningColorLight || darkenHex(wc, 25);
-        var scL = _settings.successColorLight || darkenHex(sc, 20);
-        var bg  = _settings.bgColor      || '#23252f';
-        var sf  = _settings.surfaceColor  || '#2a2b35';
-        var bd  = _settings.borderColor   || '#33354a';
-        var tx  = _settings.textColor     || '#e2e4ed';
-        var bgL = _settings.bgColorLight     || '#ffffff';
-        var sfL = _settings.surfaceColorLight || '#f5f6fa';
-        var bdL = _settings.borderColorLight  || '#d0d3dc';
-        var txL = _settings.textColorLight    || '#1a1c24';
-        var pbg  = _settings.pageBgColor       || '#1b1d25';
-        var pbgL = _settings.pageBgColorLight  || '#f0f2f5';
+        // Accent colors - every value goes through normHex so the derived
+        // shades below can never come out as NaN.
+        function col(key) { return normHex(_settings[key]) || DEFAULTS[key]; }
+        var ac = col('accentColor');
+        var dc = col('dangerColor');
+        var wc = col('warningColor');
+        var sc = col('successColor');
+        var acL = normHex(_settings.accentColorLight)  || darkenHex(ac, 15);
+        var dcL = normHex(_settings.dangerColorLight)  || darkenHex(dc, 15);
+        var wcL = normHex(_settings.warningColorLight) || darkenHex(wc, 25);
+        var scL = normHex(_settings.successColorLight) || darkenHex(sc, 20);
+        var bg  = col('bgColor');
+        var sf  = col('surfaceColor');
+        var bd  = col('borderColor');
+        var tx  = col('textColor');
+        var bgL = col('bgColorLight');
+        var sfL = col('surfaceColorLight');
+        var bdL = col('borderColorLight');
+        var txL = col('textColorLight');
+        var pbg  = col('pageBgColor');
+        var pbgL = col('pageBgColorLight');
+
+        var tiersD = textTiers(tx,  false, [bg, sf, lightenHex(sf, 10), pbg]);
+        var tiersL = textTiers(txL, true,  [bgL, sfL, darkenHex(sfL, 10), pbgL]);
+        /* Text colour on solid fills, from the effective colours of each mode */
+        function onTokens(a, d, w, s) {
+            return '  --dz-on-accent: ' + pickOn(a) + ';\n' +
+                '  --dz-on-danger: ' + pickOn(d) + ';\n' +
+                '  --dz-on-success: ' + pickOn(s) + ';\n' +
+                '  --dz-on-warning: ' + pickOn(w) + ';\n' +
+                '  --dz-on-accent-hover: ' + pickOn(darkenHex(a, 20)) + ';\n' +
+                '  --dz-on-danger-hover: ' + pickOn(darkenHex(d, 20)) + ';\n' +
+                '  --dz-on-success-hover: ' + pickOn(darkenHex(s, 20)) + ';\n' +
+                '  --dz-on-warning-hover: ' + pickOn(darkenHex(w, 20)) + ';\n' +
+                '  --dz-btn-primary-text: ' + pickOn(a) + ';\n';
+        }
 
         var colorCSS =
             ':root {\n' +
@@ -1577,6 +1546,8 @@
             '  --dz-widget-accent: ' + ac + ';\n' +
             '  --dz-btn-primary-bg: ' + ac + ';\n' +
             '  --dz-btn-info-bg: ' + ac + ';\n' +
+            onTokens(ac, dc, wc, sc) +
+            semanticTextTokens(ac, dc, wc, sc, false, [bg, sf, pbg], [bg, sf]) +
             '  --dz-accent-rgb: ' + hexToRgb(ac) + ';\n' +
             '  --dz-accent-light: ' + lightenHex(ac, 30) + ';\n' +
             '  --dz-accent-hover: ' + darkenHex(ac, 20) + ';\n' +
@@ -1593,9 +1564,9 @@
             '  --dz-border: ' + bd + ';\n' +
             '  --dz-border-b: ' + lightenHex(bd, 10) + ';\n' +
             '  --dz-text: ' + tx + ';\n' +
-            '  --dz-text-soft: ' + textTiers(tx, false).soft + ';\n' +
-            '  --dz-text-muted: ' + textTiers(tx, false).muted + ';\n' +
-            '  --dz-text-faint: ' + textTiers(tx, false).faint + ';\n' +
+            '  --dz-text-soft: ' + tiersD.soft + ';\n' +
+            '  --dz-text-muted: ' + tiersD.muted + ';\n' +
+            '  --dz-text-faint: ' + tiersD.faint + ';\n' +
             '  --dz-bg: ' + pbg + ';\n' +
             '  --dz-bg-alt: ' + lightenHex(pbg, 5) + ';\n' +
             '  --dz-nav-bg: ' + bg + ';\n' +
@@ -1615,7 +1586,6 @@
             '  --dz-btn-text: ' + tx + ';\n' +
             '  --dz-btn-border: ' + lightenHex(bd, 10) + ';\n' +
             '  --dz-btn-hover-bg: ' + lightenHex(sf, 10) + ';\n' +
-            '  --dz-btn-primary-text: #fff;\n' +
             '  --dz-btn-warning-bg: ' + wc + ';\n' +
             '  --dz-btn-danger-bg: ' + dc + ';\n' +
             '  --dz-btn-success-bg: ' + sc + ';\n' +
@@ -1634,6 +1604,8 @@
             '  --dz-widget-accent: ' + acL + ';\n' +
             '  --dz-btn-primary-bg: ' + acL + ';\n' +
             '  --dz-btn-info-bg: ' + acL + ';\n' +
+            onTokens(acL, dcL, wcL, scL) +
+            semanticTextTokens(acL, dcL, wcL, scL, true, [bgL, sfL, pbgL], [bgL, sfL]) +
             '  --dz-accent-rgb: ' + hexToRgb(acL) + ';\n' +
             '  --dz-accent-light: ' + lightenHex(acL, 30) + ';\n' +
             '  --dz-accent-hover: ' + darkenHex(acL, 20) + ';\n' +
@@ -1650,9 +1622,9 @@
             '  --dz-border: ' + bdL + ';\n' +
             '  --dz-border-b: ' + darkenHex(bdL, 10) + ';\n' +
             '  --dz-text: ' + txL + ';\n' +
-            '  --dz-text-soft: ' + textTiers(txL, true).soft + ';\n' +
-            '  --dz-text-muted: ' + textTiers(txL, true).muted + ';\n' +
-            '  --dz-text-faint: ' + textTiers(txL, true).faint + ';\n' +
+            '  --dz-text-soft: ' + tiersL.soft + ';\n' +
+            '  --dz-text-muted: ' + tiersL.muted + ';\n' +
+            '  --dz-text-faint: ' + tiersL.faint + ';\n' +
             '  --dz-bg: ' + pbgL + ';\n' +
             '  --dz-bg-alt: ' + darkenHex(pbgL, 10) + ';\n' +
             '  --dz-nav-bg: ' + bgL + ';\n' +
@@ -1672,7 +1644,6 @@
             '  --dz-btn-text: ' + txL + ';\n' +
             '  --dz-btn-border: ' + darkenHex(bdL, 10) + ';\n' +
             '  --dz-btn-hover-bg: ' + darkenHex(sfL, 10) + ';\n' +
-            '  --dz-btn-primary-text: #fff;\n' +
             '  --dz-btn-warning-bg: ' + wcL + ';\n' +
             '  --dz-btn-danger-bg: ' + dcL + ';\n' +
             '  --dz-btn-success-bg: ' + scL + ';\n' +
@@ -1686,13 +1657,18 @@
             '  --dz-widget-text: ' + txL + ';\n' +
             '}\n';
 
+        /* Rewrite the colour sheet only when its text changes: the cached
+           settings were applied at load, and re-assigning identical text after
+           the server copy arrives would repaint the whole page for nothing.
+           With the Colors section off the sheet is emptied instead. */
         var colorStyle = document.getElementById('dz-ng-color-style');
         if (!colorStyle) {
             colorStyle = document.createElement('style');
             colorStyle.id = 'dz-ng-color-style';
             document.head.appendChild(colorStyle);
         }
-        colorStyle.textContent = colorCSS;
+        var wantCSS = _settings.enableColors ? colorCSS : '';
+        if (colorStyle.textContent !== wantCSS) colorStyle.textContent = wantCSS;
 
         // Card tilt
         var tiltStyle = document.getElementById('dz-ng-tilt-style');
@@ -1719,6 +1695,7 @@
         } else if (sparkStyle) {
             sparkStyle.remove();
         }
+        if (window._dzSparklinesApply) window._dzSparklinesApply(); // start/stop the feature's work
 
         // Staleness indicator
         var staleStyle = document.getElementById('dz-ng-stale-style');
@@ -1867,12 +1844,6 @@
             }
         } else if (effectsDisabledStyle) { effectsDisabledStyle.remove(); }
 
-        // When Colors section is disabled, remove the custom color overrides
-        if (!_settings.enableColors) {
-            var cs = document.getElementById('dz-ng-color-style');
-            if (cs) cs.textContent = '';
-        }
-
         // Update toast stack position if the system is already running
         if (window.ngUpdateToastPosition) window.ngUpdateToastPosition();
 
@@ -1890,7 +1861,7 @@
         // Hand libraries the theme used to host over to Domoticz's own icon
         // library registry, which manages them from now on. Runs once, and only
         // when there is something to move.
-        if (typeof window.dzMigrateIconLibraries === 'function') {
+        if (_loaded && typeof window.dzMigrateIconLibraries === 'function') {
             window.dzMigrateIconLibraries();
         }
     }
@@ -1917,7 +1888,7 @@
         ];
 
         function colorPicker(key, label) {
-            var val = window.ngSafeColor(s[key], '#4e9af1');
+            var val = window.ngSafeColor(normHex(s[key]), '#4e9af1');
             var presetHtml = COLOR_PRESETS.map(function (c) {
                 var sel = (c.toLowerCase() === val.toLowerCase()) ? ' ng-cp-preset--active' : '';
                 return '<button class="ng-cp-preset' + sel + '" data-color="' + c + '" style="background:' + c + '" title="' + c + '"></button>';
@@ -2192,7 +2163,7 @@
             '<button type="button" class="ng-import-btn" id="ngImportBtn" title="Import settings from JSON file">' +
             '<i class="fa-solid fa-file-import"></i> Import</button>' +
             '<input type="file" id="ngImportFile" accept=".json" style="display:none">' +
-            (_useNewApi
+            (_apiAvailable
                 ? '<button type="button" class="ng-save-btn" id="ngSaveBtn" title="Save settings to the Domoticz database">' +
                   '<i class="fa-solid fa-floppy-disk"></i> Save to Domoticz</button>' +
                   '<button type="button" class="ng-reset-all-btn" id="ngResetAllBtn" ' +
@@ -2203,10 +2174,8 @@
             '<span class="ng-footer-note"><i class="fa-solid fa-cloud-arrow-up"></i> ' +
             (!_apiAvailable
                 ? 'API unavailable \u2014 settings are stored in this browser\'s local storage.'
-                : _useNewApi
-                    ? 'Changes apply instantly. Click <strong>Save to Domoticz</strong> (or Domoticz’s <strong>Apply Settings</strong>) to persist across all browsers.' +
-                      (!_perUser ? ' <strong>\u26a0\ufe0f Shared:</strong> trusted-network session — all clients share this config (log in for per-user).' : '')
-                    : 'Settings are stored as Domoticz user variables and sync across all your browsers.') +
+                : 'Changes apply instantly. Click <strong>Save to Domoticz</strong> (or Domoticz’s <strong>Apply Settings</strong>) to persist across all browsers.' +
+                  (!_perUser ? ' <strong>\u26a0\ufe0f Shared:</strong> trusted-network session — all clients share this config (log in for per-user).' : '')) +
             '</span></div>' +
 
             '</div>';
@@ -2231,17 +2200,75 @@
         'pageBgColor', 'pageBgColorLight'
     ];
 
+    /* The stored array exactly as saved.  Save/delete read-modify-write THIS,
+       never the sanitised view, so a preset the renderer had to reject is not
+       silently dropped from the user's data. */
     function loadUserPresets() {
         if (!_settings) return [];
-        try { return JSON.parse(_settings.userPresets || '[]') || []; } catch (e) { return []; }
+        try {
+            var arr = JSON.parse(_settings.userPresets || '[]');
+            return Array.isArray(arr) ? arr : [];
+        } catch (e) { return []; }
     }
 
     function saveUserPresets(arr) {
         saveSetting('userPresets', JSON.stringify(arr));
     }
 
+    var PRESET_NAME_MAX = 80;
+    var PRESET_DESC_MAX = 200;
+
+    function _presetText(v, max, fallback) {
+        if (typeof v !== 'string' && typeof v !== 'number') return fallback;
+        var t = String(v).replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
+        return t ? t.slice(0, max) : fallback;
+    }
+
+    /* A preset is data from the network (themes/*.json) or from the shared
+       settings store, so it is rebuilt field by field before it is rendered or
+       applied: text capped, icon a plain class list, colours strict hex and
+       only the 18 theme keys kept.  Returns null when nothing usable is left. */
+    function sanitizePreset(p) {
+        if (!p || typeof p !== 'object' || Array.isArray(p)) return null;
+        var colors = {};
+        var src = (p.colors && typeof p.colors === 'object') ? p.colors : {};
+        COLOR_SNAPSHOT_KEYS.forEach(function (key) {
+            var h = normHex(src[key]);
+            if (h) colors[key] = h;
+        });
+        if (!Object.keys(colors).length) return null;
+        var pv = (p.preview && typeof p.preview === 'object') ? p.preview : {};
+        return {
+            name:        _presetText(p.name, PRESET_NAME_MAX, 'Untitled'),
+            description: _presetText(p.description, PRESET_DESC_MAX, ''),
+            icon:        window.ngSafeClass(typeof p.icon === 'string' ? p.icon.trim() : '', 'fa-solid fa-palette'),
+            preview: {
+                bg:      normHex(pv.bg)      || '#1b1d25',
+                surface: normHex(pv.surface) || '#23252f',
+                accent:  normHex(pv.accent)  || '#4e9af1',
+                text:    normHex(pv.text)    || '#e2e4ed'
+            },
+            colors:      colors,
+            userDefined: !!p.userDefined
+        };
+    }
+
+    /* The colour changes applying a preset may make: allowlisted keys only,
+       strict hex values, run through the same sanitiser as stored settings. */
+    function presetColorUpdates(preset) {
+        var src = (preset && preset.colors && typeof preset.colors === 'object') ? preset.colors : null;
+        if (!src) return {};
+        var picked = {};
+        COLOR_SNAPSHOT_KEYS.forEach(function (key) {
+            if (Object.prototype.hasOwnProperty.call(src, key)) picked[key] = src[key];
+        });
+        return sanitizeSettings(picked);
+    }
+
     /* Snapshot the current 18 colour keys as a named user preset. */
     function addUserPreset(name) {
+        name = _presetText(name, PRESET_NAME_MAX, '');
+        if (!name) return '';
         var colors = {};
         COLOR_SNAPSHOT_KEYS.forEach(function (key) {
             if (_settings[key] !== undefined) colors[key] = _settings[key];
@@ -2262,6 +2289,7 @@
         var arr = loadUserPresets();
         arr.push(preset);
         saveUserPresets(arr);
+        return name;
     }
 
     function loadPresets(container) {
@@ -2296,28 +2324,29 @@
         });
 
         Promise.all(promises).then(function (results) {
-            _presetsCache = results.filter(function (r) { return r !== null; });
+            _presetsCache = results.map(sanitizePreset).filter(function (r) { return r !== null; });
             renderPresets(grid, _presetsCache);
         });
     }
 
     function presetCardHtml(p, idx, isUser) {
         var pv = p.preview || {};
-        var bg = pv.bg || '#1b1d25';
-        var sf = pv.surface || '#23252f';
-        var ac = pv.accent || '#4e9af1';
-        var tx = pv.text || '#e2e4ed';
-        var icon = p.icon || 'fa-solid fa-palette';
+        function pc(c, fb) { return window.ngSafeColor(normHex(c), fb); }
+        var bg = pc(pv.bg, '#1b1d25');
+        var sf = pc(pv.surface, '#23252f');
+        var ac = pc(pv.accent, '#4e9af1');
+        var tx = pc(pv.text, '#e2e4ed');
+        var icon = window.ngSafeClass(p.icon || '', 'fa-solid fa-palette');
         var attr = isUser
-            ? 'data-ng-user-preset-idx="' + idx + '"'
-            : 'data-ng-preset-idx="' + idx + '"';
+            ? 'data-ng-user-preset-idx="' + (parseInt(idx, 10) || 0) + '"'
+            : 'data-ng-preset-idx="' + (parseInt(idx, 10) || 0) + '"';
 
         return '<button class="ng-preset-card" ' + attr + ' title="' + window.ngEsc(p.description || p.name) + '">' +
             '<div class="ng-preset-preview" style="background:' + bg + ';">' +
             '<div class="ng-preset-preview-bar" style="background:' + sf + ';border-bottom:2px solid ' + ac + ';"></div>' +
             '<div class="ng-preset-preview-body">' +
             '<div class="ng-preset-preview-card" style="background:' + sf + ';border:1px solid ' + ac + '30;">' +
-            '<i class="' + window.ngSafeClass(icon, 'fa-solid fa-question') + '" style="color:' + window.ngSafeColor(ac, '#888') + ';font-size:14px;"></i>' +
+            '<i class="' + icon + '" style="color:' + ac + ';font-size:14px;"></i>' +
             '<div class="ng-preset-preview-lines">' +
             '<div style="background:' + tx + ';width:70%;height:3px;border-radius:2px;opacity:0.7;"></div>' +
             '<div style="background:' + ac + ';width:45%;height:3px;border-radius:2px;opacity:0.6;"></div>' +
@@ -2329,16 +2358,24 @@
             '</div></div>' +
             '</div></div>' +
             '<div class="ng-preset-info">' +
-            '<span class="ng-preset-name">' + p.name + '</span>' +
-            '<span class="ng-preset-desc">' + (p.description || '') + '</span>' +
+            '<span class="ng-preset-name">' + window.ngEsc(p.name) + '</span>' +
+            '<span class="ng-preset-desc">' + window.ngEsc(p.description || '') + '</span>' +
             '</div></button>';
     }
 
     function renderPresets(grid, presets) {
-        var userPresets = loadUserPresets();
+        /* Rendering works on a sanitised view; every user card carries the
+           index of its entry in the RAW stored array, which is what delete and
+           apply go back to. */
+        var rawUser = loadUserPresets();
+        var userView = [];
+        rawUser.forEach(function (raw, i) {
+            var p = sanitizePreset(raw);
+            if (p) userView.push({ p: p, rawIdx: i });
+        });
         var hasBuiltin = presets && presets.length;
 
-        if (!hasBuiltin && !userPresets.length) {
+        if (!hasBuiltin && !userView.length) {
             grid.innerHTML = '<div class="ng-preset-loading">No presets found</div>';
             return;
         }
@@ -2351,12 +2388,12 @@
             }
         }
 
-        if (userPresets.length) {
+        if (userView.length) {
             html += '<span class="ng-user-presets-label"><i class="fa-solid fa-bookmark"></i> My Presets</span>';
-            for (var j = 0; j < userPresets.length; j++) {
+            for (var j = 0; j < userView.length; j++) {
                 html += '<div class="ng-preset-card-wrap">' +
-                    presetCardHtml(userPresets[j], j, true) +
-                    '<button class="ng-preset-delete-btn" data-ng-user-idx="' + j + '" title="Delete preset">' +
+                    presetCardHtml(userView[j].p, userView[j].rawIdx, true) +
+                    '<button class="ng-preset-delete-btn" data-ng-user-idx="' + userView[j].rawIdx + '" title="Delete preset">' +
                     '<i class="fa-solid fa-xmark"></i></button>' +
                     '</div>';
             }
@@ -2378,7 +2415,7 @@
         grid.querySelectorAll('.ng-preset-card[data-ng-user-preset-idx]').forEach(function (btn) {
             btn.addEventListener('click', function () {
                 var idx = parseInt(this.getAttribute('data-ng-user-preset-idx'), 10);
-                applyPreset(userPresets[idx]);
+                applyPreset(sanitizePreset(loadUserPresets()[idx]));
                 grid.querySelectorAll('.ng-preset-card').forEach(function (b) {
                     b.classList.remove('ng-preset-card--active');
                 });
@@ -2390,8 +2427,10 @@
             btn.addEventListener('click', function (e) {
                 e.stopPropagation();
                 var idx = parseInt(this.getAttribute('data-ng-user-idx'), 10);
-                if (!confirm('Delete preset "' + userPresets[idx].name + '"?')) return;
-                var arr = loadUserPresets();
+                var arr = loadUserPresets();           // raw read-modify-write
+                if (!(idx >= 0 && idx < arr.length)) return;
+                var shown = sanitizePreset(arr[idx]);
+                if (!confirm('Delete preset "' + (shown ? shown.name : 'Untitled') + '"?')) return;
                 arr.splice(idx, 1);
                 saveUserPresets(arr);
                 renderPresets(grid, presets);
@@ -2412,17 +2451,16 @@
 
     function applyPreset(preset) {
         if (!preset || !preset.colors) return;
-        var colors = preset.colors;
-        var keys = Object.keys(colors);
-
-        // Apply color keys — skip any that hold personal user data
-        keys.forEach(function (key) {
+        // Only the allowlisted colour keys, validated as strict hex. The
+        // protected-keys guard stays as a second line of defence.
+        var updates = presetColorUpdates(preset);
+        Object.keys(updates).forEach(function (key) {
             if (!PRESET_PROTECTED_KEYS[key]) {
-                _settings[key] = colors[key];
+                _settings[key] = updates[key];
             }
         });
         saveToLocalStorage();
-        if (_apiAvailable) saveJsonUvar();
+        if (_apiAvailable) queueDirty();
 
         applySettings();
 
@@ -2564,9 +2602,7 @@
         document.addEventListener('click', function (e) {
             var applyBtn = e.target && e.target.closest && e.target.closest('a.sub-tabs-apply');
             if (!applyBtn) return;
-            // Only the new API has a separate write path to keep in sync; the
-            // legacy user-variable path already persists on every change.
-            if (_useNewApi && _apiAvailable && _dirty) {
+            if (_apiAvailable && _dirty) {
                 _postThemeSettings(); // no button arg — quiet save alongside StoreSettings()
             }
         }, true);
@@ -2680,10 +2716,10 @@
                 var isBlocked = pending.indexOf(String(d.idx)) !== -1;
                 html +=
                     '<label class="ng-bl-row' + (isBlocked ? ' ng-bl-row--active' : '') + '" ' +
-                    '  data-idx="' + d.idx + '" data-name="' + (d.Name || '').replace(/"/g,'&quot;') + '">' +
+                    '  data-idx="' + window.ngEsc(d.idx) + '" data-name="' + window.ngEsc(d.Name || '') + '">' +
                     '  <span class="ng-bl-row-info">' +
                     '    <span class="ng-bl-row-name">' + window.ngEsc(d.Name || 'Device ' + d.idx) + '</span>' +
-                    '    <span class="ng-bl-row-type">' + (d.HardwareName || '') + (d.Type ? ' · ' + d.Type : '') + '</span>' +
+                    '    <span class="ng-bl-row-type">' + window.ngEsc(d.HardwareName || '') + (d.Type ? ' · ' + window.ngEsc(d.Type) : '') + '</span>' +
                     '  </span>' +
                     '  <input type="checkbox" class="ng-bl-cb" ' + (isBlocked ? 'checked' : '') + ' aria-label="' + o.checkLabel + '">' +
                     '  <span class="ng-bl-toggle-track"><span class="ng-bl-toggle-thumb"></span></span>' +
@@ -2731,7 +2767,7 @@
         });
 
         // Fetch devices from Domoticz
-        fetch('/json.htm?type=command&param=getdevices&filter=all&used=true&order=Name', { credentials: 'same-origin' })
+        fetch(window.ngApiUrl('type=command&param=getdevices&filter=all&used=true&order=Name'), { credentials: 'same-origin' })
             .then(function (r) { return r.json(); })
             .then(function (data) { renderDevices(data.result || []); })
             .catch(function () {
@@ -3035,8 +3071,8 @@
             var html  = '';
 
             if (ov && (ov.on || ov.off)) {
-                var on  = ov.on  || '#4e9af1';
-                var off = ov.off || '#555770';
+                var on  = window.ngSafeColor(ov.on,  '#4e9af1');
+                var off = window.ngSafeColor(ov.off, '#555770');
                 html += '<span class="ng-ov-mark-dots" title="Nightglass colours — on ' +
                         on + ', off ' + off + '">' +
                         '<span class="ng-ov-mark-dot" style="background:' + on  + '"></span>' +
@@ -3306,7 +3342,7 @@
                   '</span>'
                 : isBlinds
                 ? '<span class="ng-ov-row-icon ng-ov-row-icon--multi">' +
-                  '<i class=\"' + window.ngSafeClass(curIconOpen, 'fa-solid fa-question') + ' ng-ov-row-fa ng-ov-row-fa--open"  style="color:' + curOn  + ';' + (hasOv ? '' : 'opacity:.55') + '"></i>' +
+                  '<i class=\"' + window.ngSafeClass(curIconOpen, 'fa-solid fa-question') + ' ng-ov-row-fa ng-ov-row-fa--open"  style="color:' + window.ngSafeColor(curOn, '#888') + ';' + (hasOv ? '' : 'opacity:.55') + '"></i>' +
                   '<i class=\"' + window.ngSafeClass(curIconClose, 'fa-solid fa-question') + ' ng-ov-row-fa ng-ov-row-fa--close" style=\"color:' + window.ngSafeColor(curOff, '#888') + ';' + (hasOv ? '' : 'opacity:.55') + '"></i>' +
                   '</span>'
                 : '<span class="ng-ov-row-icon">' +
@@ -3634,14 +3670,14 @@
                 if (info) {
                     if (hadImg && slot.querySelector('img').src.indexOf(info.src) !== -1) return;
                     slot.classList.remove('ng-ov-row-icon--multi');
-                    slot.innerHTML = '<img class="ng-ov-row-img" alt="" src="' + info.src + '">';
+                    slot.innerHTML = '<img class="ng-ov-row-img" alt="" src="' + window.ngEsc(info.src) + '">';
                     return;
                 }
                 if (!hadImg) return;
                 if (isBlinds) {
                     slot.classList.add('ng-ov-row-icon--multi');
                     slot.innerHTML =
-                        '<i class=\"' + window.ngSafeClass(curIconOpen, 'fa-solid fa-question') + ' ng-ov-row-fa ng-ov-row-fa--open"  style="color:' + curOn  + '"></i>' +
+                        '<i class=\"' + window.ngSafeClass(curIconOpen, 'fa-solid fa-question') + ' ng-ov-row-fa ng-ov-row-fa--open"  style="color:' + window.ngSafeColor(curOn, '#888') + '"></i>' +
                         '<i class=\"' + window.ngSafeClass(curIconClose, 'fa-solid fa-question') + ' ng-ov-row-fa ng-ov-row-fa--close" style=\"color:' + window.ngSafeColor(curOff, '#888') + '"></i>';
                 } else {
                     slot.innerHTML = '<i class=\"' + window.ngSafeClass(curIconOn, 'fa-solid fa-question') + ' ng-ov-row-fa" style=\"color:' + window.ngSafeColor(curOn, '#888') + '"></i>';
@@ -4174,7 +4210,7 @@
 
         /* Fetch devices — window.__ngDemoDevices can be set by demo pages as a fallback */
         function loadDevices() {
-          fetch('/json.htm?type=command&param=getdevices&filter=all&used=true&order=Name', { credentials: 'same-origin' })
+          fetch(window.ngApiUrl('type=command&param=getdevices&filter=all&used=true&order=Name'), { credentials: 'same-origin' })
             .then(function (r) { return r.json(); })
             .then(function (data) { renderDevices((data.result || []).filter(iconEditable)); })
             .catch(function () {
@@ -4287,17 +4323,21 @@
                 });
                 // Also clear the server-side entry so the user is no longer
                 // anchored to their own layer and falls back to instance defaults.
-                if (_useNewApi && _apiAvailable) {
+                clearTimeout(_saveTimer); // the loop above queued a "dirty" toast
+                if (_apiAvailable) {
                     apiPost({
                         type: 'command', param: 'themesettings_set',
                         theme: THEME_NAME, reset: 'true'
                     }).then(function (data) {
                         if (data && data.status === 'OK') {
                             _lastupdate = data.lastupdate || '';
-                            _dirty = false;
-                            _showUnsavedToast(false);
+                            _lsSetToken(_lastupdate);
+                            _clearDirty();
+                            _lsFlag(LOCAL_ONLY_KEY, false);
                         }
                     }).catch(function () {});
+                } else {
+                    _clearDirty();
                 }
                 // Re-render
                 var wrap = document.getElementById('ng-theme-settings-wrap');
@@ -4427,7 +4467,7 @@
             });
         }
 
-        // Save to Domoticz button (new API only)
+        // Save to Domoticz button
         var saveBtn = container.querySelector('#ngSaveBtn');
         if (saveBtn) {
             saveBtn.addEventListener('click', function (e) {
@@ -4438,7 +4478,7 @@
             });
         }
 
-        // Reset All server button (new API only) — clears only the Nightglass
+        // Reset All server button — clears only the Nightglass
         // entry so the user reverts to the instance-level defaults.
         var resetAllBtn = container.querySelector('#ngResetAllBtn');
         if (resetAllBtn) {
@@ -4453,6 +4493,7 @@
                 // defaults even while the API call is in flight.
                 _settings = deserializeSettings(null);
                 _lastupdate = '';
+                clearTimeout(_saveTimer);
                 saveToLocalStorage();
                 applySettings();
                 // POST the server reset, then re-render the panel only after
@@ -4463,8 +4504,9 @@
                 }).then(function (data) {
                     if (data && data.status === 'OK') {
                         _lastupdate = data.lastupdate || '';
-                        _dirty = false;
-                        _showUnsavedToast(false);
+                        _lsSetToken(_lastupdate);
+                        _clearDirty();
+                        _lsFlag(LOCAL_ONLY_KEY, false);
                         // Re-render panel to reflect the cleared state.
                         var wrap = document.getElementById('ng-theme-settings-wrap');
                         if (wrap) {
@@ -4493,8 +4535,8 @@
             savePresetBtn.addEventListener('click', function () {
                 var name = prompt('Enter a name for this preset:', '');
                 if (name === null || !name.trim()) return;
-                name = name.trim();
-                addUserPreset(name);
+                name = addUserPreset(name.trim());
+                if (!name) return;
                 var grid = container.querySelector('#ngPresetsGrid');
                 if (grid) {
                     if (_presetsCache !== null) {
@@ -4768,12 +4810,14 @@
     }
 
     function init() {
-        loadSettings().then(reconcilePresets).then(function () {
+        loadSettings().then(function () {
+            _finishLoad();
             window.ngLog('[Settings]', 'loaded:', JSON.stringify(_settings));
             applySettings();
             /* Before the panel work below, which is retried on a timer and can
                take seconds: a whenReady() caller only needs the values. */
             _signalReady();
+            if (_dirty && _apiAvailable) _showUnsavedToastSoon(20); // unsaved edits survived the reload
             injectPanel();
             hookOtherTabs();
             hookNativeSaveButton();
@@ -4787,7 +4831,7 @@
             // rows can't isolate them.  This is NOT "no authentication" — an admin
             // reached the page — so word it accurately, and show it once per
             // browser session instead of on every page load.
-            if (_useNewApi && !_perUser) {
+            if (_apiAvailable && !_perUser) {
                 window.ngLog('[Settings]', 'PerUser=false — trusted-network session shares one identity; settings are not per-user');
                 var warnKey = 'ngSharedWarnShown';
                 var alreadyWarned = false;
@@ -4809,6 +4853,47 @@
             }
         });
     }
+
+    /* First paint: apply the localStorage copy synchronously, before the
+       server round trip, so a returning visitor does not see the stock look
+       flash up first.  init() reconciles once the server copy has arrived;
+       applySettings() only rewrites the colour sheet if its text changed. */
+    (function applyCachedEarly() {
+        try {
+            var cached = loadFromLocalStorage();
+            if (cached) {
+                _settings = deserializeSettings(cached);
+                applySettings();
+            }
+        } catch (e) { /* the cache is an optimisation only */ }
+    }());
+
+    /* Pure helpers, exposed for tests/settings.test.js. */
+    window._ngSettingsPure = {
+        DEFAULTS: DEFAULTS,
+        normHex: normHex,
+        sanitizeSettings: sanitizeSettings,
+        deserializeSettings: deserializeSettings,
+        serializeSettings: serializeSettings,
+        sanitizePreset: sanitizePreset,
+        presetColorUpdates: presetColorUpdates,
+        presetCardHtml: presetCardHtml,
+        darkenHex: darkenHex,
+        contrastRatio: contrastRatio,
+        pickOn: pickOn,
+        semanticText: semanticText,
+        textTiers: textTiers,
+        lightenHex: lightenHex,
+        hexToRgb: hexToRgb,
+        _state: {
+            settings: function () { return _settings; },
+            pending: function () { return _pendingOps.length; },
+            finishLoad: function (s) { _settings = s || _settings; _finishLoad(); },
+            setApiAvailable: function (v) { _apiAvailable = v; },
+            token: function () { return _lastupdate; },
+            save: function (quiet) { return _postThemeSettings(null, 0, quiet); }
+        }
+    };
 
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', init);

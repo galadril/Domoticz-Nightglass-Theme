@@ -46,6 +46,9 @@
 (function () {
     'use strict';
 
+    /* Domoticz root-aware API URL (core.js ngApiUrl); relative fallback if it is not loaded. */
+    function apiUrl(q) { return window.ngApiUrl ? window.ngApiUrl(q) : 'json.htm?' + q; }
+
     var RECENT_KEY = 'dz-icon-recent';
     var RECENT_MAX = 24;
     var RESULT_CAP = 300;
@@ -182,7 +185,7 @@
 
     function fetchNativeLibraries(force) {
         if (_nativeFetch && !force) return _nativeFetch;
-        var job = fetch('json.htm?type=command&param=getwebassets',
+        var job = fetch(apiUrl('type=command&param=getwebassets'),
                         { credentials: 'same-origin' })
             .then(function (r) { if (!r.ok) throw 0; return r.json(); })
             .then(function (d) {
@@ -414,7 +417,7 @@
 
     function fetchCustomImages(force) {
         if (_imgFetch && !force) return _imgFetch;
-        var job = fetch('json.htm?type=command&param=getcustomiconset',
+        var job = fetch(apiUrl('type=command&param=getcustomiconset'),
                         { credentials: 'same-origin' })
             .then(function (r) { if (!r.ok) throw 0; return r.json(); })
             .then(function (d) {

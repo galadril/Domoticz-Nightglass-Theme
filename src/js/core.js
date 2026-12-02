@@ -1,12 +1,46 @@
-
 /*
- /*
- *  Domoticz Dark Theme - custom.js
- *  A clean, modern dark dashboard theme for Domoticz
+ *  Nightglass - src/js/core.js
+ *  First module loaded by custom.js: shared helpers (escaping, colour and
+ *  class validation, API URL), Ace editor theme persistence, Highcharts
+ *  palette, logo, and the dark/light toggle.
  *
- *  This file runs after the theme CSS is loaded.
  *  jQuery ($), Highcharts and all Domoticz globals are available.
  */
+
+/* -- API base helper ------------------------------------------------
+   window.ngApiUrl(query) -> '<domoticz root>json.htm?<query>'.
+   The root is derived once from this script's URL: the theme lives at
+   <root>styles/<theme>/src/js/core.js, so everything up to and including
+   the slash before the last '/styles/' is the Domoticz root (this also
+   covers Domoticz served under a URL prefix).  When the URL is unusable
+   the result is a relative 'json.htm?...'.                           */
+(function () {
+    'use strict';
+    function rootFromSrc(src, pageHref) {
+        try {
+            var path = new URL(src, pageHref || window.location.href).pathname;
+            var cut = path.lastIndexOf('/styles/');
+            if (cut !== -1) return path.substring(0, cut + 1);
+        } catch (e) { /* fall through to relative */ }
+        return '';
+    }
+    var root = '';
+    try {
+        var src = (document.currentScript && document.currentScript.src) || '';
+        if (!src) {
+            var tags = document.querySelectorAll('script[src]');
+            for (var i = tags.length - 1; i >= 0; i--) {
+                if (/\/(custom|core)\.js(\?|$)/.test(tags[i].src)) { src = tags[i].src; break; }
+            }
+        }
+        if (src) root = rootFromSrc(src);
+    } catch (e) { root = ''; }
+    window.ngApiUrl = function (query) {
+        query = String(query == null ? '' : query).replace(/^\/?json\.htm\??/, '').replace(/^\?/, '');
+        return root + 'json.htm' + (query ? '?' + query : '');
+    };
+    window._ngApiRootFromSrc = rootFromSrc; /* exposed for tests */
+}());
 
 /* -- Shared security helpers --------------------------------------
    Loaded first so every later module can rely on them.  Anything that
@@ -156,10 +190,10 @@ function applyHighchartsTheme(isDark) {
         surface3: '#e8eaed',
         border:   '#d0d3dc',
         borderB:  '#c4c7d0',
-        accent:   '#2a7de1',
-        accentRgb:'42, 125, 225',
+        accent:   '#1d6bc8',
+        accentRgb:'29, 107, 200',
         tooltip:  'rgba(255, 255, 255, 0.97)',
-        series:   ['#2a7de1','#2e8c58','#c07818','#d63b3b','#9c5fe0','#e05535','#0288d1','#4caf50','#8e24aa','#546e7a']
+        series:   ['#1d6bc8','#2e8c58','#c07818','#d63b3b','#9c5fe0','#e05535','#0288d1','#4caf50','#8e24aa','#546e7a']
     };
     var opts = {
         colors: c.series,
@@ -472,6 +506,51 @@ window.ngLog = function (prefix) {
     var args = Array.prototype.slice.call(arguments, 1);
     args.unshift(prefix);
     console.log.apply(console, args);
+};
+
+
+/* ── Shared "wait for AngularJS" helper ──────────────────────────
+   window.ngWhenAngular(cb, opts) calls cb($rootScope) as soon as the
+   Angular injector is reachable (Angular bootstraps after the theme
+   scripts run).  Retries with a growing delay, up to opts.maxTries
+   (default 60 with the delay capped at 4 s: about 3.4 minutes in total,
+   enough for a slow Raspberry Pi that bootstraps Angular late), then logs once
+   and gives up instead of polling forever on a page with no Angular.
+   cb runs inside try/catch: a throwing hook is logged, never retried
+   (retrying would register its $on listeners twice).
+   opts: { maxTries, delay (first wait, ms), maxDelay, name (for the log),
+           immediate (true: first attempt now rather than after delay) }.
+   Returns nothing; there is nothing to cancel.                      */
+window.ngWhenAngular = function (cb, opts) {
+    opts = opts || {};
+    var maxTries = opts.maxTries || 60;
+    var delay    = opts.delay    || 300;
+    var maxDelay = opts.maxDelay || 4000;
+    var name     = opts.name || 'ngWhenAngular';
+    var tries    = 0;
+    function rootScope() {
+        try {
+            if (!window.angular) return null;
+            var el = window.angular.element(document.querySelector('[ng-app]') || document.body);
+            var inj = el && el.injector && el.injector();
+            return inj ? inj.get('$rootScope') : null;
+        } catch (e) { return null; }
+    }
+    function attempt() {
+        var rs = rootScope();
+        if (rs) {
+            try { cb(rs); }
+            catch (e) { try { console.error('[Nightglass] ' + name + ' hook failed:', e); } catch (_) {} }
+            return;
+        }
+        tries++;
+        if (tries >= maxTries) {
+            try { console.warn('[Nightglass] ' + name + ': AngularJS not available after ' + tries + ' tries, giving up'); } catch (_) {}
+            return;
+        }
+        setTimeout(attempt, Math.min(maxDelay, Math.round(delay * Math.pow(1.25, tries - 1))));
+    }
+    if (opts.immediate) attempt(); else setTimeout(attempt, delay);
 };
 
 
