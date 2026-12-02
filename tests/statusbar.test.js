@@ -73,6 +73,13 @@ global.document = {
 var loc = { _h: '' };
 Object.defineProperty(loc, 'hash', { get: function () { return loc._h; }, set: function (v) { loc._h = v; hashWrites.push(v); } });
 global.window = { location: loc };
+/* core.js is not loaded here: stand in for ngWhenAngular (single attempt). */
+window.ngWhenAngular = function (cb) {
+    try {
+        var inj = window.angular && window.angular.element(null).injector();
+        if (inj) cb(inj.get('$rootScope'));
+    } catch (e) {}
+};
 global.localStorage = { getItem: function () { return '0'; }, setItem: function () {} };
 global.setTimeout = function (fn) { timers.push(fn); return 0; };
 global.setInterval = function () { return 0; };

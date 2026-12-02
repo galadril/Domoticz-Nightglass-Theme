@@ -286,7 +286,7 @@
     var ALERT_COLORS = ['#8a8a8a','#4caf7d', '#f0a832', '#ff7043', '#e05555'];
 
     /* -- Wind direction rotation map ------------------------------ */
-    /* fa-arrow-up points North at 0�. Rotate clockwise for each dir. */
+    /* fa-arrow-up points North at 0°. Rotate clockwise for each dir. */
     var WIND_ROTATION = {
         'N': 0, 'NNE': 22, 'NE': 45, 'ENE': 67,
         'E': 90, 'ESE': 112, 'SE': 135, 'SSE': 157,
@@ -1592,6 +1592,96 @@
         scheduleSafetyPass();
     }
 
+    /* ── Live updates: per-card, once per frame ─────────────────────
+       A device_update / scene_update used to start the whole multi-timer
+       burst over document.body.  Now the update only marks its card dirty;
+       one requestAnimationFrame pass re-resolves the icons of the dirty
+       cards and runs the co-processors once.  Nothing is processed while
+       the tab is hidden (the visibilitychange handler below resyncs
+       everything on return).  A card that cannot be located (scene /
+       weather / floorplan markup, or one not rendered yet) falls back to ONE
+       debounced full pass rather than being ignored.  The icon
+       MutationObserver still covers DOM-added nodes and src changes. */
+    var _dirtyCards   = [];
+    var _dirtyRaf     = 0;
+    var _fallbackTimer = 0;
+    var FALLBACK_DELAY = 120;
+
+    /* Card element for a device/scene idx, or null.  Shared with
+       realtime.js and sparklines.js.  The itemtable<idx> table sits inside
+       .itemBlock (dashboard, switches, ...) or .itemBlock > .item.  Weather
+       widgets use id="<idx>" directly; some page templates use
+       id="domoticz_<idx>" / "..._<idx>".  Scenes: Domoticz does not give
+       them a different table id, so itemtable<idx> is tried first (scene and
+       device idx spaces overlap, which at worst refreshes an unrelated card
+       once: replaceIcons is idempotent).  strict=true limits the lookup to
+       itemtable cards, for callers that inject markup into the result. */
+    window._dzFindCard = function (idx, strict) {
+        idx = String(idx == null ? '' : idx);
+        if (!idx || !/^[\w-]+$/.test(idx)) return null;
+        var tbl = document.getElementById('itemtable' + idx);
+        if (tbl) {
+            var el = tbl.parentElement;
+            while (el && el !== document.body) {
+                if (el.classList.contains('itemBlock')) return el;
+                if (el.classList.contains('item') && el.parentElement &&
+                    el.parentElement.classList.contains('itemBlock')) return el;
+                el = el.parentElement;
+            }
+        }
+        if (strict) return null; /* itemtable cards only (safe to inject into) */
+        var byId = document.getElementById(idx) || document.getElementById('domoticz_' + idx);
+        if (byId) return byId;
+        /* Suffix match is a last resort and only trusted when the element is
+           a real card (it holds an icon); otherwise return null so callers
+           schedule the full fallback pass instead of refreshing a stranger. */
+        var suf = document.querySelector('[id$="_' + idx + '"]');
+        if (suf && suf.querySelector && !suf.querySelector('.dz-fa-device, img, i.dz-icon-glyph')) return null;
+        return suf;
+    };
+
+    function flushDirtyCards() {
+        _dirtyRaf = 0;
+        var cards = _dirtyCards;
+        _dirtyCards = [];
+        if (document.hidden) return; /* visibilitychange resyncs */
+        var did = false;
+        for (var i = 0; i < cards.length; i++) {
+            if (cards[i].isConnected === false) continue;
+            replaceIcons(cards[i]);
+            did = true;
+        }
+        if (did) runExtraProcessors();
+    }
+
+    function runExtraProcessors() {
+        var extras = window._dzExtraProcessors;
+        if (extras) for (var p = 0; p < extras.length; p++) {
+            try { extras[p](); } catch (e) { /* one processor must not stop the rest */ }
+        }
+    }
+
+    function scheduleFallbackPass() {
+        if (_fallbackTimer) return;
+        _fallbackTimer = setTimeout(function () {
+            _fallbackTimer = 0;
+            if (document.hidden) return;
+            replaceIcons(document.body);
+            runExtraProcessors();
+        }, FALLBACK_DELAY);
+    }
+
+    function markCardDirty(idx) {
+        if (document.hidden) return;
+        var card = idx ? window._dzFindCard(idx) : null;
+        if (!card) { scheduleFallbackPass(); return; }
+        if (_dirtyCards.indexOf(card) === -1) _dirtyCards.push(card);
+        if (!_dirtyRaf) {
+            _dirtyRaf = (window.requestAnimationFrame || function (f) { return setTimeout(f, 16); })(flushDirtyCards);
+        }
+    }
+    window._dzMarkCardDirty = markCardDirty;
+
     var iconObserver = new MutationObserver(function (mutations) {
         var needsBurst = false;
 
@@ -1680,51 +1770,31 @@
        each SPA navigation.  Websocket-driven src changes are already
        handled instantly by the MutationObserver → updateReplacedIcon. */
     function hookAngularRouteChange() {
-        var $body = document.querySelector('[ng-app]') || document.body;
-        var injector = window.angular && window.angular.element($body).injector();
-        if (!injector) {
-            /* Angular not ready yet, retry */
-            setTimeout(hookAngularRouteChange, 500);
-            return;
-        }
-        var $rootScope = injector.get('$rootScope');
-        $rootScope.$on('$routeChangeSuccess', function () {
-            scheduleBurst();
-        });
-        $rootScope.$on('$viewContentLoaded', function () {
-            scheduleBurst();
-        });
-        /* Live device/scene updates.  Domoticz's websocket layer broadcasts
-           'device_update' / 'scene_update' on $rootScope whenever a device's
-           state changes, then runs a $digest that re-evaluates ng-src on the
-           icon <img> (dashboard) or replaceChild()s a fresh SVG <image>
-           (floorplan).  We schedule a burst so the icon is re-resolved and
-           re-coloured for the new state (issue #211).
-
-           This replaces the previous $rootScope.$watch(scheduleSafetyPass)
-           hook, which fired on EVERY digest (many times per second) and
-           degraded performance over time.  Keying off the update broadcasts
-           instead means a refresh runs only when a device actually changes,
-           while still guaranteeing live icons without a page reload. */
-        $rootScope.$on('device_update', function () {
-            scheduleBurst();
-        });
-        $rootScope.$on('scene_update', function () {
-            scheduleBurst();
-        });
-        /* NOTE: Do NOT use $rootScope.$watch here. Angular evaluates the
-           watch expression on every $digest cycle (which fires many times
-           per second in an active Domoticz). Any side-effect in the watch
-           expression runs continuously and degrades performance over time. */
+        window.ngWhenAngular(function ($rootScope) {
+            $rootScope.$on('$routeChangeSuccess', function () {
+                scheduleBurst();
+            });
+            $rootScope.$on('$viewContentLoaded', function () {
+                scheduleBurst();
+            });
+            /* Live device/scene updates.  Domoticz's websocket layer broadcasts
+               'device_update' / 'scene_update' on $rootScope whenever a device's
+               state changes, then runs a $digest that re-evaluates ng-src on the
+               icon <img> (dashboard) or replaceChild()s a fresh SVG <image>
+               (floorplan).  Only the affected card is re-resolved, once per
+               animation frame (markCardDirty above; issue #211).  Not a
+               $rootScope.$watch: that runs on every digest and degraded
+               performance over time. */
+            $rootScope.$on('device_update', function (evt, device) {
+                markCardDirty(device && (device.idx || device.ID));
+            });
+            $rootScope.$on('scene_update', function (evt, scene) {
+                markCardDirty(scene && (scene.idx || scene.ID));
+            });
+        }, { name: 'icons', delay: 500 });
     }
 
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', function () {
-            setTimeout(hookAngularRouteChange, 500);
-        });
-    } else {
-        setTimeout(hookAngularRouteChange, 500);
-    }
+    hookAngularRouteChange();
 
     /* Hook into DataTables draw event so icons are replaced on every
        page change, sort, or filter — DataTables pagination often just
@@ -2310,7 +2380,7 @@
         // Match --dz-surface-2 token values: dark #2a2b35, light #f5f6fa
         var isDark = !document.body.classList.contains('dz-light');
         var stop1 = isDark ? '#2a2b35' : '#f5f6fa';
-        var stop2 = isDark ? '#23252f' : '#edf0f5';
+        var stop2 = stop1;   /* flat: both stops the same colour, no ramp */
         var stops = grad.querySelectorAll('stop');
         if (stops[0]) stops[0].style.cssText = 'stop-color:' + stop1 + ';stop-opacity:1';
         if (stops[1]) stops[1].style.cssText = 'stop-color:' + stop2 + ';stop-opacity:1';

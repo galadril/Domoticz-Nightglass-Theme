@@ -10,6 +10,9 @@
 (function () {
     'use strict';
 
+    /* Domoticz root-aware API URL (core.js ngApiUrl); relative fallback if it is not loaded. */
+    function apiUrl(q) { return window.ngApiUrl ? window.ngApiUrl(q) : 'json.htm?' + q; }
+
     var _bar   = null;
     var _cache = {};  /* idx → latest device object */
 
@@ -253,7 +256,7 @@
     function fetchLights(force) {
         if (_lightsBusy || (!force && Date.now() - _lightsAt < LIGHTS_TTL_MS)) return;
         _lightsBusy = true;
-        getJson('json.htm?type=command&param=getdevices&filter=all&used=true&order=Name')
+        getJson(apiUrl('type=command&param=getdevices&filter=all&used=true&order=Name'))
             .then(function (j) {
                 var m = {};
                 ((j && j.result) || []).forEach(function (d) { m[String(d.idx)] = d; });
@@ -270,7 +273,7 @@
         /* Count "on" devices from the full device list (any page) */
         fetchLights();
         var onCount = countLightsOn();
-        var lightsColor = onCount > 0 ? 'var(--dz-warning)' : 'var(--dz-text-faint)';
+        var lightsColor = onCount > 0 ? 'var(--dz-warning)' : 'var(--dz-text-muted)';
         setSlot('lights', onCount + '\u202fon', lightsColor);
 
         /* Temp and power from device cache (populated by live updates) */
@@ -348,7 +351,7 @@
     function fetchDevice(idx) {
         if (!(idx > 0)) return Promise.resolve(null);
         _energyIds[idx] = true;
-        return getJson('json.htm?type=command&param=getdevices&rid=' + idx)
+        return getJson(apiUrl('type=command&param=getdevices&rid=' + idx))
             .then(function (j) { return (j && j.result && j.result[0]) || null; })
             .catch(function () { return null; });
     }
@@ -429,7 +432,7 @@
         if (document.hidden || !_bar) return;
         fetchLights(true);
         var ready = _es !== null ? Promise.resolve(_es) :
-            getJson('json.htm?type=command&param=getenergydashboarddevices').then(function (j) {
+            getJson(apiUrl('type=command&param=getenergydashboarddevices')).then(function (j) {
                 _es = (j && j.status === 'OK' && j.result && j.result.ESettings) || false;
                 return _es;
             }).catch(function () { _es = false; return false; });
@@ -492,19 +495,10 @@
     /* ── Angular hooks ─────────────────────────────────────────── */
 
     function attachHooks() {
-        if (!window.angular) { setTimeout(attachHooks, 600); return; }
-        var bodyEl = angular.element(document.body);
-        if (!bodyEl || !bodyEl.injector || !bodyEl.injector()) {
-            setTimeout(attachHooks, 400);
-            return;
-        }
-        try {
-            var $rs = bodyEl.injector().get('$rootScope');
+        window.ngWhenAngular(function ($rs) {
             $rs.$on('device_update',       function (e, d) { onDeviceUpdate(d); });
             $rs.$on('$routeChangeSuccess', function ()     { setTimeout(function () { buildBar(); refresh(); }, 600); });
-        } catch (e) {
-            setTimeout(attachHooks, 600);
-        }
+        }, { name: 'statusbar', immediate: true });
     }
 
     /* ── Init ──────────────────────────────────────────────────── */

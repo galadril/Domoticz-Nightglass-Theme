@@ -13,7 +13,7 @@
  *  Accent blue:        #4e9af1
  *  Text primary:       #e2e4ed
  *  Text secondary:     #b0b3c6
- *  Text muted:         #7c7f93
+ *  Text muted:         #9a9db0
  *  Green / success:    #4caf7d
  *  Red / danger:       #e05555
  *  Yellow / warning:   #f0a832
@@ -26,18 +26,39 @@
    ══════════════════════════════════════════════════════════════════ */
 
 :root {
+    /* Scales (mode-independent; see DESIGN.md "Scales"). New CSS uses these
+       tokens, not literals; tests/lint-css.test.js caps the literal counts. */
+    --dz-r-xs: 4px;
+    --dz-r-sm: 6px;
+    --dz-r-md: 8px;
+    --dz-r-lg: 12px;
+    --dz-r-xl: 16px;
+    --dz-r-pill: 999px;
+    /* Type (12px is the text floor; nothing readable goes below --dz-fs-xs) */
+    --dz-fs-xs: 0.75rem;
+    --dz-fs-sm: 0.8125rem;
+    --dz-fs-md: 0.9375rem;
+    --dz-fs-lg: 1.125rem;
+    --dz-fs-xl: 1.5rem;
+    /* Spacing: 4px unit */
+    --dz-sp-1: 4px;
+    --dz-sp-2: 8px;
+    --dz-sp-3: 12px;
+    --dz-sp-4: 16px;
+    --dz-sp-5: 24px;
+    --dz-sp-6: 32px;
     /* Accent */
     --dz-accent-color: #4e9af1;
     --dz-accent-red: #e05555;
     /* Body */
     --dz-body-bg: #1b1d25;
     --dz-body-bg-start: #1b1d25;
-    --dz-body-bg-end: #16181f;
+    --dz-body-bg-end: #1b1d25;      /* = -start: flat, no page gradient */
     --dz-body-text: #e2e4ed;
     /* Widgets */
     --dz-widget-bg: #23252f;
     --dz-widget-text: #e2e4ed;
-    --dz-widget-border-radius: 12px;
+    --dz-widget-border-radius: var(--dz-r-lg);
     --dz-widget-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
     --dz-widget-name-bg: #2a2b35;
     --dz-widget-name-border: #3a3b47;
@@ -71,7 +92,7 @@
     /* Modals & dialogs */
     --dz-modal-bg: #23252f;
     --dz-modal-bg-start: #23252f;
-    --dz-modal-bg-end: #1e2028;
+    --dz-modal-bg-end: #23252f;     /* = -start: flat */
     --dz-modal-text: #e2e4ed;
     --dz-modal-header-bg: #2a2b35;
     /* Navbar */
@@ -84,15 +105,15 @@
     --dz-btn-shadow: none;
     --dz-btn-text-shadow: none;
     --dz-btn-primary-bg: #4e9af1;
-    --dz-btn-primary-text: #fff;
+    --dz-btn-primary-text: var(--dz-on-accent);
     --dz-btn-warning-bg: #f0a832;
     --dz-btn-danger-bg: #e05555;
     --dz-btn-danger-bg-alpha: rgba(224, 85, 85, 0.85);
     --dz-btn-info-bg: #4e9af1;
     --dz-btn-success-bg: #4caf7d;
     /* Content panels */
-    --dz-panel-bg: rgba(35, 37, 47, 0.7);
-    --dz-panel-bg-dark: rgba(27, 29, 37, 0.85);
+    --dz-panel-bg: #23252f;         /* solid: panels are opaque, never translucent */
+    --dz-panel-bg-dark: #1b1d25;
     --dz-panel-text: #e2e4ed;
     /* DataTable rows */
     --dz-table-odd-bg: #23252f;
@@ -102,7 +123,6 @@
     /* Dashboard 2.0 tokens */
     --dz-dd-grid-line: rgba(255, 255, 255, 0.04);
     --dz-dd-skeleton-start: #2a2b35;
-    --dz-dd-skeleton-mid: #33354a;
     --dz-border-color: #2e3040;
     --dd-navbar-h: 54px;
     /* Dashboard widget accent tokens */
@@ -112,17 +132,24 @@
     --dz-widget-energy-price: #c8a0ff;
     --dz-widget-energy-gas: #ff7043;
     --dz-widget-energy-water: #4e9af1;
+    --dz-widget-grid: #29b6f6;                  /* grid / weather / climate cyan */
+    --dz-widget-grid-rgb: 41, 182, 246;
+    --dz-widget-energy-price-rgb: 200, 160, 255;
+    --dz-widget-energy-gas-rgb: 255, 112, 67;
     --dz-widget-stat-radius: 10px;
-    --dz-widget-stat-muted: rgba(226, 228, 237, 0.5);
+    --dz-widget-stat-muted: #8e91a5;
     --dz-widget-weather-cloud: #7c7f93;
     --dz-widget-weather-snow: #b0b3c6;
     --dz-widget-weather-storm: #e05555;
     --dz-widget-moon-color: #e0d8c8;
+    --dz-sun-up: #f59e42;                       /* sunrise arrow in the top bar */
+    --dz-sun-down: #7eb6f5;                     /* sunset arrow */
+    --dz-knob: #ffffff;                         /* toggle / slider thumb fill */
     /* -- Semantic aliases (used throughout custom.css; redefine in body.dz-light for light mode) -- */
     --dz-bg: #1b1d25;
     --dz-bg-alt: #1e2028;
     --dz-surface: #23252f;
-    --dz-sb-bg: rgba(35, 37, 47, 0.85);
+    --dz-sb-bg: var(--dz-surface);   /* solid; re-declared in body.dz-light (var() resolves where declared) */
     --dz-sb-pill-hover: rgba(78, 154, 241, 0.12);
     --dz-surface-2: #2a2b35;
     --dz-surface-3: #2e3040;
@@ -130,8 +157,8 @@
     --dz-border-b: #3a3b47;
     --dz-text: #e2e4ed;
     --dz-text-soft: #b0b3c6;
-    --dz-text-muted: #7c7f93;
-    --dz-text-faint: #555770;
+    --dz-text-muted: #9a9db0;   /* AA text on all surfaces */
+    --dz-text-faint: #70738a;   /* NON-text tier only (icons, dividers, dots); never body text */
     --dz-accent: #4e9af1;
     --dz-accent-light: #6db3f8;
     --dz-accent-hover: #3d89e0;
@@ -145,16 +172,33 @@
     --dz-danger-light: #ff6b6b;
     --dz-warning-light: #ffc04d;
     --dz-success-light: #66d9a0;
+    /* Semantic colours used as TEXT (or icon-with-text) on surfaces and on
+       their own 12-18% tints.  >= 4.5:1 on --dz-surface, -surface-2, --dz-bg
+       and on the tint over surface / surface-2 (tests/contrast.test.js).
+       Never use the bare --dz-danger/-warning/-success/-accent as text. */
+    --dz-accent-text: #71aef4;
+    --dz-danger-text: #e98888;
+    --dz-warning-text: #f0a832;
+    --dz-success-text: #69bc92;
     /* RGB channel variants for danger/warning/success (for rgba() compositing) */
     --dz-danger-rgb: 224, 85, 85;
     --dz-warning-rgb: 240, 168, 50;
     --dz-success-rgb: 76, 175, 125;
-    /* Text color ON colored buttons — white works for all saturated colors
-       except warning (amber), which needs dark text for contrast.
-       Custom presets can override these two variables if they pick
-       light hues for any semantic color.                            */
-    --dz-btn-on-color: #fff;
-    --dz-btn-on-warning: #1a1c24;
+    /* Text colour ON solid semantic fills (>= 4.5:1, checked by
+       tests/contrast.test.js).  Static defaults; presets may override.
+       --dz-btn-on-color / --dz-btn-on-warning stay as aliases.        */
+    --dz-on-accent: #0f1117;
+    --dz-on-danger: #0f1117;
+    --dz-on-success: #0f1117;
+    --dz-on-warning: #0f1117;
+    --dz-on-accent-hover: #0f1117;
+    --dz-on-danger-hover: #ffffff;
+    --dz-on-success-hover: #0f1117;
+    --dz-on-warning-hover: #0f1117;
+    --dz-btn-on-color: var(--dz-on-accent);
+    --dz-btn-on-warning: var(--dz-on-warning);
+    /* RGB of the modal/overlay scrim */
+    --dz-scrim-rgb: 8, 9, 13;
     /* RGB channel variants for rgba() compositing */
     --dz-accent-rgb: 78, 154, 241;
     --dz-surface-rgb: 35, 37, 47;
@@ -172,33 +216,33 @@ body.dz-light {
     --dz-bg: #f0f2f5;
     --dz-bg-alt: #e8eaed;
     --dz-surface: #ffffff;
-    --dz-sb-bg: rgba(255, 255, 255, 0.9);
-    --dz-sb-pill-hover: rgba(42, 125, 225, 0.10);
+    --dz-sb-bg: var(--dz-surface);
+    --dz-sb-pill-hover: rgba(29, 107, 200, 0.10);
     --dz-surface-2: #f5f6fa;
     --dz-surface-3: #e8eaed;
     --dz-border: #d0d3dc;
     --dz-border-b: #c4c7d0;
     --dz-text: #1a1c24;
     --dz-text-soft: #4a4d5e;
-    --dz-text-muted: #6b6e7f;
-    --dz-text-faint: #9094a8;
-    --dz-accent: #2a7de1;
-    --dz-accent-light: #4e9af1;
-    --dz-accent-hover: #1d6bc8;
+    --dz-text-muted: #5f6273;
+    --dz-text-faint: #7a7e91;   /* NON-text tier only */
+    --dz-accent: #1d6bc8;
+    --dz-accent-light: #3b89e6;
+    --dz-accent-hover: #0957b4;
     --dz-danger: #d63b3b;
     --dz-danger-hover: #b32e2e;
     --dz-warning: #c07818;
     --dz-warning-hover: #a86614;
     --dz-success: #2e8c58;
     --dz-success-hover: #247048;
-    --dz-accent-rgb: 42, 125, 225;
+    --dz-accent-rgb: 29, 107, 200;
     --dz-surface-rgb: 255, 255, 255;
     --dz-border-rgb: 208, 211, 220;
     --dz-overlay-rgb: 0, 0, 0;
     /* Domoticz built-in variable overrides */
     --dz-body-bg: #f0f2f5;
     --dz-body-bg-start: #f0f2f5;
-    --dz-body-bg-end: #e8eaed;
+    --dz-body-bg-end: #f0f2f5;
     --dz-body-text: #1a1c24;
     --dz-widget-bg: #ffffff;
     --dz-widget-text: #1a1c24;
@@ -209,7 +253,7 @@ body.dz-light {
     --dz-widget-status-text: #4a4d5e;
     --dz-widget-hover-bg: #f0f2f5;
     --dz-widget-hover-name-bg: #e8eaed;
-    --dz-widget-hover-name-border: #2a7de1;
+    --dz-widget-hover-name-border: #1d6bc8;
     --dz-widget-hover-name-text: #1a1c24;
     --dz-status-normal: #f5f6fa;
     --dz-status-protected: #e8eef8;
@@ -220,7 +264,7 @@ body.dz-light {
     --dz-input-focus-bg: #e8eaed;
     --dz-modal-bg: #ffffff;
     --dz-modal-bg-start: #ffffff;
-    --dz-modal-bg-end: #f5f6fa;
+    --dz-modal-bg-end: #ffffff;
     --dz-modal-text: #1a1c24;
     --dz-modal-header-bg: #f5f6fa;
     --dz-nav-bg: #ffffff;
@@ -228,15 +272,15 @@ body.dz-light {
     --dz-btn-text: #1a1c24;
     --dz-btn-border: #c4c7d0;
     --dz-btn-hover-bg: #e8eaed;
-    --dz-btn-primary-bg: #2a7de1;
-    --dz-btn-primary-text: #fff;
+    --dz-btn-primary-bg: #1d6bc8;
+    --dz-btn-primary-text: var(--dz-on-accent);
     --dz-btn-danger-bg: #d63b3b;
     --dz-btn-danger-bg-alpha: rgba(214, 59, 59, 0.85);
-    --dz-btn-info-bg: #2a7de1;
+    --dz-btn-info-bg: #1d6bc8;
     --dz-btn-success-bg: #2e8c58;
     --dz-btn-warning-bg: #c07818;
-    --dz-panel-bg: rgba(255, 255, 255, 0.80);
-    --dz-panel-bg-dark: rgba(240, 242, 245, 0.90);
+    --dz-panel-bg: #ffffff;
+    --dz-panel-bg-dark: #f0f2f5;
     --dz-panel-text: #1a1c24;
     --dz-table-odd-bg: #ffffff;
     --dz-table-odd-text: #1a1c24;
@@ -244,25 +288,47 @@ body.dz-light {
     --dz-table-even-text: #1a1c24;
     --dz-dd-grid-line: rgba(0, 0, 0, 0.04);
     --dz-dd-skeleton-start: #f5f6fa;
-    --dz-dd-skeleton-mid: #e8eaed;
     --dz-border-color: #d0d3dc;
-    --dz-widget-accent: #2a7de1;
-    --dz-widget-stat-muted: rgba(26, 28, 36, 0.5);
+    --dz-widget-accent: #1d6bc8;
+    --dz-widget-stat-muted: #5f6273;
     --dz-widget-weather-cloud: #6b6e7f;
     --dz-widget-weather-snow: #4a4d5e;
     --dz-widget-moon-color: #c8a060;
     --dz-widget-energy-export: #2e8c58;
     --dz-widget-energy-price: #7c4fc0;
     --dz-widget-energy-gas: #c94a1a;
-    --dz-widget-energy-water: #2a7de1;
+    --dz-widget-energy-water: #1d6bc8;
+    --dz-widget-grid: #0270b3;
+    --dz-widget-grid-rgb: 2, 112, 179;
+    --dz-widget-energy-price-rgb: 124, 79, 192;
+    --dz-widget-energy-gas-rgb: 201, 74, 26;
+    --dz-sun-up: #a35700;
+    --dz-sun-down: #2a6fb8;
+    --dz-knob: #ffffff;
     --dz-widget-weather-storm: #d63b3b;
     --dz-warning-hover: #a86614;
     --dz-success-hover: #247048;
     --dz-danger-light: #e05555;
     --dz-warning-light: #e09828;
     --dz-success-light: #4caf7d;
+    --dz-accent-text: #1a60b4;
+    --dz-danger-text: #af3030;
+    --dz-warning-text: #8a5611;
+    --dz-success-text: #257046;
     --dz-danger-rgb: 214, 59, 59;
     --dz-warning-rgb: 192, 120, 24;
     --dz-success-rgb: 46, 140, 88;
+    /* On-fill text and scrim (light) */
+    --dz-on-accent: #ffffff;
+    --dz-on-danger: #ffffff;
+    --dz-on-success: #000000;
+    --dz-on-warning: #0f1117;
+    --dz-on-accent-hover: #ffffff;
+    --dz-on-danger-hover: #ffffff;
+    --dz-on-success-hover: #ffffff;
+    --dz-on-warning-hover: #ffffff;
+    --dz-btn-on-color: var(--dz-on-accent);      /* re-declared: var() resolves where it is declared */
+    --dz-btn-on-warning: var(--dz-on-warning);
+    --dz-scrim-rgb: 20, 22, 30;
 }
 

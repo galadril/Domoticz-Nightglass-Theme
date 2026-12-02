@@ -10,9 +10,7 @@
 
 .modal-backdrop,
 .modal-backdrop.fade.in {
-    background: rgba(14, 15, 20, 0.75) !important;
-    backdrop-filter: blur(4px);
-    -webkit-backdrop-filter: blur(4px);
+    background: rgba(var(--dz-scrim-rgb), 0.7) !important;
 }
 
 /* ── 9b. Bootstrap .modal ─────────────────────────────────────── */
@@ -20,7 +18,7 @@
 .modal {
     background-color: transparent !important;
     border: none !important;
-    border-radius: 14px !important;
+    border-radius: var(--dz-r-xl) !important;
     overflow: hidden;
     box-shadow: 0 12px 48px rgba(0, 0, 0, 0.5), 0 0 0 1px var(--dz-border) !important;
 }
@@ -29,7 +27,7 @@
     .modal-content {
         background: var(--dz-surface) !important;
         border: 1px solid var(--dz-border) !important;
-        border-radius: 14px !important;
+        border-radius: var(--dz-r-xl) !important;
         box-shadow: none !important;
         color: var(--dz-text);
     }
@@ -37,7 +35,7 @@
 .modal-header {
     background: var(--dz-surface-2) !important;
     border-bottom: 1px solid var(--dz-border) !important;
-    border-radius: 14px 14px 0 0 !important;
+    border-radius: var(--dz-r-xl) var(--dz-r-xl) 0 0 !important;
     padding: 14px 20px !important;
 }
 
@@ -70,16 +68,16 @@
 .modal-footer {
     background: var(--dz-surface-2) !important;
     border-top: 1px solid var(--dz-border) !important;
-    border-radius: 0 0 14px 14px !important;
+    border-radius: 0 0 var(--dz-r-xl) var(--dz-r-xl) !important;
     padding: 12px 20px !important;
 }
 
     /* Footer buttons → accent pill style */
     .modal-footer .btn {
-        border-radius: 8px !important;
-        font-size: 0.82rem;
+        border-radius: var(--dz-r-md) !important;
+        font-size: var(--dz-fs-sm);
         padding: 6px 16px !important;
-        transition: all 0.15s;
+        transition: background 0.15s, border-color 0.15s, color 0.15s, box-shadow 0.15s, opacity 0.15s;
     }
 
 /* ── 9c. Bootbox dialogs ──────────────────────────────────────── */
@@ -87,7 +85,7 @@
 .bootbox .modal-content {
     background: var(--dz-surface) !important;
     border: 1px solid var(--dz-border) !important;
-    border-radius: 14px !important;
+    border-radius: var(--dz-r-xl) !important;
 }
 
 .bootbox .bootbox-close-button.close {
@@ -105,7 +103,7 @@
 
 .bootbox-body {
     color: var(--dz-text) !important;
-    font-size: 0.9rem;
+    font-size: var(--dz-fs-md);
     line-height: 1.5;
 }
 
@@ -118,7 +116,7 @@
     background: var(--dz-surface-2) !important;
     color: var(--dz-text) !important;
     border: 1px solid var(--dz-border-b) !important;
-    border-radius: 8px !important;
+    border-radius: var(--dz-r-md) !important;
     padding: 6px 10px !important;
 }
 
@@ -132,7 +130,7 @@
 /* ── 9c-2. jQuery UI widget overlay ──────────────────────────── */
 
 .ui-widget-overlay {
-    background: rgba(0, 0, 0, 0.7) !important;
+    background: rgba(var(--dz-scrim-rgb), 0.7) !important;
     background-image: none !important;
     opacity: 1 !important;
 }
@@ -143,7 +141,7 @@
     background: var(--dz-surface) !important;
     background-image: none !important;
     border: 1px solid var(--dz-border) !important;
-    border-radius: 14px !important;
+    border-radius: var(--dz-r-xl) !important;
     box-shadow: 0 12px 48px rgba(0, 0, 0, 0.5) !important;
     padding: 0 !important;
     overflow: hidden;
@@ -154,7 +152,7 @@
         background: var(--dz-surface-2) !important;
         background-image: none !important;
         border-bottom: 1px solid var(--dz-border) !important;
-        border-radius: 14px 14px 0 0 !important;
+        border-radius: var(--dz-r-xl) var(--dz-r-xl) 0 0 !important;
         padding: 12px 16px !important;
         color: var(--dz-text) !important;
     }
@@ -162,7 +160,7 @@
     .ui-dialog .ui-dialog-title {
         color: var(--dz-text) !important;
         font-weight: 600;
-        font-size: 0.95rem;
+        font-size: var(--dz-fs-md);
     }
 
     .ui-dialog .ui-dialog-titlebar-close {
@@ -180,7 +178,7 @@
         display: flex !important;
         align-items: center;
         justify-content: center;
-        border-radius: 6px;
+        border-radius: var(--dz-r-sm);
     }
 
         .ui-dialog .ui-dialog-titlebar-close:hover {
@@ -205,7 +203,7 @@
                 font-weight: 900;
                 content: "\f00d";
                 color: inherit;
-                font-size: 0.85rem;
+                font-size: var(--dz-fs-sm);
                 display: block;
                 -webkit-font-smoothing: antialiased;
                 -moz-osx-font-smoothing: grayscale;
@@ -220,7 +218,7 @@
     display: flex !important;
     align-items: center;
     justify-content: center;
-    border-radius: 6px;
+    border-radius: var(--dz-r-sm);
     cursor: pointer;
     transition: background 0.15s, color 0.15s;
     color: var(--dz-text-muted);
@@ -239,7 +237,7 @@
         font-family: "Font Awesome 7 Free", FontAwesome, sans-serif;
         font-weight: 900;
         content: "\f00d";
-        font-size: 0.85rem;
+        font-size: var(--dz-fs-sm);
         -webkit-font-smoothing: antialiased;
         -moz-osx-font-smoothing: grayscale;
     }
@@ -262,11 +260,11 @@
         background-image: none !important;
         color: var(--dz-text) !important;
         border: 1px solid var(--dz-border-b) !important;
-        border-radius: 8px !important;
+        border-radius: var(--dz-r-md) !important;
         padding: 6px 16px !important;
-        font-size: 0.82rem;
+        font-size: var(--dz-fs-sm);
         cursor: pointer;
-        transition: all 0.15s;
+        transition: background 0.15s, border-color 0.15s, color 0.15s, box-shadow 0.15s, opacity 0.15s;
     }
 
         .ui-dialog .ui-dialog-buttonpane .ui-button:hover {
@@ -300,7 +298,7 @@
 .noty_theme__relax.noty_bar {
     background-color: var(--dz-surface) !important;
     border: 1px solid var(--dz-border-b) !important;
-    border-radius: 12px !important;
+    border-radius: var(--dz-r-lg) !important;
     box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45) !important;
     color: var(--dz-text) !important;
     overflow: hidden !important;
@@ -352,13 +350,13 @@
 .noty_close_button {
     background: rgba(var(--dz-overlay-rgb), 0.06) !important;
     color: var(--dz-text-muted) !important;
-    border-radius: 6px !important;
+    border-radius: var(--dz-r-sm) !important;
     top: 8px !important;
     right: 8px !important;
     width: 24px !important;
     height: 24px !important;
     line-height: 24px !important;
-    font-size: 0.8rem !important;
+    font-size: var(--dz-fs-sm) !important;
     transition: background 0.15s, color 0.15s;
 }
 
@@ -389,13 +387,13 @@
         background-image: none !important;
         color: var(--dz-text-muted) !important;
         border: 1px solid var(--dz-border-b) !important;
-        border-radius: 20px !important;
+        border-radius: var(--dz-r-pill) !important;
         padding: 4px 14px !important;
-        font-size: 0.76rem !important;
+        font-size: var(--dz-fs-xs) !important;
         font-weight: 500;
         text-shadow: none !important;
         box-shadow: none !important;
-        transition: all 0.2s ease;
+        transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease, opacity 0.2s ease;
         margin: 2px;
     }
 
@@ -411,7 +409,7 @@
         #ledtable .btn-group .btn.btn-small:active,
         #ledtable .btn-group .btn.btn-small.active {
             background: rgba(var(--dz-accent-rgb), 0.18) !important;
-            color: #fff !important;
+            color: var(--dz-text) !important;
             border-color: var(--dz-accent) !important;
         }
 
@@ -419,7 +417,7 @@
     #rgbw_popup .dimslider {
         background: var(--dz-border) !important;
         border: none !important;
-        border-radius: 6px !important;
+        border-radius: var(--dz-r-sm) !important;
     }
 
     /* ── jQWCP — jQuery Wheel Color Picker widget ──────────────────
@@ -469,7 +467,7 @@
     .jQWCP-slider-wrapper {
         background: var(--dz-surface-2) !important;
         border: 1px solid var(--dz-border) !important;
-        border-radius: 8px !important;
+        border-radius: var(--dz-r-md) !important;
         padding: 4px !important;
         margin-top: 8px !important;
         overflow: hidden;
@@ -493,12 +491,12 @@
         min-width: 0 !important;
         padding: 0 1px !important;
         text-align: center !important;
-        font-size: 10px !important;
+        font-size: var(--dz-fs-xs) !important;
         line-height: 22px !important;
         background: var(--dz-surface-3) !important;
         color: var(--dz-text) !important;
         border: 1px solid var(--dz-border) !important;
-        border-radius: 5px !important;
+        border-radius: var(--dz-r-sm) !important;
     }
 
     .jQWCP-svalue:focus {
@@ -508,7 +506,7 @@
 
     /* Canvas slider bars (the gradient strips) */
     .jQWCP-slider {
-        border-radius: 6px !important;
+        border-radius: var(--dz-r-sm) !important;
         cursor: pointer;
     }
 
@@ -521,13 +519,13 @@
     /* Preview swatch box */
     .jQWCP-wPreview {
         border: 1px solid var(--dz-border) !important;
-        border-radius: 8px !important;
+        border-radius: var(--dz-r-md) !important;
         overflow: hidden;
         margin-top: 8px;
     }
 
     .jQWCP-wPreviewBox {
-        border-radius: 6px !important;
+        border-radius: var(--dz-r-sm) !important;
     }
 
 /* ── Color Mode selection row (#ColorMode) ─────────────────── */
@@ -556,17 +554,16 @@
                 justify-content: center;
                 width: 44px;
                 height: 44px;
-                border-radius: 10px;
+                border-radius: var(--dz-r-lg);
                 border: 1px solid var(--dz-border-b);
                 background: var(--dz-surface-2);
-                transition: all 0.2s ease;
+                transition: background 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, opacity 0.2s ease, transform 0.2s ease;
                 overflow: hidden;
             }
 
             #ColorMode td a:hover {
                 background: var(--dz-border);
                 border-color: var(--dz-accent);
-                box-shadow: 0 0 8px rgba(var(--dz-accent-rgb), 0.15);
             }
 
             /* Mode icon images — fit inside the button-like container */
@@ -583,14 +580,14 @@
 
             /* Selected mode icon — accent highlight */
             #ColorMode td a img.selected {
-                filter: drop-shadow(0 0 4px rgba(var(--dz-accent-rgb), 0.5));
+                outline: 2px solid var(--dz-accent);
+                outline-offset: 1px;
             }
 
             /* When selected icon is shown, highlight its parent link */
             #ColorMode td a:has(img.selected:not([style*="display: none"])) {
                 background: rgba(var(--dz-accent-rgb), 0.15);
                 border-color: rgba(var(--dz-accent-rgb), 0.4);
-                box-shadow: 0 0 10px rgba(var(--dz-accent-rgb), 0.2);
             }
 
 /* RGBW popup / LED table layout cleanup */
@@ -619,12 +616,10 @@
     display: none;
     position: fixed;
     inset: 0;
-    background: rgba(0, 0, 0, 0.62);
+    background: rgba(var(--dz-scrim-rgb), 0.62);
     z-index: 1050;
     align-items: center;
     justify-content: center;
-    backdrop-filter: blur(3px);
-    -webkit-backdrop-filter: blur(3px);
 }
 #ng-popup-overlay.ng-popup-overlay--open {
     display: flex;
@@ -695,7 +690,7 @@
 .dzt-dialog {
     background: var(--dz-surface) !important;
     border: 1px solid var(--dz-border) !important;
-    border-radius: 20px !important;
+    border-radius: var(--dz-r-xl) !important;
     box-shadow: 0 24px 80px rgba(0, 0, 0, 0.65), 0 4px 16px rgba(0, 0, 0, 0.3) !important;
     color: var(--dz-text) !important;
     padding: 0 !important;
@@ -727,7 +722,7 @@
 /* Popup header title (shared) */
 .ng-popup-title {
     text-align: center;
-    font-size: 0.72rem;
+    font-size: var(--dz-fs-xs);
     font-weight: 700;
     letter-spacing: 0.12em;
     text-transform: uppercase;
@@ -755,7 +750,7 @@
     padding: 6px 0 0;
 }
 .ng-sp-actual-label {
-    font-size: 0.72rem;
+    font-size: var(--dz-fs-xs);
     color: var(--dz-text-muted);
     text-transform: uppercase;
     letter-spacing: 0.06em;
@@ -848,9 +843,9 @@ body.dz-light .ng-sp-track {
     padding: 11px 0 !important;
     background: var(--dz-accent) !important;
     border: none !important;
-    border-radius: 12px !important;
-    color: #fff !important;
-    font-size: 0.92rem !important;
+    border-radius: var(--dz-r-lg) !important;
+    color: var(--dz-on-accent) !important;
+    font-size: var(--dz-fs-md) !important;
     font-weight: 700 !important;
     letter-spacing: 0.04em;
     cursor: pointer !important;
@@ -858,6 +853,7 @@ body.dz-light .ng-sp-track {
 }
 .ng-sp-set-btn:hover {
     background: var(--dz-accent-hover) !important;
+    color: var(--dz-on-accent-hover) !important;
 }
 .ng-sp-set-btn:active {
     transform: scale(0.97);
@@ -889,16 +885,16 @@ body.dz-light .ng-sp-track {
     padding: 13px 8px !important;
     background: var(--dz-surface-2) !important;
     border: 1.5px solid var(--dz-border-b) !important;
-    border-radius: 12px !important;
+    border-radius: var(--dz-r-lg) !important;
     color: var(--dz-text) !important;
-    font-size: 0.75rem !important;
+    font-size: var(--dz-fs-xs) !important;
     font-weight: 600;
     cursor: pointer !important;
     transition: background 0.15s, border-color 0.15s, color 0.15s, transform 0.1s;
     text-align: center;
 }
 .ng-seg-btn i {
-    font-size: 1.1rem;
+    font-size: var(--dz-fs-lg);
     display: block;
 }
 .ng-seg-num {
@@ -907,7 +903,7 @@ body.dz-light .ng-sp-track {
     line-height: 1;
 }
 .ng-seg-icon {
-    font-size: 1.1rem;
+    font-size: var(--dz-fs-lg);
     line-height: 1;
 }
 .ng-seg-btn:hover {
@@ -926,9 +922,9 @@ body.dz-light .ng-sp-track {
     padding: 11px 14px !important;
     justify-content: center !important;
     flex: unset;
-    font-size: 0.85rem !important;
+    font-size: var(--dz-fs-sm) !important;
 }
-.ng-seg-btn--full i { font-size: 0.95rem; display: inline; }
+.ng-seg-btn--full i { font-size: var(--dz-fs-md); display: inline; }
 
 /* Row of 2-3 action buttons */
 .ng-popup-row-2 {
@@ -941,9 +937,9 @@ body.dz-light .ng-sp-track {
     padding: 11px 8px !important;
     background: var(--dz-surface-2) !important;
     border: 1.5px solid var(--dz-border-b) !important;
-    border-radius: 12px !important;
+    border-radius: var(--dz-r-lg) !important;
     color: var(--dz-text) !important;
-    font-size: 0.82rem !important;
+    font-size: var(--dz-fs-sm) !important;
     font-weight: 600;
     cursor: pointer !important;
     display: flex !important;
@@ -987,7 +983,7 @@ body.dz-light .ng-sp-track {
     flex: 1;
 }
 .ng-motor-label {
-    font-size: 0.68rem;
+    font-size: var(--dz-fs-xs);
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.08em;
@@ -1004,7 +1000,7 @@ body.dz-light .ng-sp-track {
 .ng-motor-btn {
     width: 44px !important;
     height: 44px !important;
-    border-radius: 12px !important;
+    border-radius: var(--dz-r-lg) !important;
     border: 1.5px solid var(--dz-border-b) !important;
     background: var(--dz-surface-2) !important;
     color: var(--dz-text) !important;
@@ -1052,7 +1048,7 @@ body.dz-light .ng-sp-track {
     width: calc(100% - 32px) !important;
     margin: 6px 16px !important;
     padding: 13px 16px !important;
-    border-radius: 12px !important;
+    border-radius: var(--dz-r-lg) !important;
     border: 1.5px solid var(--dz-border-b) !important;
     background: var(--dz-surface-2) !important;
     color: var(--dz-text) !important;
@@ -1097,10 +1093,10 @@ body.dz-light .ng-sp-track {
     flex: 1;
     padding: 7px 10px;
     border: 1px solid var(--dz-border);
-    border-radius: 10px;
+    border-radius: var(--dz-r-md);
     background: var(--dz-surface-2);
     color: var(--dz-text-muted);
-    font-size: 0.8rem;
+    font-size: var(--dz-fs-sm);
     font-weight: 500;
     cursor: pointer;
     transition: background 0.15s, color 0.15s, border-color 0.15s;
@@ -1109,7 +1105,7 @@ body.dz-light .ng-sp-track {
 .ng-rgbw-tab--active {
     background: var(--dz-accent-color) !important;
     border-color: var(--dz-accent-color) !important;
-    color: #fff !important;
+    color: var(--dz-on-accent) !important;
 }
 
 /* Colour wheel pane */
@@ -1140,8 +1136,8 @@ body.dz-light .ng-sp-track {
 .ng-rgbw-warmth-labels {
     display: flex;
     justify-content: space-between;
-    font-size: 0.72rem;
-    color: var(--dz-text-faint);
+    font-size: var(--dz-fs-xs);
+    color: var(--dz-text-muted);
     padding: 4px 2px 0;
 }
 
@@ -1159,7 +1155,7 @@ body.dz-light .ng-sp-track {
     border-radius: 50%;
     border: 2px solid var(--dz-border);
     flex-shrink: 0;
-    background: #fff;
+    background: var(--dz-surface-3);
     transition: background 0.1s;
 }
 
@@ -1174,13 +1170,13 @@ body.dz-light .ng-sp-track {
 .ng-rgbw-preview input[type="text"].ng-rgbw-hex {
     flex: 1;
     min-width: 0;
-    font-size: 0.78rem;
+    font-size: var(--dz-fs-xs);
     font-family: monospace;
     color: var(--dz-text) !important;
     letter-spacing: 0.03em;
     background: var(--dz-surface-2) !important;
     border: 1px solid var(--dz-border) !important;
-    border-radius: 7px !important;
+    border-radius: var(--dz-r-md) !important;
     padding: 5px 9px !important;
     transition: border-color 0.15s, box-shadow 0.15s;
 }
@@ -1206,7 +1202,7 @@ body.dz-light .ng-sp-track {
    nothing but the number the user types and reads back. */
 .ng-rgbw-hex-unit {
     flex: 0 0 auto;
-    font-size: 0.72rem;
+    font-size: var(--dz-fs-xs);
     color: var(--dz-text-muted);
     /* Pulls back most of the row's 10px gap: the unit should read as part
        of the field, not as the next item along. */
@@ -1236,7 +1232,7 @@ body.dz-light .ng-sp-track {
     box-sizing: border-box;
     background: var(--dz-surface-2);
     border: 1px solid var(--dz-border);
-    border-radius: 7px;
+    border-radius: var(--dz-r-md);
     padding: 3px 5px;
     transition: border-color 0.15s, box-shadow 0.15s;
 }
@@ -1272,7 +1268,7 @@ body.dz-light .ng-sp-track {
     border: none !important;
     background: none !important;
     color: var(--dz-text) !important;
-    font-size: 0.78rem !important;
+    font-size: var(--dz-fs-xs) !important;
     font-family: 'SF Mono', 'Cascadia Code', 'Courier New', monospace !important;
     text-align: right !important;
     outline: none !important;
@@ -1280,13 +1276,13 @@ body.dz-light .ng-sp-track {
 }
 
 .ng-rgbw-bright-unit {
-    font-size: 0.72rem;
+    font-size: var(--dz-fs-xs);
     color: var(--dz-text-muted);
 }
 
 .ng-rgbw-icon-dim {
     color: var(--dz-text-faint);
-    font-size: 0.85rem;
+    font-size: var(--dz-fs-sm);
     flex-shrink: 0;
 }
 
@@ -1307,11 +1303,12 @@ body.dz-light .ng-sp-track {
     -webkit-appearance: none;
     appearance: none;
     height: 5px;
-    border-radius: 3px;
+    border-radius: var(--dz-r-xs);
     /* The travelled part of the track, painted the way the jQuery UI
        device sliders paint .ui-slider-range. --ng-range-fill is kept in
        step by ngFillRange in core.js; the 0% fallback just means an
        untouched track looks exactly as it did before. */
+    /* lint-allow-gradient: hard-stop two-colour track split (no ramp); an input[type=range] has no fill element */
     background: linear-gradient(to right,
         var(--dz-accent) 0%,
         var(--dz-accent) var(--ng-range-fill, 0%),
@@ -1326,8 +1323,8 @@ body.dz-light .ng-sp-track {
     width: 18px;
     height: 18px;
     border-radius: 50%;
-    background: #fff;
-    border: 2px solid var(--dz-accent-color);
+    background: var(--dz-knob);
+    border: 2px solid var(--dz-accent);
     box-shadow: 0 1px 4px rgba(0,0,0,0.3);
     cursor: grab;
 }
@@ -1336,8 +1333,8 @@ body.dz-light .ng-sp-track {
     width: 16px;
     height: 16px;
     border-radius: 50%;
-    background: #fff;
-    border: 2px solid var(--dz-accent-color);
+    background: var(--dz-knob);
+    border: 2px solid var(--dz-accent);
     cursor: grab;
 }
 
@@ -1352,10 +1349,10 @@ body.dz-light .ng-sp-track {
 .ng-rgbw-preset {
     padding: 7px 4px;
     border: 1px solid var(--dz-border);
-    border-radius: 10px;
+    border-radius: var(--dz-r-md);
     background: var(--dz-surface-2);
     color: var(--dz-text-muted);
-    font-size: 0.72rem;
+    font-size: var(--dz-fs-xs);
     font-weight: 500;
     cursor: pointer;
     display: flex;
@@ -1376,7 +1373,7 @@ body.dz-light .ng-sp-track {
 }
 
 .ng-rgbw-preset--off:hover {
-    background: rgba(220, 53, 69, 0.1) !important;
+    background: rgba(var(--dz-danger-rgb), 0.1) !important;
 }
 
 /* ── 9h-6. In-page colour picker ──────────────────────────────────
@@ -1392,7 +1389,7 @@ body.dz-light .ng-sp-track {
     padding: 14px;
     background: var(--dz-surface-2);
     border: 1px solid var(--dz-border);
-    border-radius: 16px;
+    border-radius: var(--dz-r-xl);
     color: var(--dz-text);
 }
 
@@ -1439,7 +1436,7 @@ body.dz-light .ng-sp-track {
 
 .ng-ip-warmth {
     display: block;
-    border-radius: 18px;
+    border-radius: var(--dz-r-xl);
     touch-action: none;
     cursor: crosshair;
     max-width: 100%;
@@ -1462,11 +1459,11 @@ body.dz-light .ng-sp-track {
     gap: 7px;
     margin-bottom: 12px;
     padding: 9px 11px;
-    border-radius: 10px;
+    border-radius: var(--dz-r-md);
     background: var(--dz-surface-3);
     border: 1px solid var(--dz-border);
     color: var(--dz-text-muted);
-    font-size: 0.74rem;
+    font-size: var(--dz-fs-xs);
     line-height: 1.45;
 }
 
@@ -1511,7 +1508,7 @@ body.dz-light .ng-sp-track {
 
 .device-selector__section {
     border: 1px solid var(--dz-border);
-    border-radius: 8px;
+    border-radius: var(--dz-r-md);
     background: var(--dz-surface-2);
 }
 
@@ -1545,7 +1542,7 @@ body.dz-light .ng-sp-track {
     background: var(--dz-surface-2) !important;
     color: var(--dz-text) !important;
     border: 1px solid var(--dz-border-b) !important;
-    border-radius: 8px !important;
+    border-radius: var(--dz-r-md) !important;
     padding: 5px 10px;
     transition: border-color 0.2s, box-shadow 0.2s;
 }
@@ -1569,7 +1566,7 @@ body.dz-light .ng-sp-track {
 .ui-dialog label {
     color: var(--dz-text-soft);
     font-weight: 500;
-    font-size: 0.85rem;
+    font-size: var(--dz-fs-sm);
 }
 
 /* ── 9l. Thermostat popup (inline in index.html) ──────────────── */
@@ -1657,7 +1654,7 @@ body.dz-light .ng-sp-track {
 .ui-slider {
     background: var(--dz-border) !important;
     border: none !important;
-    border-radius: 6px !important;
+    border-radius: var(--dz-r-pill) !important;
     height: 6px !important;
 }
 
@@ -1665,7 +1662,7 @@ body.dz-light .ng-sp-track {
     .ui-slider .ui-slider-handle {
         background: var(--dz-accent) !important;
         background-image: none !important;
-        border: 2px solid #fff !important;
+        border: 2px solid var(--dz-surface) !important;
         border-radius: 50% !important;
         width: 18px !important;
         height: 18px !important;
@@ -1681,8 +1678,8 @@ body.dz-light .ng-sp-track {
 
 /* Global slider range fill */
 .ui-slider-range {
-    background: linear-gradient(90deg, var(--dz-accent), var(--dz-accent-light)) !important;
-    border-radius: 6px !important;
+    background: var(--dz-accent) !important;
+    border-radius: var(--dz-r-sm) !important;
 }
 
 /* .dimslider base — override Domoticz's default gradient background */
@@ -1691,7 +1688,7 @@ body.dz-light .ng-sp-track {
     background-image: none !important;
     border: none !important;
     box-shadow: none !important;
-    border-radius: 6px !important;
+    border-radius: var(--dz-r-sm) !important;
 }
 
     .dimslider .ui-slider-handle {
@@ -1700,7 +1697,7 @@ body.dz-light .ng-sp-track {
     }
 
     .dimslider .ui-slider-range {
-        background: linear-gradient(90deg, var(--dz-accent), var(--dz-accent-light)) !important;
+        background: var(--dz-accent) !important;
     }
 
 
@@ -1728,8 +1725,8 @@ body.dz-light .ng-sp-track {
     padding: 7px 10px;
     background: var(--dz-surface-2);
     border: 1px solid var(--dz-border);
-    border-radius: 8px;
-    font-size: 0.82rem;
+    border-radius: var(--dz-r-md);
+    font-size: var(--dz-fs-sm);
     color: var(--dz-text);
 }
 
@@ -1738,7 +1735,7 @@ body.dz-light .ng-sp-track {
     color: var(--dz-text-muted);
     font-style: italic;
     padding: 14px 0 8px;
-    font-size: 0.82rem;
+    font-size: var(--dz-fs-sm);
 }
 
 .dd-al-add {
@@ -1759,10 +1756,10 @@ body.dz-light .ng-sp-track {
     min-width: 0;
     background: var(--dz-surface-2) !important;
     border: 1px solid var(--dz-border) !important;
-    border-radius: 7px !important;
+    border-radius: var(--dz-r-md) !important;
     color: var(--dz-text) !important;
     padding: 5px 9px !important;
-    font-size: 0.82rem !important;
+    font-size: var(--dz-fs-sm) !important;
     transition: border-color 0.15s, box-shadow 0.15s;
 }
 
@@ -1791,7 +1788,7 @@ input[type="color"][data-ng-rcp] {
     display: inline-block;
     vertical-align: middle;
     transition: border-color 0.15s, transform 0.12s;
-    background: #4e9af1;
+    background: var(--dz-accent);
     padding: 0;
 }
 
@@ -1806,12 +1803,10 @@ input[type="color"][data-ng-rcp] {
     display: none;
     position: fixed;
     inset: 0;
-    background: rgba(0, 0, 0, 0.62);
+    background: rgba(var(--dz-scrim-rgb), 0.62);
     z-index: 2000;
     align-items: center;
     justify-content: center;
-    backdrop-filter: blur(3px);
-    -webkit-backdrop-filter: blur(3px);
 }
 
 #ng-rcp-overlay.ng-rcp-overlay--open {
@@ -1822,7 +1817,7 @@ input[type="color"][data-ng-rcp] {
 .ng-rcp-popup {
     background: var(--dz-surface);
     border: 1px solid var(--dz-border);
-    border-radius: 20px;
+    border-radius: var(--dz-r-xl);
     box-shadow: 0 24px 80px rgba(0, 0, 0, 0.65), 0 4px 16px rgba(0, 0, 0, 0.3);
     color: var(--dz-text);
     padding: 0 20px 20px;
@@ -1858,13 +1853,13 @@ input[type="color"][data-ng-rcp] {
 
 .ng-rcp-icon-dim {
     color: var(--dz-text-faint);
-    font-size: 0.65rem;
+    font-size: 0.7rem; /* lint-allow-small-font */
     flex-shrink: 0;
 }
 
 .ng-rcp-icon-bright {
     color: var(--dz-accent-color);
-    font-size: 0.95rem;
+    font-size: var(--dz-fs-md);
     flex-shrink: 0;
 }
 
@@ -1888,10 +1883,10 @@ input[type="color"][data-ng-rcp] {
     flex: 1;
     background: var(--dz-surface-2) !important;
     border: 1px solid var(--dz-border) !important;
-    border-radius: 7px !important;
+    border-radius: var(--dz-r-md) !important;
     color: var(--dz-text) !important;
     padding: 5px 9px !important;
-    font-size: 0.82rem !important;
+    font-size: var(--dz-fs-sm) !important;
     font-family: monospace;
     letter-spacing: 0.04em;
     transition: border-color 0.15s, box-shadow 0.15s;

@@ -37,6 +37,9 @@
 (function () {
     'use strict';
 
+    /* Domoticz root-aware API URL (core.js ngApiUrl); relative fallback if it is not loaded. */
+    function apiUrl(q) { return window.ngApiUrl ? window.ngApiUrl(q) : 'json.htm?' + q; }
+
     var CACHE_MS   = 60 * 1000;
     var ROW_PEEK   = 5;       // rows shown before "show N more"
     var ROW_CAP    = 50;      // hard cap on listed rows per finding
@@ -752,7 +755,7 @@
 
     /* GET only.  Never pass a method or body here. */
     function getJson(params) {
-        return fetch('json.htm?' + params, { credentials: 'same-origin', cache: 'no-store' })
+        return fetch(apiUrl(params), { credentials: 'same-origin', cache: 'no-store' })
             .then(function (r) {
                 if (r.status === 401 || r.status === 403) { _limited = true; throw new Error('auth'); }
                 if (!r.ok) throw new Error('HTTP ' + r.status);

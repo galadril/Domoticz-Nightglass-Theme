@@ -58,7 +58,7 @@
         vertical-align: middle;
         margin-right: 4px;
         margin-top: -3px;
-        border-radius: 10px;
+        border-radius: var(--dz-r-lg);
         transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
     }
 
@@ -116,7 +116,7 @@ h2#appversion {
     .navbar .nav li a {
         font-family: inherit;
         font-weight: 500;
-        font-size: 0.82rem;
+        font-size: var(--dz-fs-sm);
         color: var(--dz-text-muted) !important;
         background: transparent !important;
         border: none !important;
@@ -129,60 +129,6 @@ h2#appversion {
         position: relative;
         overflow: hidden;
     }
-
-    /* Staggered entrance animation for nav items */
-    .navbar .nav > li {
-        animation: dzNavFadeIn 0.5s ease both;
-    }
-
-        .navbar .nav > li:nth-child(1) {
-            animation-delay: 0.05s;
-        }
-
-        .navbar .nav > li:nth-child(2) {
-            animation-delay: 0.10s;
-        }
-
-        .navbar .nav > li:nth-child(3) {
-            animation-delay: 0.15s;
-        }
-
-        .navbar .nav > li:nth-child(4) {
-            animation-delay: 0.20s;
-        }
-
-        .navbar .nav > li:nth-child(5) {
-            animation-delay: 0.25s;
-        }
-
-        .navbar .nav > li:nth-child(6) {
-            animation-delay: 0.30s;
-        }
-
-        .navbar .nav > li:nth-child(7) {
-            animation-delay: 0.35s;
-        }
-
-        /* Hover ripple effect via ::before */
-        .navbar .nav > li:not(.dropdown) > a::before {
-            content: '';
-            position: absolute;
-            top: 50%;
-            left: 50%;
-            width: 0;
-            height: 0;
-            background: radial-gradient(circle, rgba(var(--dz-accent-rgb), 0.12) 0%, transparent 70%);
-            border-radius: 50%;
-            transform: translate(-50%, -50%);
-            transition: width 0.4s ease, height 0.4s ease;
-            pointer-events: none;
-            z-index: 0;
-        }
-
-        .navbar .nav > li:not(.dropdown) > a:hover::before {
-            width: 160px;
-            height: 160px;
-        }
 
     /* Font Awesome icon styling in navbar */
     .navbar .nav li a > i.dz-fa-icon {
@@ -217,7 +163,7 @@ h2#appversion {
        Plans and Data Push level-3 submenus).                         */
     .navbar .nav .dropdown-menu li a > i.dz-fa-icon,
     .navbar .nav .dropdown-menu li a > i.fa {
-        font-size: 0.85rem;
+        font-size: var(--dz-fs-sm);
         width: 1.4em;
         text-align: center;
         vertical-align: middle;
@@ -319,7 +265,7 @@ table.dataTable a[href*="Edit"] > i.dz-fa-icon {
 
 /* Trend arrows (tiny inline in bigtext / status) */
 i.dz-fa-trend {
-    font-size: 0.75rem;
+    font-size: var(--dz-fs-xs);
     vertical-align: middle;
     margin: 0 2px;
     line-height: 1;
@@ -466,7 +412,7 @@ i.dz-fa-device.fa-stop {
 
 /* Action icons (delete / rename / add in data tables) */
 i.dz-fa-action {
-    font-size: 0.9rem;
+    font-size: var(--dz-fs-md);
     vertical-align: middle;
     transition: color 0.15s, transform 0.15s;
     cursor: pointer;
@@ -578,7 +524,7 @@ i.dz-batt-low {
 
 /* Navigation chevron (mobile next arrows) */
 i.dz-fa-nav {
-    font-size: 0.85rem;
+    font-size: var(--dz-fs-sm);
     color: var(--dz-text-muted);
     vertical-align: middle;
     transition: color 0.15s;
@@ -592,9 +538,9 @@ i.dz-fa-nav {
 
 .navbar .nav li a:hover {
     color: var(--dz-text) !important;
-    background: transparent !important;
+    background: var(--dz-sb-pill-hover) !important;
     border-bottom-color: transparent !important;
-    border-radius: 8px 8px 0 0 !important;
+    border-radius: var(--dz-r-md) var(--dz-r-md) 0 0 !important;
     transform: none !important;
     box-shadow: none !important;
 }
@@ -605,7 +551,7 @@ i.dz-fa-nav {
     background: transparent !important;
     border: none !important;
     border-bottom: none !important;
-    border-radius: 8px 8px 0 0 !important;
+    border-radius: var(--dz-r-md) var(--dz-r-md) 0 0 !important;
     box-shadow: none !important;
     text-shadow: none !important;
 }
@@ -670,10 +616,20 @@ i.dz-fa-nav {
 
 /* ── Dropdown menus ───────────────────────────────────────── */
 
+/* The dropdown menu is position:fixed with Bootstrap's top:100%/left:0.
+   It only lands under its toggle because a transformed ancestor is the
+   containing block for fixed descendants.  The old entrance animation
+   (fill-mode both) left transform:translateY(0) on each top-level li and
+   did that implicitly; without it top:100% resolves against the viewport
+   and every menu opens off-screen.  Keep this identity transform. */
+.navbar .nav > li {
+    transform: translateY(0);
+}
+
 .navbar .nav .dropdown-menu {
     background: var(--dz-surface) !important;
     border: 1px solid var(--dz-surface-3) !important;
-    border-radius: 10px !important;
+    border-radius: var(--dz-r-lg) !important;
     box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45) !important;
     padding: 6px !important;
     margin-top: 0 !important;
@@ -740,82 +696,9 @@ i.dz-fa-nav {
     display: block !important;
 }
 
-    /* Staggered entrance for dropdown items */
-    .navbar .nav .dropdown-menu > li {
-        animation: dzDropdownItemIn 0.25s ease both;
-    }
-
-        .navbar .nav .dropdown-menu > li:nth-child(1) {
-            animation-delay: 0.02s;
-        }
-
-        .navbar .nav .dropdown-menu > li:nth-child(2) {
-            animation-delay: 0.04s;
-        }
-
-        .navbar .nav .dropdown-menu > li:nth-child(3) {
-            animation-delay: 0.06s;
-        }
-
-        .navbar .nav .dropdown-menu > li:nth-child(4) {
-            animation-delay: 0.08s;
-        }
-
-        .navbar .nav .dropdown-menu > li:nth-child(5) {
-            animation-delay: 0.10s;
-        }
-
-        .navbar .nav .dropdown-menu > li:nth-child(6) {
-            animation-delay: 0.12s;
-        }
-
-        .navbar .nav .dropdown-menu > li:nth-child(7) {
-            animation-delay: 0.14s;
-        }
-
-        .navbar .nav .dropdown-menu > li:nth-child(8) {
-            animation-delay: 0.16s;
-        }
-
-        .navbar .nav .dropdown-menu > li:nth-child(9) {
-            animation-delay: 0.18s;
-        }
-
-        .navbar .nav .dropdown-menu > li:nth-child(10) {
-            animation-delay: 0.20s;
-        }
-
-        .navbar .nav .dropdown-menu > li:nth-child(11) {
-            animation-delay: 0.22s;
-        }
-
-        .navbar .nav .dropdown-menu > li:nth-child(12) {
-            animation-delay: 0.24s;
-        }
-
-        .navbar .nav .dropdown-menu > li:nth-child(13) {
-            animation-delay: 0.26s;
-        }
-
-        .navbar .nav .dropdown-menu > li:nth-child(14) {
-            animation-delay: 0.28s;
-        }
-
-        .navbar .nav .dropdown-menu > li:nth-child(15) {
-            animation-delay: 0.30s;
-        }
-
-        .navbar .nav .dropdown-menu > li:nth-child(16) {
-            animation-delay: 0.32s;
-        }
-
-        .navbar .nav .dropdown-menu > li:nth-child(17) {
-            animation-delay: 0.34s;
-        }
-
     .navbar .nav .dropdown-menu li a {
         color: var(--dz-text-soft) !important;
-        border-radius: 6px !important;
+        border-radius: var(--dz-r-sm) !important;
         padding: 8px 14px !important;
         border: none !important;
         border-left: 2px solid transparent !important;
@@ -940,9 +823,9 @@ i.dz-fa-nav {
     background: var(--dz-surface-2) !important;
     color: var(--dz-text) !important;
     border: 1px solid var(--dz-border) !important;
-    border-radius: 8px !important;
+    border-radius: var(--dz-r-md) !important;
     padding: 0 6px !important;
-    font-size: 12px !important;
+    font-size: var(--dz-fs-xs) !important;
     line-height: var(--topbar-h) !important;
     min-height: var(--topbar-h) !important;
     box-sizing: border-box !important;
@@ -964,13 +847,13 @@ i.dz-fa-nav {
     height: var(--topbar-h) !important;
     padding: 0 9px !important;
     font-variant-numeric: tabular-nums;
-    font-size: 12px;
+    font-size: var(--dz-fs-xs);
     font-weight: 500;
     color: var(--dz-text);
     letter-spacing: 0.03em;
     background: var(--dz-surface-2);
     border: 1px solid var(--dz-border);
-    border-radius: 8px;
+    border-radius: var(--dz-r-md);
     box-sizing: border-box;
 }
 
@@ -981,15 +864,15 @@ i.dz-fa-nav {
     gap: 5px;
     height: var(--topbar-h) !important;
     padding: 0 9px !important;
-    font-size: 12px;
+    font-size: var(--dz-fs-xs);
     color: var(--dz-text-muted);
     background: var(--dz-surface-2);
     border: 1px solid var(--dz-border);
-    border-radius: 8px;
+    border-radius: var(--dz-r-md);
     box-sizing: border-box;
 }
 
-#tbIconSun { color: var(--dz-warning) !important; font-size: 12px; }
+#tbIconSun { color: var(--dz-warning) !important; font-size: var(--dz-fs-xs); }
 
 #tbSunRise,
 #tbSunSet {
@@ -998,8 +881,8 @@ i.dz-fa-nav {
     gap: 3px;
 }
 
-#tbSunRise .fa-arrow-up   { color: #f59e42; font-size: 10px; }
-#tbSunSet  .fa-arrow-down { color: #7eb6f5; font-size: 10px; }
+#tbSunRise .fa-arrow-up   { color: var(--dz-sun-up); font-size: 11px; } /* lint-allow-small-font */
+#tbSunSet  .fa-arrow-down { color: var(--dz-sun-down); font-size: 11px; } /* lint-allow-small-font */
 
 /* Hairline divider between rise and set */
 #tbSunRise::after {
@@ -1023,8 +906,8 @@ i.dz-fa-nav {
     background: var(--dz-surface-2) !important;
     border: 1px solid var(--dz-border) !important;
     color: var(--dz-text-muted) !important;
-    border-radius: 8px !important;
-    font-size: 12px !important;
+    border-radius: var(--dz-r-md) !important;
+    font-size: var(--dz-fs-xs) !important;
     font-weight: 500 !important;
     transition: border-color 0.15s, background 0.15s, color 0.15s !important;
 }
@@ -1062,7 +945,7 @@ i.dz-fa-nav {
 
 /* ≤ 420px: hide link buttons entirely */
 @media (max-width: 420px) {
-    #topBar { --topbar-h: 24px; }
+    #topBar { --topbar-h: 40px; }
     #tbLinks { display: none !important; }
 }
 
@@ -1082,7 +965,10 @@ i.dz-fa-nav {
 #dz-tb-more-btn { display: none; }
 
 @media (max-width: 767px) {
-    #topBar { position: relative; }
+    /* Touch-sized bar: 40px here, 44px on coarse pointers (doctor.css).
+       Everything inside the bar sizes from the variable; the bar is in
+       normal flow, so the content below simply moves down. */
+    #topBar { position: relative; --topbar-h: 40px; }
 
     /* Collapsed default: keep the extras out of the clipped row */
     #tbTimeSun,
@@ -1095,14 +981,14 @@ i.dz-fa-nav {
         align-items: center;
         justify-content: center;
         height: var(--topbar-h);
-        min-width: 32px;
+        min-width: 40px;
         padding: 0 8px;
         box-sizing: border-box;
         background: var(--dz-surface-2);
         border: 1px solid var(--dz-border);
-        border-radius: 8px;
+        border-radius: var(--dz-r-md);
         color: var(--dz-text-muted);
-        font-size: 13px;
+        font-size: var(--dz-fs-sm);
         cursor: pointer;
         flex-shrink: 0;
         transition: color 0.15s, border-color 0.15s;
@@ -1147,7 +1033,7 @@ i.dz-fa-nav {
             height: auto !important;
             min-height: 38px !important;
             padding: 8px 14px !important;
-            font-size: 13px !important;
+            font-size: var(--dz-fs-sm) !important;
         }
 }
 
@@ -1159,7 +1045,7 @@ i.dz-fa-nav {
 .row-fluid [class^="span"] {
     background-color: rgba(var(--dz-surface-rgb), 0.5) !important;
     color: var(--dz-text) !important;
-    border-radius: 10px;
+    border-radius: var(--dz-r-lg);
 }
 
 .item > section {
@@ -1177,12 +1063,12 @@ i.dz-fa-nav {
 .page-content-container {
     background: var(--dz-surface-2);
     border: 1px solid var(--dz-surface-3);
-    border-radius: 10px;
+    border-radius: var(--dz-r-lg);
 }
 
 SECTION.dashCategory h2 {
     color: var(--dz-text-muted);
-    font-size: 0.78rem;
+    font-size: var(--dz-fs-xs);
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.08em;

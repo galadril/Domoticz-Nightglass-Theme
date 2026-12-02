@@ -30,6 +30,9 @@
 (function () {
     'use strict';
 
+    /* Domoticz root-aware API URL (core.js ngApiUrl); relative fallback if it is not loaded. */
+    function apiUrl(q) { return window.ngApiUrl ? window.ngApiUrl(q) : 'json.htm?' + q; }
+
     var POLL_MS       = 5 * 60 * 1000;
     var CACHE_MS      = 60 * 1000;
     var RENDER_DEBOUNCE = 500;
@@ -172,7 +175,7 @@
     function fetchDevices(force) {
         if (!force && _devPromise) return _devPromise;
         if (!force && _devTs && (Date.now() - _devTs) < CACHE_MS) return Promise.resolve();
-        _devPromise = fetch('json.htm?type=command&param=getdevices&filter=all&used=true&order=Name',
+        _devPromise = fetch(apiUrl('type=command&param=getdevices&filter=all&used=true&order=Name'),
                             { credentials: 'same-origin', cache: 'no-store' })
             .then(function (r) {
                 if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -193,7 +196,7 @@
     }
 
     function fetchTimers() {
-        return fetch('json.htm?type=command&param=getschedules',
+        return fetch(apiUrl('type=command&param=getschedules'),
                      { credentials: 'same-origin', cache: 'no-store' })
             .then(function (r) {
                 if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -639,17 +642,9 @@
     /* ── Wiring ────────────────────────────────────────────────── */
 
     function attachAngularHooks() {
-        if (!window.angular) { setTimeout(attachAngularHooks, 600); return; }
-        var bodyEl = angular.element(document.body);
-        if (!bodyEl || !bodyEl.injector || !bodyEl.injector()) {
-            setTimeout(attachAngularHooks, 400);
-            return;
-        }
-        try {
-            bodyEl.injector().get('$rootScope').$on('device_update', function (e, d) { if (_on) onDeviceUpdate(d); });
-        } catch (e) {
-            setTimeout(attachAngularHooks, 600);
-        }
+        window.ngWhenAngular(function ($rs) {
+            $rs.$on('device_update', function (e, d) { if (_on) onDeviceUpdate(d); });
+        }, { name: 'attention', immediate: true });
     }
 
     var _on        = false;   // feature currently enabled

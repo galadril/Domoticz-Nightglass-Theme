@@ -18,6 +18,9 @@
 (function () {
     'use strict';
 
+    /* Domoticz root-aware API URL (core.js ngApiUrl); relative fallback if it is not loaded. */
+    function apiUrl(q) { return window.ngApiUrl ? window.ngApiUrl(q) : 'json.htm?' + q; }
+
     var KEY = 'deviceIconOverrides';
 
     /* The blob keys applyDeviceOverride() in icons.js reads as a shape.
@@ -213,7 +216,7 @@
     function purgeSceneOverrides(settings) {
         if (settings.get(PURGED_KEY)) return;
 
-        fetch('json.htm?type=command&param=getdevices&filter=all&used=true',
+        fetch(apiUrl('type=command&param=getdevices&filter=all&used=true'),
               { credentials: 'same-origin' })
             .then(function (r) { return r.json(); })
             .then(function (data) {

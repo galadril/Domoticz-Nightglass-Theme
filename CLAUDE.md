@@ -4,99 +4,86 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-**Nightglass** is a custom dark/light theme for [Domoticz](https://www.domoticz.com/), an open-source home automation server. The theme is installed by placing `custom.css` and `custom.js` into Domoticz's `www/styles/` directory and selecting "Custom" in the Domoticz theme settings.
+**Nightglass** is a dark/light theme for [Domoticz](https://www.domoticz.com/), an open-source home automation server. It lives in its own folder, `www/styles/nightglass/` (git clone, or the release zip, which extracts a top-level `nightglass/` folder), and is selected under Setup > Settings > Interface.
 
-There is no build system — the output files are `custom.css` and `custom.js` directly.
+There is no build system. `custom.css` and `custom.js` are small entry points that Domoticz loads; they pull in the real code from `src/css/` and `src/js/`. Edit the files in `src/`, not the entry points.
 
-## Architecture
+## Layout
 
-### `custom.css`
-A single stylesheet (~8300 lines) with numbered sections:
+```
+custom.css      entry point: three Domoticz imports, then @import of every src/css/*.css
+custom.js       entry point: THEME_VERSION, early dark/light class, loads src/js/* in order
+src/css/        stylesheets (see below)
+src/js/         modules (see below)
+themes/         16 built-in colour presets (*.json), listed in PRESET_FILES in search.js
+images/         ic_launcher.png (the logo path in core.js is 'styles/default/images/ic_launcher.png', unchanged)
+tests/          node tests, run with: for t in tests/*.test.js; do node $t; done
+docs/           the GitHub Pages site
+.github/workflows/  ci.yml (checks) and release.yml (versioning + zip)
+```
 
-1. **CSS Variable Overrides** — Dark color palette defined as custom properties (`--dz-accent-color: #4e9af1`, `--dz-body-bg: #1b1d25`, etc.). Changing colors should happen here.
-   - **1b. Light Mode Variable Overrides** — `body.dz-light` overrides all dark tokens with light equivalents (`#f0f2f5` background, `#1a1c24` text, accent `#2a7de1`, etc.).
-2. **Global Resets & Font** — System font stack, custom scrollbars, selection styling.
-3. **Navbar** — Dark navbar, dropdown menus, Font Awesome icon integration.
-4. **Top Bar** — `#topBar` search field, room selector, and sun-times bar.
-5. **Content Panels & Sections**
-6. **Device / Widget Cards** — The core card layout with `.dz-card-footer` timestamp bar.
-7. **Buttons**
-8. **Form Inputs**
-9. **Modals & Dialogs**
-10. **Sliders** — dim slider, jQuery UI slider.
-11. **Data Tables**
-12. **Settings / Sub-tabs**
-13. **Log Console**
-14. **Glassmorphism Cards** — Login, setup wizard, about pages.
-15. **Dashboard 2.0** — `dd-` prefixed component classes; also at ~6838 full `dd-widget` styling.
-16. **Charts** — Highcharts panel backgrounds.
-17. **Tooltips & Popovers**
-18. **Accordion Menus**
-19. **Mobile & Table Items**
-20. **Notifications & Misc** — also contains Event Automation Editor styles (~4567).
-21. **Fancy Checkboxes** — dark-friendly toggle switch.
-22. **Animations** — CSS keyframes.
-23. **Responsive Navbar**
-24. **Back-to-Top Button**
-25. **Animated Device Icons**
-26. **State-Change Flash Animation** — `.dz-flash-on` / `.dz-flash-off`.
-27. **3D Card Tilt** — `.dz-tilt-enabled`.
-28. **Temperature-Reactive Card Accent** — `.dz-temp-accent`.
-30. **Dead Device Staleness Indicator** — `.dz-stale`.
-31. **Sparkline Micro-Charts** — `.dz-sparkline-wrap`.
-32. **Keyboard Search Overlay** — `#dz-search-overlay` (slash-to-search UI).
-- **Update Page** — styled `#updatecontent` with SVG progress ring and themed console.
-- **Navbar Keyframe Animations** — staggered entrance via `@keyframes dzNavFadeIn`.
-- **Accessibility** — `prefers-reduced-motion` overrides.
-- **Light Mode — About/Login overrides** — counteracts hardcoded dark inline styles.
-- **Nightglass Theme Settings Panel** — `#ng-settings-panel` and all child components.
-- **Domoticz Settings Pages** — `#settingscontent` card-based redesign.
-- **Device Detail Pages** — `.page-header-with-button`, `.js-device-logs`, `.js-device-timers`, etc.
+Files in this repo use CRLF in the working tree (the index stores LF, `core.autocrlf=true`). Keep a file's existing line endings when editing.
 
-### `custom.js`
-A single script (~3850 lines) with the following top-level sections (all IIFEs unless noted):
+### `custom.css` and `src/css/`
+`custom.css` imports, in cascade order: variables, base, layout, cards, controls, modals, tables, components, events-editor, animations, settings-panel, pages, features, tour, statusbar, doctor. Roughly: `variables.css` holds the colour tokens (`:root` dark, `body.dz-light` light); `base`/`layout` the resets, navbar and top bar; `cards` the device cards and the `.dz-card-footer` timestamp bar; `controls`/`modals`/`tables`/`components` the widgets; `events-editor`, `settings-panel`, `pages`, `tour`, `statusbar`, `doctor` the features of the same name; `features.css` the notification history panel, room filter bar and Attention Center panel; `animations.css` the keyframes, the card effects (tilt, temperature accent, staleness, sparklines, flash), the `/` search overlay and the reduced-motion overrides.
 
-1. **Ace Editor Theme Persistence** — Auto-applies and persists the user's chosen Ace theme on the Events page. Stores preference in `localStorage` under key `dz-ace-theme`.
-2. **Highcharts Theme** (`applyHighchartsTheme(isDark)`) — Named function, not an IIFE. Called by the dark/light toggle and on DOMContentLoaded. Applies a full dark or light palette to Highcharts globally.
-3. **Logo Replacement** — Swaps Domoticz's default logo with `styles/default/images/ic_launcher.png`.
-4. **Dark / Light Mode Toggle** — Injects a sun/moon button (`#dz-theme-style-btn`) into the navbar. Stores preference in `localStorage` under key `dz-theme-style` (values: `'dark'`, `'light'`, `'auto'`). Applies `body.dz-light` class. Responds to OS `prefers-color-scheme` changes when in auto mode.
-5. **Font Awesome Icon Replacement System** — The core of the JS:
-   - `ICON_MAP` maps PNG filenames → Font Awesome classes for navbar/menu/action icons.
-   - `DEVICE_MAP` maps ~90 device types → `{ icon, colorOn, colorOff }` for device state icons.
-   - `SKIP_PATTERNS` — array of image src substrings that should NOT be replaced (evohome folder, camera defaults, RGB picker, etc.).
-   - `parseDeviceSrc(src)` — regex parser extracting device type and on/off state from filenames (e.g. `Light48_On.png` → `{ device: "Light48", state: "on" }`).
-   - `resolveIcon(src)` — resolves final icon + color using DEVICE_MAP, alert levels, wind direction rotation, temperature ranges, and favorite star states.
-   - `replaceImage(img)` — replaces a single `<img>` with a `<i>` (Font Awesome) element, copying attributes.
-   - `iconMap` — internal `WeakMap`/map for `img → <i>` tracking to support direct updates and orphan cleanup.
-   - Two-pass replacement: initial scan on load, then delta updates via `MutationObserver` watching image `src` attribute changes.
-   - Burst scheduling (50ms, 200ms, 600ms) to catch Angular's multi-cycle rendering.
-   - Hooks into Angular `$routeChangeSuccess` and `$viewContentLoaded` events.
-   - Exposes `window._dzScheduleBurst` and `window._dzExtraProcessors` for other modules.
-6. **Status-to-BigText Promotion** — If a device card's `#bigtext` cell is empty, promotes the `#status` text into it.
-7. **Text Device Card Enhancement** — For "General, Text" devices, truncates long messages in `#bigtext` (max 60 chars) and moves the full text to a scrollable `#status` area.
-8. **Timestamp Formatting + Card Footer** — Formats `#lastupdate` timestamps to human-readable ("today 3:42 pm", "yesterday 10:15 am", "Apr 3, 2:00 pm") and pins them into a `.dz-card-footer > .dz-time` element appended to each device card.
-9. **Mind-Blowing Features block:**
-   - **3D Card Tilt** — Mousemove listener applies `perspective(700px) rotateX/Y` (±3°) on `.dz-tilt-enabled` cards.
-   - **Temperature-Reactive Card Accent** — Reads `#bigtext` temperature values and applies a color accent (`--dz-temp-accent-color`) ranging from ice-blue (≤0°C) to red (≥35°C).
-   - **Ambient Glow** — On-state device icons get a colored box-shadow glow matching their `colorOn`.
-   - **Staleness Indicator** — Device cards with a last-update older than a configurable threshold get `.dz-stale` class.
-   - **State-Change Flash** — MutationObserver on icon `src` changes triggers `.dz-flash-on` / `.dz-flash-off` CSS animations.
-10. **Update Page Enhancer** — Transforms `#updatecontent` with a spinning FA icon, hides the stock canvas progress bar, and styles the console output.
-11. **Sparkline Micro-Charts (Feature 7)** — Calls the Domoticz JSON API for sensor history (temp, counter, %, UV, rain, wind) and injects inline SVG area sparklines into device cards.
-12. **Slash-to-Search + Keyboard Tab Shortcuts (Feature 8)** — Press `/` to open a fuzzy-search overlay over all visible device cards. Press `1`–`9` to jump to navbar routes (Dashboard, Switches, Scenes, Temp, Weather, Utility, Cameras, Log, Setup).
-13. **Navbar Sliding Indicator** — Injects `.dz-nav-indicator` pill that slides between nav items on hover and snaps back to the active item on mouse-leave.
-14. **Nightglass Theme Settings Panel** — Injects a full config UI (`#ng-settings-panel`) into the Domoticz Settings page. Persists all settings as Domoticz user variables (`ngTheme_*`) via the JSON API so they sync across browsers/devices. Exposes `window.dzNightglassSettings.get/set/reset`. Settings include icon toggles, dark/light mode defaults, custom accent/surface/border/text colors (separate dark and light values), card feature flags (tilt, sparklines, staleness, flash, temp accent, animations), layout options (uppercase names, last-update visibility, icon size), and more.
+Dark colours live in `:root`, light overrides in `body.dz-light`. Always update both when changing a colour role. At run time the settings module overlays the user's colours through a generated `<style id="dz-ng-color-style">`.
 
-### Angular/jQuery context
-Domoticz's frontend is an AngularJS app using jQuery. The `custom.js` script runs in that context and can use `$`, `angular`, and `Highcharts` globals freely.
+### `custom.js` and `src/js/`
+`custom.js` sets `var THEME_VERSION = '...';` (stamped by the release workflow; keep that exact line format), adds `body.dz-light` early from `localStorage['dz-theme-style']`, then appends one `<script async=false>` per module with `?v=THEME_VERSION`, so they execute in this order:
+
+core, colors, icons, card-features, sparklines, search, icon-studio, device-detail, popups, inline-picker, toasts, icon-migrate, realtime, command-palette, notifications, attention-center, doctor, room-filter, statusbar, events-editor, dd-enhance, tour.
+
+Each module is an IIFE; cross-module calls go through `window.*` globals, so order matters.
+
+- `core.js`: shared helpers `ngEsc`, `ngSafeColor`, `ngSafeClass`, `ngCleanValue`, `ngSanitizeHtml`, `ngApiUrl`, `ngWhenAngular`; Ace theme persistence; `applyHighchartsTheme(isDark)`; logo; dark/light toggle (`dz-theme-style` = `dark|light|auto`); `ngLog`.
+- `icons.js`: Font Awesome replacement for Domoticz PNG icons. `ICON_MAP` (navbar/menu), `DEVICE_MAP` (device type to `{icon, colorOn, colorOff}`), `WIND_ROTATION`, `parseDeviceSrc`, `resolveIcon`, `replaceImage`, burst scheduling, `window._dzScheduleBurst` and `window._dzExtraProcessors`.
+- `card-features.js`: big text, timestamps and footer, moon phase, tilt, temperature accent, staleness, state flash. Lit device icons get a tinted icon cell with an inset ring (`--dz-icon-tint`), not an ambient glow.
+- `sparklines.js`: sparkline micro-charts from the graph API.
+- `search.js`: `/` search overlay and number-key navigation, submenu fix, the **settings module** (see below), colour picker, preset loader, per-device icon override dialog.
+- `icon-studio.js`, `device-detail.js`, `icon-migrate.js`, `inline-picker.js`: icon picking and the one-shot move of per-device shapes into Domoticz's own Icon column.
+- `popups.js`, `toasts.js`, `realtime.js`, `command-palette.js` (Ctrl+K), `notifications.js` (N), `attention-center.js` (A), `doctor.js`, `room-filter.js`, `statusbar.js`, `events-editor.js`, `dd-enhance.js` (Dynamic Dashboard), `tour.js`: the features of the same name.
+
+Domoticz's frontend is AngularJS with jQuery; modules may use `$`, `angular` and `Highcharts` globals.
+
+### Settings module (in `search.js`)
+- Latest Domoticz only. Settings are stored through the per-user ThemeSettings API (`themesettings_get` / `themesettings_set`, theme name `Nightglass`) with a compare-and-swap token. There is no user-variable fallback and no migration from old `ngTheme_*` variables. If the API cannot be read or the session has no identity, settings live in localStorage only.
+- `localStorage['ngThemeSettings']` is a full cache. It is applied synchronously when the module starts (first paint) and reconciled once the server copy arrives; the colour `<style>` is only rewritten when its text changes.
+- Unsaved edits: `saveSetting` sets `localStorage['ngThemeSettingsDirty']`; on the next load that local copy wins over the server copy and the "unsaved changes" toast is shown again. The flag is cleared by a successful save or reset. `ngThemeSettingsLocalOnly` marks a session the server will not store for; its local copy always wins at load, whatever the server now holds. `ngThemeSettingsToken` is the concurrency token this browser last synced with: if unsaved edits survive a reload and the server's token has moved on, `_lastupdate` stays at the old token so the next Save hits the conflict prompt instead of silently overwriting the other browser's changes.
+- `set()` / `setAndPersist()` called before the load finished are queued, mirrored into the cached settings so `get()` sees them, and replayed after the load.
+- Everything read from storage or from `themes/*.json` is untrusted: `sanitizeSettings` (colour settings must be strict `#rrggbb`, `#rgb` is expanded), `sanitizePreset`, `presetColorUpdates`, `normHex`. Escape with `ngEsc`, validate colours with `ngSafeColor`/`normHex` and classes with `ngSafeClass` before they reach `innerHTML` or a `style` attribute. User presets are saved/deleted by read-modify-write on the RAW stored array; the sanitised view is for rendering only.
+- To add a setting: add it to `DEFAULTS`, gate the feature on `window.dzNightglassSettings.get(key)`, and (if it is a collection) add it to `COLLECTION_FIELDS`. API: `get`, `set`, `setAndPersist`, `whenReady`, `reset`, plus device-override helpers.
+- Pure helpers are exposed as `window._ngSettingsPure` for `tests/settings.test.js`.
+
+### API URLs
+`window.ngApiUrl(query)` (every module that calls `json.htm` goes through it, with a relative fallback when core.js is absent, as in the unit tests) returns `<domoticz root>json.htm?<query>`; the root is derived from the loaded script URL (everything before the last `/styles/`), so Domoticz under a URL prefix works. Use it for new Domoticz API calls. Older modules still use a relative `json.htm`.
 
 ## Key Conventions
 
-- **Adding a new device icon:** Add an entry to `DEVICE_MAP` in `custom.js`. The key is the filename stem pattern (e.g., `"ChargingStation48"`), and the value is `{ icon: "fa-solid fa-charging-station", colorOn: "#4e9af1", colorOff: "#6c757d" }`.
-- **Adding a new navbar/menu icon:** Add an entry to `ICON_MAP` in `custom.js`.
-- **Skip list:** Images that should NOT be replaced are in the `SKIP_PATTERNS` array near the top of the icon replacement section.
-- **Color states:** Device icons use `colorOn`/`colorOff` from DEVICE_MAP. The CSS class `.dz-fa-device` handles layout; color is applied inline by JS.
-- **Wind direction:** The `WIND_ROTATION` map in `custom.js` translates compass direction filenames to CSS `transform: rotate(Ndeg)` applied to the icon.
-- **Dark vs light tokens:** Dark-mode colors live in `:root`; light-mode overrides live in `body.dz-light`. Always update both when changing a color role.
-- **Settings-controlled features:** Most visual features (tilt, sparklines, staleness, flash, temp accent, etc.) are gated by `window.dzNightglassSettings.get(key)`. Add a new setting to `DEFAULTS` in the settings IIFE, then gate the feature on it.
-- **Extra processors:** Register functions in `window._dzExtraProcessors` to have them called on every icon-replacement burst pass (same batch as icon replacement, reducing reflows).
+- **Adding a device icon:** add an entry to `DEVICE_MAP` in `src/js/icons.js` (key is the filename stem, e.g. `"ChargingStation48"`; value `{ icon: "fa-solid fa-charging-station", colorOn: "#4e9af1", colorOff: "#6c757d" }`).
+- **Adding a navbar/menu icon:** add an entry to `ICON_MAP` in `src/js/icons.js`.
+- **Skip list:** images that must not be replaced are matched in `shouldSkip(src)` in `icons.js` (there is no `SKIP_PATTERNS` array any more).
+- **Colour states:** device icons use `colorOn`/`colorOff`; `.dz-fa-device` handles layout, colour is applied inline by JS.
+- **Extra processors:** register functions in `window._dzExtraProcessors` to run on every icon-replacement burst (route change, initial load, DOM-added nodes) and once per animation frame after a live device/scene update.
+- **Waiting for Angular:** use `window.ngWhenAngular(cb, { name, delay, immediate, maxTries })` (core.js), never a hand-rolled `setTimeout` retry. It calls `cb($rootScope)` once the injector exists, retries with backoff up to 30 tries, logs once when it gives up, and catches a throwing `cb`.
+- **Finding a card:** `window._dzFindCard(idx[, strict])` (icons.js) maps a device/scene idx to its card (`itemtable<idx>` inside `.itemBlock`; non-strict also tries `#<idx>`, `#domoticz_<idx>`, `[id$=_<idx>]`). Pass `strict` when you inject markup into the result.
+- **Scheduling model (live updates):** `device_update` / `scene_update` do not start a burst. icons.js marks the card dirty (`window._dzMarkCardDirty(idx)`); one `requestAnimationFrame` pass runs `replaceIcons(card)` for the dirty cards, then the extra processors once. Nothing runs while `document.hidden` (the `visibilitychange` handler runs a full burst on return). A card that cannot be found schedules one debounced (120 ms) full pass instead. `scheduleBurst()` (5 timers + safety pass) is for route changes, initial load, DOM-added nodes and DataTables draws. Do not call `_dzScheduleBurst` from per-update code.
+- **Sparklines:** everything is gated on `get('sparklines')` read lazily (`_dzSparklinesApply` is called from `applySettings`). History is fetched only for cards near the viewport (IntersectionObserver), at most 3 graph requests in flight, failed idx are cached in `sessionStorage` (`ngSparkFail`, 10 min), one init schedule per navigation, and one reading yields one point (ws append and the `#bigtext` observer are deduped).
+- **Scale tokens:** use `var(--dz-r-xs|sm|md|lg|xl|pill)` for `border-radius`, `var(--dz-fs-xs|sm|md|lg|xl)` for `font-size` and `--dz-sp-1..6` (4px unit) for spacing (all in `:root` of `variables.css`, see DESIGN.md "Scales"). Cards, `.grid-stack-item-content`, `#emain`, `.glass-card` and `.dd-widget` all use `--dz-widget-border-radius` (= `--dz-r-lg`). Do not add literal `border-radius: Npx` or `font-size: N(px|rem|em)`.
+- **Text floor:** nothing readable below 12px (`--dz-fs-xs`). Icon-only glyphs may go to 11px with a `lint-allow-small-font` comment (same line or line above).
+- **Touch rule:** controls are at least 44px on `@media (pointer: coarse)` (40px in dense table rows). Add new controls to the touch block at the end of `src/css/doctor.css`; for dense cards keep the visual size and widen the hit area with an invisible `::after` instead. Size anything inside `#topBar` from `--topbar-h`.
+- **Lint baselines:** `tests/lint-css.test.js` fails when the count of hex colours (`HEX_BASELINE`), literal radius px (`RADIUS_BASELINE`) or literal font-size lengths (`FONT_BASELINE`) grows, and when a font-size is below 12px without the marker. When you migrate literals to tokens, lower the baseline in the same change.
+- **New module:** add the file to the `modules` array in `custom.js` at the right place in the order, and keep `node --check` clean.
+- **New stylesheet:** add an `@import url("src/css/<name>.css");` line to `custom.css` (one per line, that exact shape: the release workflow stamps `?v=` onto it and fails if it cannot).
+- **New preset:** add `themes/<name>.json` and list `<name>` in `PRESET_FILES` (search.js). CI fails if a listed file is missing.
+
+## Checks and release
+
+- Before committing: `node --check custom.js src/js/*.js` (run `node --check` per file) and `for t in tests/*.test.js; do node $t; done`. Tests load the real modules into a `vm` with a stubbed window/document, no browser needed.
+- `.github/workflows/ci.yml` runs the syntax check, the tests, the preset-file check and a check that `src/css/*.css` and the `custom.css` imports match, on pushes to every branch except `main` and on PRs targeting `main` (same-repo PRs into other branches are already covered by the push run). It is also called by the release workflow.
+- `.github/workflows/release.yml` runs on push to `main` (upstream repo only), serialised by a `release` concurrency group: validate, then compute the next version (`feat:`/`feature:` commit gives a minor bump, otherwise patch), rewrite `THEME_VERSION` in `custom.js` and stamp `?v=<version>` onto the `src/css/*` imports in `custom.css`, commit both, tag, and publish `nightglass-vX.Y.Z.zip` (top-level `nightglass/` folder with `custom.css`, `custom.js`, `src/`, `themes/`, `images/`, README, LICENSE if present).
+- Domoticz requests `custom.css` and `custom.js` itself, so the theme cannot cache-bust those two files.
+- Colour tokens (variables.css): `--dz-text-muted` is the lowest text tier (AA on every surface); `--dz-text-faint` is a NON-text tier (icons, dots, dividers) and must not be used for text. Text on solid semantic fills uses `--dz-on-accent/-danger/-success/-warning` (and `-hover` variants for the hover fills; never hard-code `#fff` on an accent fill, and use `--dz-text` on translucent accent tints). `applySettings()` in `search.js` writes them per mode via `pickOn()` from the effective colours, and clamps muted/faint text tiers against the surfaces; the default light accent is `#1d6bc8` so white reads on it. (`--dz-btn-on-color` / `--dz-btn-on-warning` are aliases, re-declared in `body.dz-light` because `var()` resolves where it is declared). `--dz-scrim-rgb` is the overlay scrim channel triple. Change a colour role in both `:root` and `body.dz-light`.
+- Semantic colours used as text: use `--dz-accent-text/-danger-text/-warning-text/-success-text` (>= 4.5:1 on surface, surface-2, bg and on their 12-18% tints), never the bare `--dz-danger` etc. `applySettings()` derives them for custom colours via `semanticText()` (tested through `_ngSettingsPure`). Status chips pair the colour with a glyph, not hue alone.
+- Flat design (enforced by `tests/lint-css.test.js`): no `backdrop-filter` (or `-webkit-` twin) anywhere, in `src/css` or in JS-injected CSS; no gradients (a decorative editor grid, a solid padding-box mask, a hard-stop range-input track split or the data-driven colour-range scale may stay, each marked `lint-allow-gradient` in a comment on the same line or the line directly above the `gradient(` line; JS exceptions are listed in the test); no coloured glow shadows (the lint fails `filter: blur(` and coloured `drop-shadow(0 0 ...)`); no `transition: all`; no navbar stagger / ripple / shimmer (`dzNavFadeIn`, `dzDropdownItemIn`, `ddSkeletonShimmer`, `animation-delay` in navbar rules). Overlays are `rgba(var(--dz-scrim-rgb), a)`; panels are opaque `var(--dz-surface)` / `-surface-2` with a 1px `var(--dz-border)` and a modest solid shadow. Domoticz's `.glass-card` class stays solid.
+- `tests/contrast.test.js` enforces WCAG ratios for those tokens (including on-* vs fill and hover fills) in both modes. It also hard-fails every `themes/*.json` preset, dark and `*Light`: all 18 colour keys present as strict `#rrggbb`; text >= 4.5:1 on bg / surface / page bg / derived surface-3 (soft and muted tiers >= 4.5, faint >= 3 via `textTiers`); accent, danger, warning, success >= 3:1 on bg / surface / page bg (as text they use the runtime `--dz-*-text`, asserted >= 4.5); `pickOn()` of each colour and its hover shade >= 4.5. Colour literals outside `variables.css` are counted by `tests/lint-css.test.js` (`HEX_BASELINE`, currently 19, all justified in its header); new colours become tokens with both a `:root` and a `body.dz-light` value. Reduced motion: a global block at the end of `src/css/doctor.css` (last import; busy spinners `.fa-spin` / `.fa-pulse` / `.update-spin-icon` are exempt and keep turning slowly) and a keyboard focus ring in `base.css`; rules that set `outline: none` need their own visible `:focus-visible` / `:focus-within` indicator.

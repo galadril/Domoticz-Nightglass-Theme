@@ -19,26 +19,19 @@
         return MONTHS_SHORT[d.getMonth()] + '\u202f' + d.getDate() + ',\u202f' + time;
     }
 
+    /* Card lookup is shared with icons.js (window._dzFindCard). */
     function findCard(idx) {
-        var tbl = document.getElementById('itemtable' + idx);
-        if (!tbl) return null;
-        var el = tbl.parentElement;
-        while (el && el !== document.body) {
-            if (el.classList.contains('itemBlock')) return el;
-            if (el.classList.contains('item') && el.parentElement &&
-                el.parentElement.classList.contains('itemBlock')) return el;
-            el = el.parentElement;
-        }
-        return null;
+        return window._dzFindCard ? window._dzFindCard(idx, true) : null;
     }
 
     function onDeviceUpdate(device) {
+        if (!device) return;
         var idx = String(device.idx || device.ID || '');
         if (!idx) return;
 
         var card = findCard(idx);
         if (!card) {
-            window.ngLog('[RT]', 'device_update idx:', idx, '— card not in DOM, skipping');
+            window.ngLog('[RT]', 'device_update idx:', idx, '- card not in DOM, skipping');
             return;
         }
 
@@ -48,7 +41,7 @@
         if (luSpan) {
             var formatted = fmtLastUpdate(device.LastUpdate);
             if (luSpan.textContent !== formatted) {
-                window.ngLog('[RT]', 'timestamp update idx:', idx, '?', formatted);
+                window.ngLog('[RT]', 'timestamp update idx:', idx, '->', formatted);
                 luSpan.textContent = formatted;
             }
         }
@@ -56,22 +49,15 @@
         window.ngLog('[RT]', 'device_update idx:', idx, 'name:', device.Name,
             'status:', device.Status || device.Data || '(no status)');
 
-        // Schedule an icon-replacement burst so on/off state changes rendered
-        // by Angular in the same digest cycle are caught immediately.
-        if (window._dzScheduleBurst) window._dzScheduleBurst();
+        // Icon refresh for this update is handled by icons.js (per card, once
+        // per frame) from its own device_update hook; no burst here.
     }
 
     function attachHooks() {
-        if (!window.angular) { setTimeout(attachHooks, 600); return; }
-        var bodyEl = angular.element(document.body);
-        if (!bodyEl || !bodyEl.injector || !bodyEl.injector()) { setTimeout(attachHooks, 400); return; }
-        try {
-            var $rootScope = bodyEl.injector().get('$rootScope');
+        window.ngWhenAngular(function ($rootScope) {
             window.ngLog('[RT]', 'Angular hooks attached');
             $rootScope.$on('device_update', function (evt, device) { onDeviceUpdate(device); });
-        } catch (e) {
-            setTimeout(attachHooks, 600);
-        }
+        }, { name: 'realtime', immediate: true, delay: 500 });
     }
 
     if (document.readyState === 'loading') {

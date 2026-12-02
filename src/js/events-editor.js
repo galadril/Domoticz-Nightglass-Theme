@@ -539,11 +539,32 @@
         }).observe(wrap.parentElement, { attributes: true, attributeFilter: ['style', 'class'] });
     }
 
-    // Watch for the textarea to be added to the DOM (Angular renders step 4 lazily)
-    new MutationObserver(function () {
-        var ta = document.querySelector('automation-wizard .aw-code-review');
-        if (ta && !ta._awAce) setTimeout(mountAce, 80);
-    }).observe(document.body, { childList: true, subtree: true });
+    // Watch for the textarea to be added to the DOM (Angular renders step 4 lazily).
+    // The wizard lives on the Events route only, so the body-wide observer is
+    // attached while that route is showing and disconnected when leaving it;
+    // callbacks are coalesced to one per animation frame.
+    var _wizRaf = 0;
+    var _wizObs = new MutationObserver(function () {
+        if (_wizRaf) return;
+        _wizRaf = requestAnimationFrame(function () {
+            _wizRaf = 0;
+            var ta = document.querySelector('automation-wizard .aw-code-review');
+            if (ta && !ta._awAce) setTimeout(mountAce, 80);
+        });
+    });
+    var _wizObserving = false;
+    function syncWizardObserver() {
+        var onEvents = /#\/events/i.test(window.location.hash || '');
+        if (onEvents && !_wizObserving) {
+            _wizObs.observe(document.body, { childList: true, subtree: true });
+            _wizObserving = true;
+        } else if (!onEvents && _wizObserving) {
+            _wizObs.disconnect();
+            _wizObserving = false;
+        }
+    }
+    syncWizardObserver();
+    window.addEventListener('hashchange', syncWizardObserver);
 
 })();
 
@@ -926,13 +947,23 @@
         });
     }
 
+    /* Not route-limited: native colour inputs turn up on several pages (bar
+       ranges, Dashboard 2.0 widget settings), so the observer stays on the
+       body but coalesces to one pass per animation frame. */
+    var _rcpRaf = 0, _rcpAdded = false;
     new MutationObserver(function (muts) {
-        if (muts.some(function (m) { return m.addedNodes.length > 0; })) {
+        for (var i = 0; i < muts.length && !_rcpAdded; i++) {
+            if (muts[i].addedNodes.length > 0) _rcpAdded = true;
+        }
+        if (!_rcpAdded || _rcpRaf) return;
+        _rcpRaf = requestAnimationFrame(function () {
+            _rcpRaf = 0;
+            _rcpAdded = false;
             injectTriggers();
             /* One more pass once the digest that inserted the field has
                finished writing values into it. */
             setTimeout(syncTriggers, 0);
-        }
+        });
     }).observe(document.body, { childList: true, subtree: true });
 
     if (document.readyState !== 'loading') {

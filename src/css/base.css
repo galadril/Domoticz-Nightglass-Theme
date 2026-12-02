@@ -15,14 +15,16 @@ body {
     color: var(--dz-text);
 }
 
+/* Text colour follows the theme so a pale accent tint stays legible in
+   light mode (white-on-tint was not). */
 ::selection {
     background: rgba(var(--dz-accent-rgb), 0.3);
-    color: #fff;
+    color: var(--dz-text);
 }
 
 ::-moz-selection {
     background: rgba(var(--dz-accent-rgb), 0.3);
-    color: #fff;
+    color: var(--dz-text);
 }
 
 ::placeholder {
@@ -52,7 +54,7 @@ body {
 
 ::-webkit-scrollbar-thumb {
     background: var(--dz-border-b);
-    border-radius: 4px;
+    border-radius: var(--dz-r-xs);
 }
 
     ::-webkit-scrollbar-thumb:hover {
@@ -62,6 +64,18 @@ body {
 * {
     scrollbar-width: thin;
     scrollbar-color: var(--dz-border-b) var(--dz-bg);
+}
+
+
+/* ── Keyboard focus ring ─────────────────────────────────────────
+   Zero specificity (:where) so any component can restyle its own ring;
+   rules that set `outline: none` must supply their own visible
+   :focus-visible / :focus-within indicator (see the focus audit block
+   at the end of doctor.css). */
+
+:where(a, button, [role="button"], [tabindex], input, select, textarea, summary):focus-visible {
+    outline: 2px solid var(--dz-accent);
+    outline-offset: 2px;
 }
 
 

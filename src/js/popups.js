@@ -124,10 +124,6 @@
         return '<svg id="ng-sp-svg" viewBox="0 0 220 220" xmlns="http://www.w3.org/2000/svg" ' +
                'style="width:100%;display:block;touch-action:none">' +
             '<defs>' +
-              '<filter id="ng-sp-glow" x="-60%" y="-60%" width="220%" height="220%">' +
-                '<feGaussianBlur in="SourceGraphic" stdDeviation="4" result="b"/>' +
-                '<feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>' +
-              '</filter>' +
               '<filter id="ng-sp-sh" x="-60%" y="-60%" width="220%" height="220%">' +
                 '<feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="rgba(0,0,0,.45)"/>' +
               '</filter>' +
@@ -184,7 +180,6 @@
         var progress = host.querySelector('#ng-sp-progress');
         progress.setAttribute('d', sweepDeg >= 2 ? arcPath(START, sweepDeg) : '');
         progress.setAttribute('stroke', colour);
-        if (sweepDeg > 15) progress.setAttribute('filter', 'url(#ng-sp-glow)');
 
         var thumbPt = pt(START + sweepDeg);
         var thumb   = host.querySelector('#ng-sp-thumb');
@@ -200,13 +195,13 @@
         readout.textContent = (+val).toFixed(1);
         readout.style.color = colour;
 
-        /* The glow and drop-shadow filters are referenced by id from
-           inside this SVG, so those two ids have to survive — made unique
-           instead of dropped. Everything else goes. */
+        /* The drop-shadow filter is referenced by id from inside this
+           SVG, so that id has to survive — made unique instead of
+           dropped. Everything else goes. */
         var uniq = 'dzt' + Math.round(t * 1e6);
         host.querySelectorAll('[id]').forEach(function (n) {
             var id = n.getAttribute('id');
-            if (id === 'ng-sp-glow' || id === 'ng-sp-sh') {
+            if (id === 'ng-sp-sh') {
                 n.setAttribute('id', id + '-' + uniq);
             } else {
                 n.removeAttribute('id');
@@ -232,11 +227,7 @@
             var d = sweepDeg >= 2 ? arcPath(START, sweepDeg) : '';
             progress.setAttribute('d', d);
             progress.setAttribute('stroke', color);
-            if (sweepDeg > 15) {
-                progress.setAttribute('filter', 'url(#ng-sp-glow)');
-            } else {
-                progress.removeAttribute('filter');
-            }
+            progress.removeAttribute('filter');   /* flat arc: no glow */
         }
 
         var thumb = document.getElementById('ng-sp-thumb');
@@ -295,7 +286,7 @@
     function fetchDeviceUnit(idx) {
         if (!idx) return;
         // Correct Domoticz API: type=command&param=getdevices&rid=<idx>
-        fetch('/json.htm?type=command&param=getdevices&rid=' + encodeURIComponent(idx),
+        fetch(window.ngApiUrl('type=command&param=getdevices&rid=' + encodeURIComponent(idx)),
               { credentials: 'same-origin' })
             .then(function (r) { return r.json(); })
             .then(function (data) {
@@ -1241,10 +1232,10 @@
             }
             /* Same call the Switches-tab device makes, so an off light comes on
                by itself rather than needing a separate switchlight. */
-            send('/json.htm?type=command&param=setcolbrightnessvalue' +
+            send(window.ngApiUrl('type=command&param=setcolbrightnessvalue' +
                  '&idx=' + _idx +
                  '&color=' + encodeURIComponent(JSON.stringify(colorObj)) +
-                 '&brightness=' + _bright);
+                 '&brightness=' + _bright));
         }
 
         /* Dragging the wheel or the brightness slider fires continuously, so
@@ -1292,10 +1283,10 @@
                 /* Deliberately does not close. Off has nothing left to adjust,
                    but someone who opened the picker and pressed On is usually
                    about to pick a colour — closing would cost them a reopen. */
-                if (_idx) send('/json.htm?type=command&param=switchlight&idx=' + _idx + '&switchcmd=On');
+                if (_idx) send(window.ngApiUrl('type=command&param=switchlight&idx=' + _idx + '&switchcmd=On'));
                 flashBtn(btn, 'On');
             } else if (preset === 'off') {
-                if (_idx) send('/json.htm?type=command&param=switchlight&idx=' + _idx + '&switchcmd=Off');
+                if (_idx) send(window.ngApiUrl('type=command&param=switchlight&idx=' + _idx + '&switchcmd=Off'));
                 ngCloseActivePopup();
             } else if (preset === 'full') {
                 // Full brightness — white/neutral for WW, near-white for RGB

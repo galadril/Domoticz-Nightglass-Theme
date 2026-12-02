@@ -370,7 +370,12 @@ document.addEventListener('DOMContentLoaded', function () {
     }
     observeTabs();
     // Also re-observe if new tab lists are added dynamically
-    var bodyObserver = new MutationObserver(function() { observeTabs(); });
+    // (rAF-debounced: the subtree callback fires on every DOM change)
+    var _tabsRaf = 0;
+    var bodyObserver = new MutationObserver(function() {
+        if (_tabsRaf) return;
+        _tabsRaf = requestAnimationFrame(function () { _tabsRaf = 0; observeTabs(); });
+    });
     bodyObserver.observe(document.body, { childList: true, subtree: true });
 });
 
@@ -416,7 +421,12 @@ document.addEventListener('DOMContentLoaded', function () {
     }
     observeFavoritesTabContent();
     // Re-observe if new tab content containers are added dynamically
-    var bodyObserver = new MutationObserver(function() { observeFavoritesTabContent(); });
+    // (rAF-debounced: the subtree callback fires on every DOM change)
+    var _contentRaf = 0;
+    var bodyObserver = new MutationObserver(function() {
+        if (_contentRaf) return;
+        _contentRaf = requestAnimationFrame(function () { _contentRaf = 0; observeFavoritesTabContent(); });
+    });
     bodyObserver.observe(document.body, { childList: true, subtree: true });
 });
 })();
@@ -671,12 +681,28 @@ document.addEventListener('DOMContentLoaded', function () {
 
     /* ── 3D Card Tilt (Feature 3) ─────────────────────────────────── */
     var TILT_MAX = 3; // degrees
+    /* Live query (not cached): the OS preference can change while the page is open. */
+    function reducedMotion() {
+        try { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); }
+        catch (e) { return false; }
+    }
 
     function applyTilt(card) {
         if (card._dzTiltAttached) return;
         card._dzTiltAttached = true;
         card.classList.add('dz-tilt-enabled');
         card.addEventListener('mousemove', function (e) {
+            if (reducedMotion()) { if (card.style.transform) card.style.transform = ''; return; }
+            /* Over the options chips / buttons / sliders the card holds flat at the
+               hover lift.  Rotating the card under a pointer that is sitting on a
+               ~20px chip moves the chip out from under it (hover flicker on its
+               1px border) and re-rasterises the protruding options row at a new
+               sub-pixel offset on every mousemove (hairline seams). */
+            var t = e.target;
+            if (t && t.closest && t.closest('td.options, .btn, .btnsmall, .btnsmall-sel, .btnstyle, .btnstyle3, .ui-slider, .ui-selectmenu-button, select, input')) {
+                card.style.transform = 'translateY(-1px)';
+                return;
+            }
             var rect = card.getBoundingClientRect();
             var cx = rect.left + rect.width / 2;
             var cy = rect.top + rect.height / 2;
@@ -1444,13 +1470,36 @@ document.addEventListener('DOMContentLoaded', function () {
         }
     }
 
-    /* Run on load and watch for the update page appearing */
+    /* Run on load and watch for the update page appearing.  The body-subtree
+       observer only runs while the page can still be rendering (a few
+       seconds after load / a route change) and is disconnected as soon as
+       the page is enhanced, instead of watching every DOM change forever. */
+    var obs = null, obsRaf = 0, obsStop = 0;
+    function disarm() {
+        if (obs) obs.disconnect();
+        clearTimeout(obsStop);
+        obsStop = 0;
+    }
+    function arm() {
+        if (enhanced || !window.MutationObserver || !document.body) return;
+        if (!obs) {
+            obs = new MutationObserver(function () {
+                if (obsRaf) return;
+                obsRaf = requestAnimationFrame(function () {
+                    obsRaf = 0;
+                    if (!enhanced) enhanceUpdatePage();
+                    if (enhanced) disarm();
+                });
+            });
+        }
+        obs.disconnect();
+        obs.observe(document.body, { childList: true, subtree: true });
+        clearTimeout(obsStop);
+        obsStop = setTimeout(disarm, 8000);
+    }
     function init() {
         enhanceUpdatePage();
-        var obs = new MutationObserver(function () {
-            if (!enhanced) enhanceUpdatePage();
-        });
-        obs.observe(document.body, { childList: true, subtree: true });
+        if (!enhanced) arm();
     }
 
     if (document.readyState === 'loading') {
@@ -1460,7 +1509,9 @@ document.addEventListener('DOMContentLoaded', function () {
     }
     window.addEventListener('hashchange', function () {
         enhanced = false;
-        setTimeout(enhanceUpdatePage, 300);
+        disarm();
+        arm();
+        setTimeout(function () { enhanceUpdatePage(); if (enhanced) disarm(); }, 300);
     });
 })();
 
