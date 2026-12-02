@@ -197,6 +197,14 @@ function baseline(label, count, base, hint) {
 baseline('literal border-radius px declarations outside variables.css', radiusCount, RADIUS_BASELINE, 'use var(--dz-r-xs|sm|md|lg|xl|pill)');
 baseline('literal font-size lengths outside variables.css', fontCount, FONT_BASELINE, 'use var(--dz-fs-xs|sm|md|lg|xl)');
 
+/* Navbar dropdowns are position:fixed with top:100%; they only land under
+   their toggle while each top-level li is a containing block (transform). */
+checks++;
+var layoutCss = fs.readFileSync(path.join(CSS_DIR, 'layout.css'), 'utf8').replace(/\r/g, '');
+if (!/\.navbar \.nav > li\s*\{[^}]*transform:\s*translateY\(0\)/.test(layoutCss)) {
+    fail('layout.css: ".navbar .nav > li" needs transform: translateY(0) (containing block for the fixed dropdown menus)');
+}
+
 if (failures.length) {
     failures.forEach(function (m) { console.error('FAIL ' + m); });
     console.error(failures.length + ' lint failure(s)');

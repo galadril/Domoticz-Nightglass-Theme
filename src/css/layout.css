@@ -616,6 +616,16 @@ i.dz-fa-nav {
 
 /* ── Dropdown menus ───────────────────────────────────────── */
 
+/* The dropdown menu is position:fixed with Bootstrap's top:100%/left:0.
+   It only lands under its toggle because a transformed ancestor is the
+   containing block for fixed descendants.  The old entrance animation
+   (fill-mode both) left transform:translateY(0) on each top-level li and
+   did that implicitly; without it top:100% resolves against the viewport
+   and every menu opens off-screen.  Keep this identity transform. */
+.navbar .nav > li {
+    transform: translateY(0);
+}
+
 .navbar .nav .dropdown-menu {
     background: var(--dz-surface) !important;
     border: 1px solid var(--dz-surface-3) !important;
