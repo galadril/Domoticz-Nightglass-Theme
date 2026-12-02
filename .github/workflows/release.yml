@@ -7,9 +7,23 @@ on:
 permissions:
   contents: write
 
+# Two pushes to main in quick succession must not race for the same tag or
+# push the version-bump commit over each other: run them one after the other.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
+  # Syntax check, tests and preset files (see ci.yml). Nothing is committed,
+  # tagged or published unless this passes.
+  validate:
+    name: Validate
+    if: github.repository == 'galadril/Domoticz-Nightglass-Theme'
+    uses: ./.github/workflows/ci.yml
+
   release:
     name: Tag & publish release
+    needs: validate
     # Upstream only. A fork that pushes to its own main would otherwise cut
     # tags and publish releases under its own name — and fail noisily where
     # it lacks the push rights this job needs. github.repository is the
@@ -59,24 +73,39 @@ jobs:
           esac
           echo "next=v${MAJOR}.${MINOR}.${PATCH}" >> "$GITHUB_OUTPUT"
 
-      # ── 4. Stamp THEME_VERSION in custom.js ──────────────────────────────
-      #   Keeps the cache-busting query string on src/js/*.js in step with
-      #   the release tag, so a browser that cached the theme before this
-      #   release fetches fresh files instead of running stale code.
-      - name: Update THEME_VERSION
+      # ── 4. Stamp the version ─────────────────────────────────────────────
+      #   Keeps the cache-busting query strings in step with the release tag,
+      #   so a browser that cached the theme before this release fetches fresh
+      #   files instead of running stale code:
+      #     - custom.js   var THEME_VERSION = '...';   (adds ?v= to src/js/*.js)
+      #     - custom.css  the @import url("src/css/*.css") lines get ?v=
+      #   The three Domoticz imports on top of custom.css are left alone. The
+      #   second sed also replaces a ?v= stamped by an earlier release, and the
+      #   step fails if any src/css import did not end up stamped.
+      - name: Update THEME_VERSION and stamp CSS imports
         run: |
           NEXT="${{ steps.version.outputs.next }}"
           VERSION="${NEXT#v}"
           sed -i "s/var THEME_VERSION = '.*';/var THEME_VERSION = '${VERSION}';/" custom.js
           grep "THEME_VERSION" custom.js
+          grep -q "var THEME_VERSION = '${VERSION}';" custom.js
+
+          sed -i -E "s#^(@import url\(\"src/css/[A-Za-z0-9_-]+\.css)(\?v=[^\"]*)?\"\);#\1?v=${VERSION}\");#" custom.css
+          IMPORTS=$(grep -cE '^@import url\("src/css/' custom.css)
+          STAMPED=$(grep -cE "^@import url\(\"src/css/[A-Za-z0-9_-]+\.css\?v=${VERSION}\"\);" custom.css)
+          echo "src/css imports: ${IMPORTS}, stamped: ${STAMPED}"
+          if [ "${IMPORTS}" -eq 0 ] || [ "${IMPORTS}" -ne "${STAMPED}" ]; then
+            echo "::error::custom.css: stamped ${STAMPED} of ${IMPORTS} src/css imports"
+            exit 1
+          fi
 
       # ── 5. Commit the version bump, then push the new tag ────────────────
       - name: Commit & push
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          if ! git diff --quiet -- custom.js; then
-            git add custom.js
+          if ! git diff --quiet -- custom.js custom.css; then
+            git add custom.js custom.css
             git commit -m "chore: bump THEME_VERSION to ${{ steps.version.outputs.next }}"
             git push origin HEAD:main
           fi
@@ -84,14 +113,26 @@ jobs:
           git push origin "${{ steps.version.outputs.next }}"
 
       # ── 6. Publish GitHub release with auto-generated notes ──────────────
-      #   Bundles the theme into a zip so users can install by extracting
-      #   the folder into www/styles/nightglass/. Includes README for
-      #   installation instructions.
+      #   The zip has a single top-level nightglass/ folder, so extracting it
+      #   inside www/styles/ gives www/styles/nightglass/. It carries what the
+      #   theme loads at run time (custom.css/js, src/, themes/, images/) plus
+      #   README and LICENSE when present; tests and docs stay out.
       - name: Bundle theme zip
         run: |
-          zip -r "nightglass-${{ steps.version.outputs.next }}.zip" \
-            custom.css custom.js src/ README.md \
-            --exclude "*.DS_Store" "*.gitkeep"
+          ZIP="nightglass-${{ steps.version.outputs.next }}.zip"
+          STAGE="$(mktemp -d)"
+          mkdir "$STAGE/nightglass"
+          cp custom.css custom.js README.md "$STAGE/nightglass/"
+          cp -r src themes images "$STAGE/nightglass/"
+          for f in LICENSE LICENSE.md LICENSE.txt; do
+            if [ -f "$f" ]; then cp "$f" "$STAGE/nightglass/"; fi
+          done
+          (cd "$STAGE" && zip -r "$GITHUB_WORKSPACE/$ZIP" nightglass -x "*.DS_Store" "*.gitkeep")
+          unzip -l "$ZIP" | grep -q " nightglass/custom.css$"
+          unzip -l "$ZIP" | grep -q " nightglass/custom.js$"
+          unzip -l "$ZIP" | grep -q " nightglass/themes/nightglass.json$"
+          unzip -l "$ZIP" | grep -q " nightglass/images/ic_launcher.png$"
+          unzip -l "$ZIP" | grep -q " nightglass/src/js/core.js$"
 
       - name: Create GitHub release
         env:

@@ -16,7 +16,7 @@ A clean, modern dark theme for Domoticz dashboards with powerful keyboard shortc
 - **Import/Export Settings** - Save and share your custom themes as JSON files
 - **Cloud Sync** - Settings automatically sync across all your browsers via Domoticz database
 - **Professional Typography** - Clean text hierarchy with primary, secondary, and muted levels
-- **Smooth Gradients & Shadows** - Subtle depth without glow/glassmorphism effects
+- **Flat Layered Surfaces** - Solid panels, solid scrims and modest shadows: no blur, gradients or glow
 
 ### ⚡ Smart Features
 - **Font Awesome Icon System** - Automatic PNG-to-FontAwesome 7 icon replacement with intelligent fallbacks
@@ -26,7 +26,7 @@ A clean, modern dark theme for Domoticz dashboards with powerful keyboard shortc
 - **Device Search** - Quick `/` search with fuzzy filtering and keyboard navigation
 - **Keyboard Navigation** - Press `1-9` to jump between Dashboard, Switches, Scenes, Temp, Weather, Utility, Cameras, Log, Setup
 - **Live Timestamps** - Auto-formatted "today 3:45pm" / "Jan 15, 2:30pm" timestamps that update in real-time
-- **Enhanced Cards** - Big text mode, moon phase display, tilt/temp indicators, glow/flash effects for state changes
+- **Enhanced Cards** - Big text mode, moon phase display, tilt/temp indicators, tinted icon cell with an inset ring and flash effects for state changes
 - **Attention Center** - Press `A` for one panel of low batteries, offline devices and timers to check, with snooze
 - **Modern UI** - Redesigned modals, popups, and toast notifications
 - **Ace Editor Theming** - Themed code editor with persistent theme selection
@@ -202,6 +202,23 @@ sudo systemctl restart domoticz
     
 
 > The Nightglass theme overrides the Default theme — no separate theme selection needed.
+
+---
+
+## 📦 Install from release zip
+
+Every release on the [Releases page](https://github.com/galadril/Domoticz-Nightglass-Theme/releases) ships a `nightglass-vX.Y.Z.zip`. It contains one top-level `nightglass/` folder, so extract it **inside** Domoticz's `www/styles/` directory:
+
+```bash
+cd <domoticz_dir>/www/styles/
+unzip /path/to/nightglass-vX.Y.Z.zip     # creates www/styles/nightglass/
+```
+
+Then select **Nightglass** under **Setup → Settings → Interface**, as in step 4 above. To update, extract the newer zip over the same folder.
+
+The zip holds `custom.css`, `custom.js`, `src/`, `themes/`, `images/`, the README and the LICENSE (when the repository has one).
+
+**Browser caching.** The release stamps its version onto everything the theme loads itself (`src/js/*.js` and the `src/css/*` imports), so a browser fetches fresh files after an update. `custom.css` and `custom.js` themselves are requested by Domoticz, not by the theme, so the theme cannot cache-bust those two: after updating, hard-refresh once (Ctrl+F5) if you still see the old look.
 
 ---
 

@@ -1,0 +1,64 @@
+name: CI
+
+# Pushes to every branch except main run these checks (release.yml covers main
+# and calls this workflow as its first job). Pull requests only run them when
+# targeting main: a same-repo PR into another branch is already covered by the
+# push run, so this avoids running everything twice.
+on:
+  push:
+    branches-ignore: [main]
+  pull_request:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Syntax check (node --check)
+        run: |
+          node --check custom.js
+          for f in src/js/*.js; do
+            node --check "$f"
+          done
+
+      - name: Unit tests
+        run: |
+          for t in tests/*.test.js; do
+            echo "== $t"
+            node "$t"
+          done
+
+      - name: Preset files exist
+        run: |
+          node -e '
+            var fs = require("fs");
+            var src = fs.readFileSync("src/js/search.js", "utf8");
+            var m = /var PRESET_FILES = \[([\s\S]*?)\];/.exec(src);
+            if (!m) { console.error("PRESET_FILES not found in search.js"); process.exit(1); }
+            var names = m[1].match(/\x27[^\x27]+\x27/g).map(function (s) { return s.slice(1, -1); });
+            var missing = names.filter(function (n) { return !fs.existsSync("themes/" + n + ".json"); });
+            console.log(names.length + " presets listed");
+            if (!names.length || missing.length) { console.error("Missing themes/*.json: " + missing.join(", ")); process.exit(1); }
+          '
+
+      - name: CSS imports resolve
+        run: |
+          # Every @import of src/css/* in custom.css must exist, and every
+          # src/css/*.css file must be imported (otherwise it ships dead).
+          imported=$(grep -oE '^@import url\("src/css/[A-Za-z0-9_-]+\.css' custom.css | sed -E 's/.*"//' | sort)
+          present=$(ls src/css/*.css | sort)
+          echo "$imported" | while read -r f; do
+            [ -f "$f" ] || { echo "custom.css imports missing file: $f"; exit 1; }
+          done
+          diff <(echo "$imported") <(echo "$present") || { echo "src/css files and custom.css imports differ"; exit 1; }
