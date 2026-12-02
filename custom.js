@@ -18,10 +18,8 @@
        keep running the stale code (e.g. an old settings/tour bug) until
        a hard refresh. Bump this on every release so returning browsers
        fetch fresh copies automatically instead of needing a hard reload.
-       The release workflow rewrites this line on every release (do not
-       change its format: `var THEME_VERSION = '...';`), and stamps the same
-       version onto the src/css imports in custom.css. */
-    var THEME_VERSION = '0.12.0';
+       Keep in sync with the version noted in README.md. */
+    var THEME_VERSION = '0.14.2';
 
     /* Resolve base URL from the executing script tag so module paths
        work whether served by Domoticz (styles/default/), the demo, or
