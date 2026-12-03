@@ -115,3 +115,74 @@ h.m.setEnabled(false);
 assert.strictEqual(h.m.view().visible, false, 'disabling hides it');
 
 console.log('connection tests passed');
+
+/* ── WebSocket wrapper, with a fake native WebSocket and a minimal document ── */
+(function () {
+    var created = [];
+    var throwOnAdd = false;
+    function FakeWS(url, protocols) {
+        this.url = url;
+        this.args = Array.prototype.slice.call(arguments);
+        this.listeners = {};
+        created.push(this);
+    }
+    FakeWS.CONNECTING = 0; FakeWS.OPEN = 1; FakeWS.CLOSING = 2; FakeWS.CLOSED = 3;
+    FakeWS.prototype.addEventListener = function (type, fn) {
+        if (throwOnAdd) throw new Error('addEventListener failed');
+        (this.listeners[type] = this.listeners[type] || []).push(fn);
+    };
+    var NativeWS = FakeWS;
+    var timers = [];
+    var w = {
+        WebSocket: NativeWS,
+        addEventListener: function () {},
+        getComputedStyle: function () { return { position: 'static' }; }
+    };
+    var doc = {
+        documentElement: {}, body: null, hidden: false,
+        addEventListener: function () {},
+        querySelector: function () { return null; }
+    };
+    var c = vm.createContext({
+        window: w, document: doc, navigator: { onLine: true },
+        setTimeout: function (fn, ms) { timers.push({ fn: fn, ms: ms }); return timers.length; },
+        clearTimeout: function () {}
+    });
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'src', 'js', 'connection-banner.js'), 'utf8'), c);
+    var W = w.WebSocket;
+    assert.notStrictEqual(W, NativeWS, 'WebSocket is wrapped');
+
+    ['CONNECTING', 'OPEN', 'CLOSING', 'CLOSED'].forEach(function (k, i) {
+        assert.strictEqual(W[k], i, 'constant ' + k + ' preserved');
+    });
+    var a = new W('ws://h/json');
+    assert.ok(a instanceof NativeWS, 'instance is a native WebSocket');
+    assert.ok(a instanceof W, 'instance is a wrapper instance');
+
+    var b = new W('ws://h/json', ['p1', 'p2']);
+    assert.deepStrictEqual(b.args, ['ws://h/json', ['p1', 'p2']], 'url and protocols passed through');
+    var cc = new W('ws://h/json');
+    assert.strictEqual(cc.args.length, 1, 'no protocols argument invented');
+
+    created.length = 0;
+    ['ws://h/json', 'wss://h/dz/json', 'ws://h/json?x=1', 'ws://h/json/'].forEach(function (u) {
+        var s = new W(u);
+        assert.ok(s.listeners.open && s.listeners.close && s.listeners.error, 'tracked: ' + u);
+    });
+    ['ws://h/other', 'ws://h/jsonx', 'ws://h/x/json/y', 'ws://h/'].forEach(function (u) {
+        var s = new W(u);
+        assert.deepStrictEqual(Object.keys(s.listeners), [], 'ignored: ' + u);
+    });
+
+    throwOnAdd = true;
+    var t;
+    assert.doesNotThrow(function () { t = new W('ws://h/json'); }, 'wrapper survives addEventListener throwing');
+    assert.ok(t instanceof NativeWS, 'socket still returned when tracking fails');
+    throwOnAdd = false;
+
+    /* a tracked socket closing without ever opening arms the banner timer */
+    var before = timers.length;
+    var d = new W('ws://h/json');
+    d.listeners.close[0]();
+    assert.ok(timers.length > before, 'close of a tracked socket reaches the monitor');
+})();
