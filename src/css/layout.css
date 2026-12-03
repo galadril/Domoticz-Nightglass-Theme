@@ -67,7 +67,7 @@
     }
 
     .brand:hover h1 {
-        color: var(--dz-accent) !important;
+        color: var(--dz-accent-text) !important;
     }
 
     .brand h1 {
@@ -547,7 +547,7 @@ i.dz-fa-nav {
 
 .navbar .nav .current_page_item > a,
 .navbar .nav .current_page_item > a:hover {
-    color: var(--dz-accent) !important;
+    color: var(--dz-accent-text) !important;
     background: transparent !important;
     border: none !important;
     border-bottom: none !important;
@@ -754,7 +754,7 @@ i.dz-fa-nav {
     .navbar .nav .dropdown-menu li:has(> a > i.fa-rotate-right) > a:hover,
     .navbar .nav .dropdown-menu li:has(> a > i.fa-right-from-bracket) > a:hover {
         background: rgba(var(--dz-danger-rgb), 0.08) !important;
-        color: var(--dz-danger) !important;
+        color: var(--dz-danger-text) !important;
         border-left-color: var(--dz-danger) !important;
     }
 
@@ -915,7 +915,7 @@ i.dz-fa-nav {
 #tbLinks a.btn:hover {
     background: rgba(var(--dz-accent-rgb), 0.1) !important;
     border-color: var(--dz-accent) !important;
-    color: var(--dz-accent) !important;
+    color: var(--dz-accent-text) !important;
 }
 
 /* The actual search input is kept as an invisible overlay (see command palette section) */

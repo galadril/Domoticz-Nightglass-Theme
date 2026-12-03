@@ -244,7 +244,7 @@ table tbody tr.even.row_selected td {
     .dataTables_paginate .paginate_button:hover {
         background: rgba(var(--dz-accent-rgb), 0.1) !important;
         border-color: rgba(var(--dz-accent-rgb), 0.3) !important;
-        color: var(--dz-accent) !important;
+        color: var(--dz-accent-text) !important;
         box-shadow: none !important;
     }
 
@@ -498,7 +498,7 @@ body.dz-light .log-level-error {
 }
 
 body.dz-light .log-show-older {
-    color: var(--dz-accent) !important;
+    color: var(--dz-accent-text) !important;
     background: var(--dz-surface-2);
 }
 
@@ -531,7 +531,7 @@ body.dz-light .log-search-count {
 body.dz-light .log-scroll-indicator {
     background: var(--dz-surface) !important;
     border: 1px solid var(--dz-border) !important;
-    color: var(--dz-accent) !important;
+    color: var(--dz-accent-text) !important;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
 }
 

@@ -595,13 +595,13 @@
 .ng-action-btn:disabled {
     cursor: default;
     border-color: var(--dz-success);
-    color: var(--dz-success);
+    color: var(--dz-success-text);
 }
 
 .ng-action-btn:disabled:hover {
     background: var(--dz-surface-2);
     border-color: var(--dz-success);
-    color: var(--dz-success);
+    color: var(--dz-success-text);
 }
 
 .ng-export-btn i,
@@ -651,7 +651,7 @@
     border: 1px solid var(--dz-danger);
     border-radius: var(--dz-r-md);
     background: transparent;
-    color: var(--dz-danger);
+    color: var(--dz-danger-text);
     cursor: pointer;
     transition: background 0.2s, color 0.2s, opacity 0.2s;
 }
@@ -1009,7 +1009,7 @@
 }
 
     .ng-presets-toggle:hover {
-        color: var(--dz-accent);
+        color: var(--dz-accent-text);
     }
 
 .ng-presets-toggle-left {
@@ -1305,7 +1305,7 @@
     .ng-save-preset-btn:hover {
         border-color: var(--dz-accent);
         border-style: solid;
-        color: var(--dz-accent);
+        color: var(--dz-accent-text);
     }
 
 
@@ -2106,7 +2106,7 @@ body.dz-light .ng-ov-mark-dot {
     text-transform: uppercase;
     letter-spacing: 0.05em;
     background: rgba(var(--dz-accent-rgb), 0.14);
-    color: var(--dz-accent);
+    color: var(--dz-accent-text);
     border-radius: var(--dz-r-xs);
     vertical-align: middle;
 }
@@ -2280,7 +2280,7 @@ body.dz-light .ng-toast {
 }
 .ng-is-rail-item--active {
     background: rgba(var(--dz-accent-rgb), 0.14) !important;
-    color: var(--dz-accent) !important;
+    color: var(--dz-accent-text) !important;
 }
     .ng-is-rail-item--active i { color: var(--dz-accent); }
 
@@ -2357,7 +2357,7 @@ body.dz-light .ng-toast {
     color: var(--dz-text-muted);
     line-height: 1.5;
 }
-    .ng-is-note a { color: var(--dz-accent); }
+    .ng-is-note a { color: var(--dz-accent-text); }
     .ng-is-note code {
         background: var(--dz-surface-2);
         border-radius: var(--dz-r-xs);
@@ -2582,7 +2582,7 @@ body.dz-light .ng-toast {
     margin-top: 6px;
     padding-left: 48px;            /* clears the 38px preview swatch + gap */
     font-size: var(--dz-fs-xs);
-    color: var(--dz-danger);
+    color: var(--dz-danger-text);
 }
     .ng-is-manual-msg:empty { display: none; }
 
@@ -2741,7 +2741,7 @@ body.dz-light .ng-toast {
     .ng-ov-picker-change:hover {
         background: rgba(var(--dz-accent-rgb), 0.12);
         border-color: var(--dz-accent);
-        color: var(--dz-accent);
+        color: var(--dz-accent-text);
     }
 
 /* Animation state, shown next to the launcher so the editor says what is
@@ -2754,7 +2754,7 @@ body.dz-light .ng-toast {
     padding: 3px 9px;
     border-radius: var(--dz-r-xl);
     background: rgba(var(--dz-accent-rgb), 0.12);
-    color: var(--dz-accent);
+    color: var(--dz-accent-text);
     font-size: var(--dz-fs-xs);
     font-weight: 600;
 }

@@ -779,15 +779,15 @@ wind-speed-frequency-chart {
 }
 
 .zoom-button-active {
-    color: var(--dz-success);
+    color: var(--dz-success-text);
 }
 
 .zoom-button-active-blue {
-    color: var(--dz-accent);
+    color: var(--dz-accent-text);
 }
 
 .zoom-button-active-orange {
-    color: var(--dz-warning);
+    color: var(--dz-warning-text);
 }
 
 
@@ -856,7 +856,7 @@ wind-speed-frequency-chart {
 .accordion > li > a.active {
     background: rgba(var(--dz-accent-rgb), 0.18);
     background-image: none;
-    color: var(--dz-accent);
+    color: var(--dz-accent-text);
     text-shadow: none;
 }
 
@@ -1068,7 +1068,7 @@ body.ng-mobile-dashboard #tbFiltSearch.ng-hide {
     }
 
         #copyright a:hover {
-            color: var(--dz-accent);
+            color: var(--dz-accent-text);
         }
 
 #divprogress {
@@ -1109,7 +1109,7 @@ body.ng-mobile-dashboard #tbFiltSearch.ng-hide {
 }
 
 .zwave_no_info {
-    color: var(--dz-danger);
+    color: var(--dz-danger-text);
 }
 
 .zwave_help {
@@ -1121,7 +1121,7 @@ body.ng-mobile-dashboard #tbFiltSearch.ng-hide {
 }
 
 .warning-text {
-    color: var(--dz-warning);
+    color: var(--dz-warning-text);
 }
 
 #room,
@@ -1744,7 +1744,7 @@ body.dz-light .dd-page {
     font-size: var(--dz-fs-xs);
     text-transform: uppercase;
     letter-spacing: 0.08em;
-    color: var(--dz-accent);
+    color: var(--dz-accent-text);
     font-weight: 600;
     padding: 6px 12px 4px;
 }
@@ -1802,7 +1802,7 @@ body.dz-light .dd-page {
     margin: 4px 0;
 }
 
-.dd-ctx-item--danger { color: var(--dz-danger); }
+.dd-ctx-item--danger { color: var(--dz-danger-text); }
 .dd-ctx-item--danger i { color: var(--dz-danger); }
 .dd-ctx-item--danger:hover { background: rgba(var(--dz-danger-rgb), 0.1); }
 

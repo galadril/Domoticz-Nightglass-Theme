@@ -1036,7 +1036,7 @@ body table[id^="itemtable"] tr td.options {
     /* Active / "has items" variant (e.g. Timers active, Notifications set) */
     body table[id^="itemtable"] tr td.options .btnsmall-sel {
         background: rgba(var(--dz-accent-rgb), 0.15) !important;
-        color: var(--dz-accent) !important;
+        color: var(--dz-accent-text) !important;
         border-color: rgba(var(--dz-accent-rgb), 0.4) !important;
     }
 
