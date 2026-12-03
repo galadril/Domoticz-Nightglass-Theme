@@ -122,6 +122,23 @@ body table#itemtablesmalltrippleicon tbody tr {
     height: auto !important;
 }
 
+/* Blinds / multi-icon cards: keep the tile as tall as its neighbours (the
+   compact tables used to leave it shorter), and when a slider is present
+   reserve room under it so the slider never reaches the timestamp, which is
+   laid out in the card's bottom padding (#179). */
+div.item.itemBlock:has(table#itemtabledoubleicon, table#itemtabletrippleicon,
+                       table#itemtablesmalldoubleicon, table#itemtablesmalltrippleicon) {
+    min-height: 120px;
+}
+
+div.item.itemBlock:has(table[id^="itemtable"] .dimslider) {
+    padding-bottom: calc(19px + var(--dz-sp-3));
+}
+
+body table[id^="itemtable"] tr td.input {
+    margin-bottom: var(--dz-sp-1);
+}
+
 
 /* ── 6b. Name chip (td:first-child / td#name) ────────────────── */
 
