@@ -381,6 +381,38 @@
     display: none !important;
 }
 
+/* Compact tile surface and corners (#301). The tile is the normal card surface
+   with the full widget radius on every corner; anything inside it stays
+   transparent so no layer (table, row, inner wrapper) paints its own fill. */
+.dd-dz-compact {
+    background: var(--dz-surface) !important;
+    border-radius: var(--dz-widget-border-radius, var(--dz-r-lg)) !important;
+    overflow: hidden;
+}
+
+.dd-dz-compact .dd-dz-inner,
+.dd-dz-compact .dd-dz-inner table,
+.dd-dz-compact .dd-dz-inner tbody,
+.dd-dz-compact .dd-dz-inner tr {
+    background: transparent !important;
+}
+
+/* The name chip keeps its tint but only over its own text: it must not grow to
+   fill the tile (the #id inside :is() lifts specificity over the card rules in
+   cards.css section 6b). */
+.dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr td:first-child {
+    display: inline-block !important;
+    position: static !important;
+    float: none !important;
+    flex: 0 0 auto !important;
+    align-self: flex-start !important;
+    width: auto !important;
+    max-width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
+    box-sizing: border-box;
+}
+
 /* Edit mode: solid ring instead of dashed outline */
 .dd-page.edit-mode .dd-grid .grid-stack-item-content {
     outline: none !important;
@@ -957,8 +989,18 @@ body.ng-mobile-dashboard #tbFiltSearch.ng-hide {
 .dashboardMobile .mobileitem .dimslider,
 .dashboardMobile .mobileitem .dimslidernorm,
 .dashboardMobile .mobileitem .dimslidersmall {
-   /* width: calc(100% - 24px) !important;*/ 
-    min-width: 80px;
+    /* The inline px width from fixMobileSliderWidths() is measured once; in
+       Firefox the cell can end up narrower (table auto layout honours min-width
+       as the cell's minimum), so the track left its container. Cap it to the
+       cell and let the minimum shrink with it. */
+    min-width: min(80px, 100%);
+    max-width: 100% !important;
+    box-sizing: border-box;
+}
+
+.dashboardMobile .mobileitem td:has(> .dimslider, > .dimslidernorm, > .dimslidersmall) {
+    min-width: 0;
+    max-width: 100%;
     box-sizing: border-box;
 }
 

@@ -661,6 +661,18 @@
             'padding:0'
         ].join(';');
 
+        /* Wind arrows turn to the bearing on a plan too (#293).  The href
+           carries the compass letters (WindNW.png); floorplan markup has no
+           scope to read the device's degrees from, and Domoticz swaps the
+           <image> on every update, so this runs again with the new letters. */
+        if (resolved.type === 'wind') {
+            var svgRot = windRotationFromStr(resolved.dir);
+            if (svgRot !== null) {
+                iEl.style.transform = 'rotate(' + svgRot + 'deg)';
+                iEl.style.transformOrigin = '50% 50%';
+            }
+        }
+
         fo.appendChild(iEl);
         iconMap.set(el, fo);
 

@@ -122,6 +122,23 @@ body table#itemtablesmalltrippleicon tbody tr {
     height: auto !important;
 }
 
+/* Blinds / multi-icon cards: keep the tile as tall as its neighbours (the
+   compact tables used to leave it shorter), and when a slider is present
+   reserve room under it so the slider never reaches the timestamp, which is
+   laid out in the card's bottom padding (#179). */
+div.item.itemBlock:has(table#itemtabledoubleicon, table#itemtabletrippleicon,
+                       table#itemtablesmalldoubleicon, table#itemtablesmalltrippleicon) {
+    min-height: 120px;
+}
+
+div.item.itemBlock:has(table[id^="itemtable"] .dimslider) {
+    padding-bottom: calc(19px + var(--dz-sp-3));
+}
+
+body table[id^="itemtable"] tr td.input {
+    margin-bottom: var(--dz-sp-1);
+}
+
 
 /* ── 6b. Name chip (td:first-child / td#name) ────────────────── */
 
@@ -1124,7 +1141,21 @@ body table#itemtablenostatus tr td.options {
     -webkit-line-clamp: 2;
     line-clamp: 2;
     overflow: hidden;
+    overflow-wrap: anywhere;
     word-break: break-word;
+    box-sizing: border-box;
+    width: auto !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+}
+
+/* Keep the widget body from growing a horizontal scrollbar around a long value:
+   the cell wraps (above), and the body clips any remaining overflow sideways. */
+.grid-stack-item-content .dd-widget-body:has(td#bigtext.dz-bigtext-long),
+.grid-stack-item-content .dd-widget-body:has(td#bigtext.dz-bigtext-long) table[id^="itemtable"] {
+    overflow-x: hidden;
+    min-width: 0;
+    max-width: 100%;
 }
 
 /* ── 6n. Alert device cards (.dz-alert-device) ─────────────────── */

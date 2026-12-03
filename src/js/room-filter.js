@@ -413,6 +413,15 @@
     function getDeviceTypeLabel(device) {
         if (!device) return null;
 
+        /* Counter-style meters first: Domoticz reports them with a SwitchType
+           (Energy / Gas / Water / Counter Incremental), which would otherwise
+           win below and split the group into several pills while sibling
+           meters without a SwitchType landed in 'Counter'. */
+        var mType = (device.Type || '').trim();
+        var mSub  = (device.SubType || '').trim();
+        if (mType === 'RFXMeter' || mType === 'Managed Counter' ||
+            mSub.indexOf('Counter') !== -1) return 'Counter';
+
         /* Switch/light devices — use SwitchType for fine-grained grouping */
         if (device.SwitchType) {
             var st = device.SwitchType;
@@ -457,12 +466,6 @@
         if (type === 'Weight')           return 'Weight';
         if (type === 'Current')          return 'Current';
         if (type === 'Current/Energy')   return 'Energy';
-        /* Counter-style meters (RFXMeter, Managed Counter, Counter Incremental...)
-           would otherwise each fall through to their own raw SubType and show up
-           as several separate single-device pills instead of one 'Counter' group. */
-        if (type === 'RFXMeter' || type === 'Managed Counter' ||
-            subtype.indexOf('Counter') !== -1) return 'Counter';
-
         /* Generic sub-types */
         var subtypeMap = {
             'Percentage': 'Percentage',
@@ -513,7 +516,13 @@
     }
 
     function getFilterableDevices() {
-        return isOnMobileDashboardView() ? getPageDevices() : getRouteDevices();
+        /* Utility: the route heuristic misses several device kinds that the page
+           does render (Pressure, Sound Level, Custom Sensor, ...), so pill counts
+           would disagree with the cards the filter shows. Use the rendered cards. */
+        if (isOnMobileDashboardView() || currentHashPath().toLowerCase() === 'utility') {
+            return getPageDevices();
+        }
+        return getRouteDevices();
     }
 
     /* ══ Filter section computation ═════════════════════════════════ */
@@ -741,6 +750,15 @@
             summaryEl.textContent = isAnyFilterActive()
                 ? ('Showing ' + visibleCount + ' of ' + totalCount + ' devices')
                 : (totalCount + ' devices');
+            /* Without Dynamic Dashboard Domoticz only loads favourites on the
+               plain Dashboard (#171); say so instead of looking like a bug. */
+            var _favOnly = isOnMobileDashboardView() && !isDynamicDashboardEnabled();
+            if (_favOnly) {
+                summaryEl.textContent += ' \u2014 favourites only. Enable Dynamic Dashboard to filter all devices.';
+                summaryEl.title = 'The Dashboard only loads favourite devices unless Dynamic Dashboard is enabled in Setup > Settings.';
+            } else if (summaryEl.title) {
+                summaryEl.removeAttribute('title');
+            }
         }
 
         syncPills();
@@ -1665,7 +1683,9 @@
             });
 
             $rs.$on('device_update', function () {
-                if (isAnyFilterActive()) setTimeout(applyFilter, 80);
+                setTimeout(function () {
+                    if (isAnyFilterActive()) applyFilter(); else syncPills();
+                }, 80);
             });
 
         }, { name: 'room-filter', immediate: true });
