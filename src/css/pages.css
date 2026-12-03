@@ -2009,7 +2009,7 @@ mark.dz-cmd-mark {
     white-space: nowrap;
 }
 
-.dz-cmd-controls .dz-cmd-sel-opt:hover { border-color: var(--dz-accent-text); color: var(--dz-accent-text); }
+.dz-cmd-controls .dz-cmd-sel-opt:hover { border-color: var(--dz-accent); color: var(--dz-accent-text); }
 
 .dz-cmd-controls .dz-cmd-sel-opt--active {
     background: rgba(var(--dz-accent-rgb), 0.13);
