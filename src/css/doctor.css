@@ -754,7 +754,8 @@ body table[id^="itemtable"] tr .ui-slider .ui-slider-handle:focus-visible,
         position: relative;
     }
 
-    /* ~22px chips: +11px above and below, +4px at the sides */
+    /* ~22px chips: +11px above and below only. Chips sit side by side, so
+       any horizontal extension would overlap the neighbouring chip. */
     body table[id^="itemtable"] tr td.options .btnsmall::after,
     body table[id^="itemtable"] tr td.options .btnsmall-sel::after,
     body table[id^="itemtable"] tr td.options .btnsmall-dis::after,
@@ -766,19 +767,20 @@ body table[id^="itemtable"] tr .ui-slider .ui-slider-handle:focus-visible,
         position: absolute;
         top: -11px;
         bottom: -11px;
-        left: -4px;
-        right: -4px;
+        left: 0;
+        right: 0;
     }
 
-    /* Favourite star (~14-18px glyph) and the chip remove "x" (16px) */
+    /* Favourite star (~14-18px glyph) and the chip remove "x" (16px):
+       vertical-only, so the neighbouring controls keep their own taps */
     body table[id^="itemtable"] tr td.options i.dz-fa-fav::after,
     .ng-rf-chip-remove::after {
         content: "";
         position: absolute;
         top: -14px;
         bottom: -14px;
-        left: -14px;
-        right: -14px;
+        left: 0;
+        right: 0;
     }
 
     /* jQuery UI slider handle: 18px knob, 44px hit area */
