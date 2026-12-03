@@ -1,0 +1,13 @@
+# No package.json: the theme has no build system, so npm is not needed.
+# Only the GitHub Actions used by .github/workflows are kept up to date.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      actions:
+        patterns: ["*"]

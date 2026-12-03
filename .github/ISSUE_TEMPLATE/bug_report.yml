@@ -1,0 +1,51 @@
+name: Bug report
+description: Report a problem with the Nightglass theme.
+title: "[Bug] "
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you expect, and what did you see instead? Steps to reproduce help a lot.
+    validations:
+      required: true
+  - type: input
+    id: domoticz
+    attributes:
+      label: Domoticz version
+      placeholder: "e.g. 2025.2 (Setup > About)"
+    validations:
+      required: true
+  - type: input
+    id: theme
+    attributes:
+      label: Nightglass version
+      description: The THEME_VERSION line at the top of custom.js, or the release you installed.
+      placeholder: "e.g. v0.15.1"
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and OS
+      placeholder: "e.g. Firefox 130 on Android"
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: Page and device affected
+      placeholder: "e.g. Switches page, a dimmer card"
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Mode
+      options: [Dark, Light, Auto, Both]
+    validations:
+      required: true
+  - type: textarea
+    id: shots
+    attributes:
+      label: Screenshots and console output
+      description: Drag in a screenshot. If something is broken, open the browser devtools (F12), copy any red errors from the Console tab and paste them here.
