@@ -750,6 +750,15 @@
             summaryEl.textContent = isAnyFilterActive()
                 ? ('Showing ' + visibleCount + ' of ' + totalCount + ' devices')
                 : (totalCount + ' devices');
+            /* Without Dynamic Dashboard Domoticz only loads favourites on the
+               plain Dashboard (#171); say so instead of looking like a bug. */
+            var _favOnly = isOnMobileDashboardView() && !isDynamicDashboardEnabled();
+            if (_favOnly) {
+                summaryEl.textContent += ' \u2014 favourites only. Enable Dynamic Dashboard to filter all devices.';
+                summaryEl.title = 'The Dashboard only loads favourite devices unless Dynamic Dashboard is enabled in Setup > Settings.';
+            } else if (summaryEl.title) {
+                summaryEl.removeAttribute('title');
+            }
         }
 
         syncPills();
