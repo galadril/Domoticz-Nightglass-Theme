@@ -116,6 +116,25 @@
         _el.style.setProperty('--ng-cb-top', top + 'px');
     }
 
+    /* While the banner is visible, keep --ng-cb-top in step with the fixed
+       navbar (it can wrap or change height without a window resize). */
+    var _ro = null, _roNav = null, _poll = 0;
+    function watchNav(on) {
+        try {
+            if (_ro) { _ro.disconnect(); _ro = null; _roNav = null; }
+            if (_poll) { clearInterval(_poll); _poll = 0; }
+            if (!on) return;
+            var nav = navEl();
+            if (nav && typeof ResizeObserver === 'function') {
+                _ro = new ResizeObserver(function () { placeBanner(); });
+                _ro.observe(nav);
+                _roNav = nav;
+            } else {
+                _poll = setInterval(placeBanner, 500);
+            }
+        } catch (e) { /* the banner just keeps its last position */ }
+    }
+
     function build() {
         if (_el || !document.body) return;
         _el = document.createElement('div');
@@ -137,6 +156,7 @@
     function render(view) {
         if (!view.visible) {
             if (_el) _el.hidden = true;
+            watchNav(false);
             return;
         }
         build();
@@ -151,6 +171,8 @@
             : 'Reconnected. Live updates resumed.';
         _btn.hidden = !lostKind;
         _el.hidden = false;
+        if (!_ro && !_poll) watchNav(true);
+        else if (_ro && _roNav !== navEl()) watchNav(true);
     }
 
     var monitor = createMonitor({
@@ -182,6 +204,8 @@
     var NativeWS = window.WebSocket;
     if (typeof NativeWS === 'function' && !NativeWS._ngConnWrapped) {
         var Wrapped = function (url, protocols) {
+            /* called without new: let the native constructor throw its TypeError */
+            if (!(this instanceof Wrapped)) return NativeWS.apply(this, arguments);
             var ws = arguments.length > 1 ? new NativeWS(url, protocols) : new NativeWS(url);
             try {
                 if (WS_PATH.test(String(url))) {
