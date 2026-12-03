@@ -989,8 +989,18 @@ body.ng-mobile-dashboard #tbFiltSearch.ng-hide {
 .dashboardMobile .mobileitem .dimslider,
 .dashboardMobile .mobileitem .dimslidernorm,
 .dashboardMobile .mobileitem .dimslidersmall {
-   /* width: calc(100% - 24px) !important;*/ 
-    min-width: 80px;
+    /* The inline px width from fixMobileSliderWidths() is measured once; in
+       Firefox the cell can end up narrower (table auto layout honours min-width
+       as the cell's minimum), so the track left its container. Cap it to the
+       cell and let the minimum shrink with it. */
+    min-width: min(80px, 100%);
+    max-width: 100% !important;
+    box-sizing: border-box;
+}
+
+.dashboardMobile .mobileitem td:has(> .dimslider, > .dimslidernorm, > .dimslidersmall) {
+    min-width: 0;
+    max-width: 100%;
     box-sizing: border-box;
 }
 
