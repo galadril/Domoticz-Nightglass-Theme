@@ -6,7 +6,7 @@
 .events-editor {
     background: var(--dz-surface);
     border: 1px solid var(--dz-border);
-    border-radius: 10px;
+    border-radius: var(--dz-r-lg);
     /* overflow must stay visible so dropdown menus can escape the container */
     box-shadow: 0 4px 24px rgba(0, 0, 0, 0.3);
     margin-top: 20px;
@@ -22,7 +22,7 @@
     color: var(--dz-text);
     margin: 0 0 8px 0;
     padding: 12px 12px 0;
-    font-size: 12px;
+    font-size: var(--dz-fs-xs);
     font-weight: 600;
     letter-spacing: 0.08em;
     text-transform: uppercase;
@@ -39,9 +39,9 @@
     background: var(--dz-surface-2) !important;
     color: var(--dz-text) !important;
     border: 1px solid var(--dz-border) !important;
-    border-radius: 6px !important;
+    border-radius: var(--dz-r-sm) !important;
     padding: 4px 8px !important;
-    font-size: 12px !important;
+    font-size: var(--dz-fs-xs) !important;
     transition: border-color 0.15s;
 }
 
@@ -58,7 +58,7 @@
 .events-editor__toolbar-btn {
     background: var(--dz-surface-2) !important;
     border: 1px solid var(--dz-border) !important;
-    border-radius: 5px !important;
+    border-radius: var(--dz-r-sm) !important;
     color: var(--dz-text-muted) !important;
     width: 26px;
     height: 26px;
@@ -85,7 +85,7 @@
 }
 
     .events-editor-tree::-webkit-scrollbar { width: 4px; }
-    .events-editor-tree::-webkit-scrollbar-thumb { background: var(--dz-border); border-radius: 2px; }
+    .events-editor-tree::-webkit-scrollbar-thumb { background: var(--dz-border); border-radius: var(--dz-r-xs); }
     .events-editor-tree::-webkit-scrollbar-track { background: transparent; }
 
 /* ── Folder headers ────────────────────────────────────────────── */
@@ -100,9 +100,9 @@
     align-items: center;
     gap: 6px;
     padding: 5px 8px !important;
-    border-radius: 6px;
+    border-radius: var(--dz-r-sm);
     color: var(--dz-text-soft) !important;
-    font-size: 12px;
+    font-size: var(--dz-fs-xs);
     font-weight: 600;
     letter-spacing: 0.01em;
     transition: background 0.12s, color 0.12s;
@@ -133,8 +133,8 @@
     margin-left: auto;
     background: var(--dz-surface-3) !important;
     color: var(--dz-text-muted) !important;
-    border-radius: 10px;
-    font-size: 12px;
+    border-radius: var(--dz-r-lg);
+    font-size: var(--dz-fs-xs);
     font-weight: 500;
     padding: 1px 6px;
     min-width: 18px;
@@ -160,8 +160,8 @@
     gap: 6px;
     padding: 4px 8px !important;
     padding-left: 10px !important;
-    border-radius: 6px;
-    font-size: 12px;
+    border-radius: var(--dz-r-sm);
+    font-size: var(--dz-fs-xs);
     color: var(--dz-text-soft) !important;
     text-decoration: none !important;
     transition: background 0.12s, color 0.12s;
@@ -209,14 +209,14 @@
         top: 4px;
         bottom: 4px;
         width: 2px;
-        border-radius: 2px;
+        border-radius: var(--dz-r-xs);
         background: var(--dz-accent);
     }
 
     .events-editor-tree-item_active .events-editor-tree-item__file,
     .events-editor-tree-item_active .events-editor-tree-item__file:link {
         background: rgba(var(--dz-accent-rgb), 0.12) !important;
-        color: var(--dz-accent) !important;
+        color: var(--dz-accent-text) !important;
         font-weight: 500;
     }
 
@@ -238,14 +238,14 @@
 /* Selected (multi-select) */
 .events-editor-tree-item_selected {
     background: rgba(var(--dz-accent-rgb), 0.1) !important;
-    border-radius: 6px;
+    border-radius: var(--dz-r-sm);
 }
 
 /* Status labels inside tree items */
 .events-editor-tree-item__file .label-important {
-    font-size: 12px !important;
+    font-size: var(--dz-fs-xs) !important;
     padding: 1px 5px !important;
-    border-radius: 4px !important;
+    border-radius: var(--dz-r-xs) !important;
     background: rgba(var(--dz-accent-rgb), 0.15) !important;
     color: var(--dz-text-muted) !important;
     border: 1px solid var(--dz-border) !important;
@@ -256,11 +256,11 @@
 }
 
 .events-editor-tree-item__file .label-warning {
-    font-size: 12px !important;
+    font-size: var(--dz-fs-xs) !important;
     padding: 1px 5px !important;
-    border-radius: 4px !important;
+    border-radius: var(--dz-r-xs) !important;
     background: rgba(var(--dz-danger-rgb), 0.12) !important;
-    color: var(--dz-danger) !important;
+    color: var(--dz-danger-text) !important;
     border: 1px solid rgba(var(--dz-danger-rgb), 0.3) !important;
     font-weight: 500;
     letter-spacing: 0.03em;
@@ -275,11 +275,11 @@
 /* Drag-over folder highlight */
 .events-editor-folder.drag-over {
     background: rgba(var(--dz-accent-rgb), 0.08) !important;
-    border-radius: 6px;
+    border-radius: var(--dz-r-sm);
 }
 
     .events-editor-folder.drag-over > .events-editor-folder__header {
-        color: var(--dz-accent) !important;
+        color: var(--dz-accent-text) !important;
     }
 
 /* ── Splitter ──────────────────────────────────────────────────── */
@@ -287,7 +287,7 @@
     width: 18px !important;
     margin: 28px 6px 0 !important;
     border: 1px solid var(--dz-border) !important;
-    border-radius: 6px !important;
+    border-radius: var(--dz-r-sm) !important;
     background: var(--dz-surface) !important;
     color: var(--dz-text-faint) !important;
     transition: background 0.15s, color 0.15s, border-color 0.15s;
@@ -325,10 +325,10 @@
     background: transparent !important;
     border: 1px solid transparent !important;
     border-bottom: none !important;
-    border-radius: 6px 6px 0 0 !important;
+    border-radius: var(--dz-r-sm) var(--dz-r-sm) 0 0 !important;
     color: var(--dz-text-muted) !important;
     padding: 5px 10px !important;
-    font-size: 12px;
+    font-size: var(--dz-fs-xs);
     white-space: nowrap;
     transition: background 0.12s, color 0.12s;
     display: inline-flex;
@@ -364,12 +364,12 @@
     background: none !important;
     border: none !important;
     color: transparent !important;
-    font-size: 13px !important;
+    font-size: var(--dz-fs-sm) !important;
     padding: 0 !important;
     margin-left: 2px !important;
     margin-top: 0 !important;
     line-height: 1;
-    border-radius: 3px;
+    border-radius: var(--dz-r-xs);
     width: 16px;
     height: 16px;
     display: inline-flex;
@@ -414,9 +414,9 @@
     background: var(--dz-surface-2) !important;
     color: var(--dz-text) !important;
     border: 1px solid var(--dz-border) !important;
-    border-radius: 6px !important;
+    border-radius: var(--dz-r-sm) !important;
     padding: 4px 10px !important;
-    font-size: 13px !important;
+    font-size: var(--dz-fs-sm) !important;
     font-weight: 500;
     transition: border-color 0.15s;
     min-width: 160px;
@@ -430,7 +430,7 @@
 
 /* Enabled/Disabled toggle */
 .events-editor-file__header .btn-group .btn {
-    font-size: 12px !important;
+    font-size: var(--dz-fs-xs) !important;
     padding: 3px 10px !important;
     border-radius: 0 !important;
     font-weight: 500;
@@ -439,17 +439,17 @@
 }
 
     .events-editor-file__header .btn-group .btn:first-child {
-        border-radius: 6px 0 0 6px !important;
+        border-radius: var(--dz-r-sm) 0 0 var(--dz-r-sm) !important;
     }
 
     .events-editor-file__header .btn-group .btn:last-child {
-        border-radius: 0 6px 6px 0 !important;
+        border-radius: 0 var(--dz-r-sm) var(--dz-r-sm) 0 !important;
     }
 
     /* "Enabled" active state — subtle green tint */
     .events-editor-file__header .btn-group .btn.active:last-child {
         background: rgba(var(--dz-success-rgb), 0.18) !important;
-        color: var(--dz-success) !important;
+        color: var(--dz-success-text) !important;
         border-color: rgba(var(--dz-success-rgb), 0.35) !important;
     }
 
@@ -470,9 +470,9 @@
         background: var(--dz-surface-2) !important;
         border: 1px solid var(--dz-border-b) !important;
         border-right: none !important;
-        border-radius: 6px 0 0 6px !important;
+        border-radius: var(--dz-r-sm) 0 0 var(--dz-r-sm) !important;
         color: var(--dz-text-muted) !important;
-        font-size: 12px !important;
+        font-size: var(--dz-fs-xs) !important;
         padding: 4px 8px !important;
         height: auto !important;
         white-space: nowrap;
@@ -483,9 +483,9 @@
         background: var(--dz-surface-2) !important;
         color: var(--dz-text) !important;
         border: 1px solid var(--dz-border-b) !important;
-        border-radius: 0 6px 6px 0 !important;
+        border-radius: 0 var(--dz-r-sm) var(--dz-r-sm) 0 !important;
         padding: 4px 8px !important;
-        font-size: 12px !important;
+        font-size: var(--dz-fs-xs) !important;
         height: auto !important;
     }
 
@@ -501,15 +501,15 @@
     background: var(--dz-surface-2) !important;
     color: var(--dz-text) !important;
     border: 1px solid var(--dz-border-b) !important;
-    border-radius: 6px !important;
+    border-radius: var(--dz-r-sm) !important;
     padding: 3px 6px !important;
-    font-size: 12px !important;
+    font-size: var(--dz-fs-xs) !important;
     height: auto !important;
 }
 
 .ace-settings__font-size {
     color: var(--dz-text-soft) !important;
-    font-size: 12px;
+    font-size: var(--dz-fs-xs);
     min-width: 18px;
     text-align: center;
 }
@@ -519,9 +519,9 @@
     background: var(--dz-surface-2) !important;
     border: 1px solid var(--dz-border) !important;
     color: var(--dz-text-soft) !important;
-    border-radius: 5px !important;
+    border-radius: var(--dz-r-sm) !important;
     padding: 2px 6px !important;
-    font-size: 12px !important;
+    font-size: var(--dz-fs-xs) !important;
     transition: background 0.12s;
 }
 
@@ -533,36 +533,36 @@
     .ace-settings .btn-xs.active {
         background: rgba(var(--dz-accent-rgb), 0.15) !important;
         border-color: var(--dz-accent) !important;
-        color: var(--dz-accent) !important;
+        color: var(--dz-accent-text) !important;
     }
 
 /* Help link (dzVents docs) */
 .events-editor-file__header .pull-right > a.btn {
-    font-size: 12px !important;
+    font-size: var(--dz-fs-xs) !important;
     padding: 4px 10px !important;
-    border-radius: 6px !important;
+    border-radius: var(--dz-r-sm) !important;
     background: var(--dz-surface-2) !important;
     border-color: var(--dz-border) !important;
     color: var(--dz-text-soft) !important;
 }
 
     .events-editor-file__header .pull-right > a.btn:hover {
-        color: var(--dz-accent) !important;
+        color: var(--dz-accent-text) !important;
         border-color: var(--dz-accent) !important;
     }
 
 /* Save / Delete button group */
 .events-editor-file__header .pull-right .btn-group .btn-primary {
-    font-size: 12px !important;
+    font-size: var(--dz-fs-xs) !important;
     padding: 4px 14px !important;
     font-weight: 600;
-    border-radius: 6px 0 0 6px !important;
+    border-radius: var(--dz-r-sm) 0 0 var(--dz-r-sm) !important;
 }
 
 .events-editor-file__header .pull-right .btn-group .btn-danger {
-    font-size: 12px !important;
+    font-size: var(--dz-fs-xs) !important;
     padding: 4px 10px !important;
-    border-radius: 0 6px 6px 0 !important;
+    border-radius: 0 var(--dz-r-sm) var(--dz-r-sm) 0 !important;
 }
 
 /* ── ACE status bar ────────────────────────────────────────────── */
@@ -570,7 +570,7 @@
     background: var(--dz-surface) !important;
     border-top: 1px solid var(--dz-border) !important;
     color: var(--dz-text-muted) !important;
-    font-size: 12px !important;
+    font-size: var(--dz-fs-xs) !important;
     padding: 0 12px !important;
     height: 22px !important;
     line-height: 22px !important;
@@ -668,7 +668,7 @@
         background: var(--dz-surface) !important;
         color: var(--dz-text-soft) !important;
         border-color: var(--dz-border) !important;
-        font-size: 12px;
+        font-size: var(--dz-fs-xs);
         font-weight: 600;
         letter-spacing: 0.04em;
         text-transform: uppercase;
@@ -677,7 +677,7 @@
     .events-editor-file__content-table td {
         border-color: var(--dz-border) !important;
         color: var(--dz-text) !important;
-        font-size: 12px;
+        font-size: var(--dz-fs-xs);
     }
 
     .events-editor-file__content-table tr:hover td {
@@ -688,7 +688,7 @@
 .events-context-menu .dropdown-menu {
     background: var(--dz-surface) !important;
     border: 1px solid var(--dz-border-b) !important;
-    border-radius: 8px !important;
+    border-radius: var(--dz-r-md) !important;
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
     padding: 4px !important;
     overflow: hidden;
@@ -697,9 +697,9 @@
 
     .events-context-menu .dropdown-menu li a {
         color: var(--dz-text-soft) !important;
-        border-radius: 5px !important;
+        border-radius: var(--dz-r-sm) !important;
         padding: 6px 10px !important;
-        font-size: 12px;
+        font-size: var(--dz-fs-xs);
         display: flex;
         align-items: center;
         gap: 8px;
@@ -721,7 +721,7 @@
 .events-editor__menu {
     background: var(--dz-surface) !important;
     border: 1px solid var(--dz-border-b) !important;
-    border-radius: 8px !important;
+    border-radius: var(--dz-r-md) !important;
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
     padding: 4px !important;
     min-width: 160px;
@@ -730,9 +730,9 @@
     .events-editor__menu li a,
     .events-editor__menu-item {
         color: var(--dz-text-soft) !important;
-        border-radius: 5px !important;
+        border-radius: var(--dz-r-sm) !important;
         padding: 6px 10px !important;
-        font-size: 12px !important;
+        font-size: var(--dz-fs-xs) !important;
         display: block;
         transition: background 0.1s, color 0.1s;
         text-decoration: none !important;
@@ -789,11 +789,11 @@
 
 .blocklyTreeLabel {
     color: var(--dz-text-soft) !important;
-    font-size: 12px;
+    font-size: var(--dz-fs-xs);
 }
 
 .blocklyTreeRow {
-    border-radius: 5px !important;
+    border-radius: var(--dz-r-sm) !important;
     transition: background 0.1s;
 }
 
@@ -810,7 +810,7 @@
 }
 
     .blocklyTreeSelected .blocklyTreeLabel {
-        color: var(--dz-accent) !important;
+        color: var(--dz-accent-text) !important;
     }
 
 /* The custom-icons page used to be styled from here; it now has its own
@@ -983,7 +983,7 @@
     background: var(--dz-modal-bg);
     color: var(--dz-modal-text);
     border: 1px solid var(--dz-border);
-    border-radius: 10px;
+    border-radius: var(--dz-r-lg);
     box-shadow: 0 8px 40px rgba(0, 0, 0, 0.55);
 }
 
@@ -991,7 +991,7 @@
 .aw-header {
     background: var(--dz-modal-header-bg);
     border-bottom-color: var(--dz-border);
-    border-radius: 10px 10px 0 0;
+    border-radius: var(--dz-r-lg) var(--dz-r-lg) 0 0;
 }
 
 .aw-title strong { color: var(--dz-text); }
@@ -1029,7 +1029,7 @@
 }
 
 .aw-step-label         { color: var(--dz-text-muted); opacity: 1; }
-.aw-step-active .aw-step-label { color: var(--dz-accent); font-weight: 600; }
+.aw-step-active .aw-step-label { color: var(--dz-accent-text); font-weight: 600; }
 .aw-step-done .aw-step-label   { color: var(--dz-btn-success-bg); }
 
 /* ── Body ───────────────────────────────────────────────────────── */
@@ -1040,7 +1040,7 @@
     scrollbar-color: var(--dz-border) transparent;
 }
 .aw-body::-webkit-scrollbar       { width: 4px; }
-.aw-body::-webkit-scrollbar-thumb { background: var(--dz-border); border-radius: 2px; }
+.aw-body::-webkit-scrollbar-thumb { background: var(--dz-border); border-radius: var(--dz-r-xs); }
 .aw-body::-webkit-scrollbar-track { background: transparent; }
 
 .aw-step-heading h4 { color: var(--dz-text); }
@@ -1051,7 +1051,7 @@
     background: var(--dz-surface-2);
     color: var(--dz-text);
     border-color: var(--dz-border);
-    border-radius: 8px;
+    border-radius: var(--dz-r-md);
     transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
 }
 
@@ -1072,19 +1072,19 @@
 .aw-card-text span             { color: var(--dz-text-muted); opacity: 1; }
 
 /* ── Form fields ────────────────────────────────────────────────── */
-.aw-field label { color: var(--dz-text-soft); opacity: 1; font-size: 12px; }
+.aw-field label { color: var(--dz-text-soft); opacity: 1; font-size: var(--dz-fs-xs); }
 
 /* ── Device picker list ─────────────────────────────────────────── */
 .aw-device-list {
     background: var(--dz-input-bg);
     color: var(--dz-input-text);
     border-color: var(--dz-border);
-    border-radius: 6px;
+    border-radius: var(--dz-r-sm);
     scrollbar-width: thin;
     scrollbar-color: var(--dz-border) transparent;
 }
 .aw-device-list::-webkit-scrollbar       { width: 4px; }
-.aw-device-list::-webkit-scrollbar-thumb { background: var(--dz-border); border-radius: 2px; }
+.aw-device-list::-webkit-scrollbar-thumb { background: var(--dz-border); border-radius: var(--dz-r-xs); }
 
 .aw-device-loading { color: var(--dz-text-muted); opacity: 1; }
 
@@ -1110,13 +1110,13 @@
     color: var(--dz-text-muted);
     opacity: 1;
     border-color: var(--dz-border);
-    border-radius: 6px;
+    border-radius: var(--dz-r-sm);
 }
 
 /* ── Actions list ───────────────────────────────────────────────── */
 .aw-action-item {
     border-color: var(--dz-border);
-    border-radius: 6px;
+    border-radius: var(--dz-r-sm);
 }
 
 .aw-action-header {
@@ -1131,7 +1131,7 @@
     background: var(--dz-modal-bg);
     color: var(--dz-text);
     border: 1px solid var(--dz-border);
-    border-radius: 8px;
+    border-radius: var(--dz-r-md);
     box-shadow: 0 4px 24px rgba(0, 0, 0, 0.55);
 }
 
@@ -1143,9 +1143,9 @@
     background: var(--dz-input-bg) !important;
     color: var(--dz-input-text) !important;
     border-color: var(--dz-border) !important;
-    border-radius: 6px !important;
+    border-radius: var(--dz-r-sm) !important;
     font-family: 'Consolas', 'Monaco', 'Fira Code', monospace;
-    font-size: 12px !important;
+    font-size: var(--dz-fs-xs) !important;
 }
 
 /* ── Ace editor replacing .aw-code-review ─────────────────────────
@@ -1165,15 +1165,15 @@
 .aw-ace-wrap {
     height: 300px;          /* matches textarea rows="14" */
     border: 1px solid var(--dz-border);
-    border-radius: 6px;
+    border-radius: var(--dz-r-sm);
     overflow: hidden;
     position: relative;
 }
 
 .aw-ace-wrap.ace_editor {
-    border-radius: 6px;
+    border-radius: var(--dz-r-sm);
     font-family: 'Consolas', 'Monaco', 'Fira Code', monospace !important;
-    font-size: 13px !important;
+    font-size: var(--dz-fs-sm) !important;
 }
 
 /* Editor surface */
@@ -1217,14 +1217,14 @@
 .aw-footer {
     background: var(--dz-modal-header-bg);
     border-top-color: var(--dz-border);
-    border-radius: 0 0 10px 10px;
+    border-radius: 0 0 var(--dz-r-lg) var(--dz-r-lg);
 }
 
 /* ── Wizard launcher button (in file-list nav) ──────────────────── */
 .events-editor__file-wizard {
     background: var(--dz-accent) !important;
     border-color: var(--dz-accent) !important;
-    border-radius: 5px !important;
+    border-radius: var(--dz-r-sm) !important;
     color: var(--dz-on-accent) !important;
     font-style: normal !important;
     font-weight: 600 !important;
@@ -1253,7 +1253,7 @@
     background: var(--dz-surface) !important;
     border: 1px solid var(--dz-border-b) !important;
     border-top: none !important;
-    border-radius: 0 0 8px 8px !important;
+    border-radius: 0 0 var(--dz-r-md) var(--dz-r-md) !important;
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45) !important;
     color: var(--dz-text) !important;
     padding: 6px 8px !important;
@@ -1264,9 +1264,9 @@
     background: var(--dz-surface-2) !important;
     color: var(--dz-text) !important;
     border: 1px solid var(--dz-border) !important;
-    border-radius: 5px !important;
+    border-radius: var(--dz-r-sm) !important;
     padding: 3px 7px !important;
-    font-size: 12px !important;
+    font-size: var(--dz-fs-xs) !important;
     outline: none !important;
     transition: border-color 0.15s;
 }
@@ -1287,9 +1287,9 @@
     background: var(--dz-surface-2) !important;
     color: var(--dz-text-soft) !important;
     border: 1px solid var(--dz-border) !important;
-    border-radius: 5px !important;
+    border-radius: var(--dz-r-sm) !important;
     padding: 3px 8px !important;
-    font-size: 12px !important;
+    font-size: var(--dz-fs-xs) !important;
     transition: background 0.12s, color 0.12s, border-color 0.12s;
 }
 
@@ -1312,7 +1312,7 @@
     background-color: transparent !important;
     border: none !important;
     opacity: 0.7;
-    border-radius: 4px !important;
+    border-radius: var(--dz-r-xs) !important;
     transition: opacity 0.12s, background-color 0.12s;
 }
 
@@ -1364,9 +1364,9 @@
     background: var(--dz-surface-2) !important;
     color: var(--dz-text-muted) !important;
     border: 1px solid var(--dz-border) !important;
-    border-radius: 4px !important;
+    border-radius: var(--dz-r-xs) !important;
     padding: 2px 6px !important;
-    font-size: 12px !important;
+    font-size: var(--dz-fs-xs) !important;
     transition: background 0.12s, color 0.12s, border-color 0.12s;
     cursor: pointer;
 }
@@ -1380,7 +1380,7 @@
 .ace_button.checked {
     background: rgba(var(--dz-accent-rgb), 0.18) !important;
     border-color: var(--dz-accent) !important;
-    color: var(--dz-accent) !important;
+    color: var(--dz-accent-text) !important;
 }
 
 /* ══════════════════════════════════════════════════════════════════
@@ -1483,7 +1483,7 @@
         padding-top: 6px;
         z-index: 40;
         border-right: 1px solid var(--dz-border);
-        border-radius: 10px 0 0 10px;
+        border-radius: var(--dz-r-lg) 0 0 var(--dz-r-lg);
         box-shadow: 6px 0 28px rgba(0, 0, 0, 0.5);
         transform: translateX(-104%);
         transition: transform 0.25s ease;
@@ -1503,7 +1503,7 @@
     /* Leave room at the top of the panel for the floating toggle button */
     .events-editor__tree h2 {
         padding-left: 58px;
-        font-size: 12px;
+        font-size: var(--dz-fs-xs);
     }
 
     /* ── Consistent, touch-sized rows & fonts (like the filter sidebar) ──
@@ -1522,27 +1522,27 @@
     .events-editor__toolbar-btn {
         width: 38px !important;
         height: 38px !important;
-        font-size: 15px !important;
+        font-size: var(--dz-fs-md) !important;
     }
 
     .events-editor-folder__header,
     .events-editor-folder__header:link,
     .events-editor-folder__header:visited {
         padding: 11px 10px !important;
-        font-size: 14px;
+        font-size: var(--dz-fs-md);
         gap: 10px;
     }
 
         .events-editor-folder__header i {
             width: 18px;
-            font-size: 15px;
+            font-size: var(--dz-fs-md);
         }
 
     .events-editor-tree-item__file,
     .events-editor-tree-item__file:link,
     .events-editor-tree-item__file:visited {
         padding: 11px 10px 11px 12px !important;
-        font-size: 14px;
+        font-size: var(--dz-fs-md);
         gap: 10px;
     }
 
@@ -1552,7 +1552,7 @@
         }
 
     .events-editor-folder__count {
-        font-size: 12px;
+        font-size: var(--dz-fs-xs);
         padding: 2px 8px;
         min-width: 20px;
     }
@@ -1560,7 +1560,7 @@
     /* Bigger status labels so they read at the larger row size */
     .events-editor-tree-item__file .label-important,
     .events-editor-tree-item__file .label-warning {
-        font-size: 12px !important;
+        font-size: var(--dz-fs-xs) !important;
         padding: 2px 6px !important;
     }
 
@@ -1575,7 +1575,7 @@
         inset: 0;
         z-index: 35;
         background: rgba(var(--dz-scrim-rgb), 0.6);
-        border-radius: 10px;
+        border-radius: var(--dz-r-lg);
         animation: dzFadeIn 0.2s ease;
     }
 
@@ -1597,7 +1597,7 @@
         align-items: center !important;
         justify-content: center !important;
         border: none !important;
-        border-radius: 8px !important;
+        border-radius: var(--dz-r-md) !important;
         background: var(--dz-accent) !important;
         color: var(--dz-on-accent) !important;
         box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
@@ -1631,13 +1631,13 @@
 
         .events-editor__file-list::-webkit-scrollbar-thumb {
             background: var(--dz-border);
-            border-radius: 2px;
+            border-radius: var(--dz-r-xs);
         }
 
     .events-editor__file {
         flex-shrink: 0;
         padding: 8px 12px !important;
-        font-size: 13px;
+        font-size: var(--dz-fs-sm);
     }
 
     /* No hover on touch — keep the tab close button always visible */
@@ -1696,13 +1696,13 @@
     .ace-settings__theme,
     .ace-settings .btn-xs {
         min-height: 36px !important;
-        font-size: 13px !important;
+        font-size: var(--dz-fs-sm) !important;
         display: inline-flex;
         align-items: center;
     }
 
     .events-editor-file__header .btn-group .btn {
-        font-size: 13px !important;
+        font-size: var(--dz-fs-sm) !important;
         padding: 6px 12px !important;
     }
 
@@ -1721,14 +1721,14 @@
         max-height: 60vh;
         overflow-y: auto;
         min-width: 180px;
-        font-size: 14px;
+        font-size: var(--dz-fs-md);
         box-shadow: 0 8px 28px rgba(0, 0, 0, 0.5);
     }
 
     .events-editor .events-editor__menu-item,
     .events-editor .dropdown-menu.events-editor__menu > li > a {
         padding: 10px 16px !important;
-        font-size: 14px;
+        font-size: var(--dz-fs-md);
     }
 
     /* Submenus (Lua / dzVents) can't rely on hover — events-editor.js

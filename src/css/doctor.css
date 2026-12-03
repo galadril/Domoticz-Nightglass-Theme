@@ -697,6 +697,12 @@ body table[id^="itemtable"] tr .ui-slider .ui-slider-handle:focus-visible,
     #topBar.dz-tb-expanded #tbLinks a.btn,
     #topBar.dz-tb-expanded #tbLinks a.btn.btn-xs { min-height: 44px !important; }
 
+    /* Connection-lost banner */
+    #ng-conn-banner .ng-cb-btn {
+        min-height: 44px;
+        min-width: 44px;
+    }
+
     /* Room filter panel */
     .ng-rf-pill,
     .ng-rf-clear-all {
@@ -754,7 +760,8 @@ body table[id^="itemtable"] tr .ui-slider .ui-slider-handle:focus-visible,
         position: relative;
     }
 
-    /* ~22px chips: +11px above and below, +4px at the sides */
+    /* ~22px chips: +11px above and below only. Chips sit side by side, so
+       any horizontal extension would overlap the neighbouring chip. */
     body table[id^="itemtable"] tr td.options .btnsmall::after,
     body table[id^="itemtable"] tr td.options .btnsmall-sel::after,
     body table[id^="itemtable"] tr td.options .btnsmall-dis::after,
@@ -766,19 +773,28 @@ body table[id^="itemtable"] tr .ui-slider .ui-slider-handle:focus-visible,
         position: absolute;
         top: -11px;
         bottom: -11px;
-        left: -4px;
-        right: -4px;
+        left: 0;
+        right: 0;
     }
 
-    /* Favourite star (~14-18px glyph) and the chip remove "x" (16px) */
+    /* Favourite star (~14-18px glyph) and the chip remove "x" (16px):
+       44px-wide, 44px-tall hit area centred on the glyph. Neighbours are
+       not guaranteed to leave 14px each side: the star is followed by the
+       .btnsmall chips and the "x" by the next chip. These pseudo-elements
+       may overlap a neighbour's box, but every neighbour that is a control
+       (chip, .btnsmall) comes later in the DOM and is position: relative
+       too, so it paints above and keeps its own area; the overlap only
+       takes space from non-interactive text/padding or from the star's own
+       side. Not verified in a browser. */
     body table[id^="itemtable"] tr td.options i.dz-fa-fav::after,
     .ng-rf-chip-remove::after {
         content: "";
         position: absolute;
-        top: -14px;
-        bottom: -14px;
-        left: -14px;
-        right: -14px;
+        top: 50%;
+        left: 50%;
+        width: 44px;
+        height: 44px;
+        transform: translate(-50%, -50%);
     }
 
     /* jQuery UI slider handle: 18px knob, 44px hit area */

@@ -55,8 +55,8 @@ var hexCount = 0;
 
 /* Recorded counts of literal radius / font-size declarations outside
    variables.css after the scale-token migration (lower them, never raise). */
-var RADIUS_BASELINE = 63;
-var FONT_BASELINE = 137;
+var RADIUS_BASELINE = 10;
+var FONT_BASELINE = 94;
 var radiusCount = 0;
 var fontCount = 0;
 var SMALL_MARKER = 'lint-allow-small-font';

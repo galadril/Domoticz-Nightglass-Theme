@@ -817,7 +817,7 @@ body.dz-light .ng-sp-track {
 }
 .ng-sp-btn:hover {
     border-color: var(--dz-accent) !important;
-    color: var(--dz-accent) !important;
+    color: var(--dz-accent-text) !important;
     background: rgba(var(--dz-accent-rgb), 0.08) !important;
 }
 .ng-sp-btn:active {
@@ -909,7 +909,7 @@ body.dz-light .ng-sp-track {
 .ng-seg-btn:hover {
     background: rgba(var(--dz-accent-rgb), 0.10) !important;
     border-color: var(--dz-accent) !important;
-    color: var(--dz-accent) !important;
+    color: var(--dz-accent-text) !important;
 }
 .ng-seg-btn:active {
     transform: scale(0.94);
@@ -952,7 +952,7 @@ body.dz-light .ng-sp-track {
 .ng-action-btn:hover {
     background: rgba(var(--dz-accent-rgb), 0.10) !important;
     border-color: var(--dz-accent) !important;
-    color: var(--dz-accent) !important;
+    color: var(--dz-accent-text) !important;
 }
 .ng-action-btn--danger {
     border-color: rgba(var(--dz-danger-rgb), 0.4) !important;
@@ -960,7 +960,7 @@ body.dz-light .ng-sp-track {
 .ng-action-btn--danger:hover {
     background: rgba(var(--dz-danger-rgb), 0.10) !important;
     border-color: var(--dz-danger) !important;
-    color: var(--dz-danger) !important;
+    color: var(--dz-danger-text) !important;
 }
 
 /* ── 9h-3. Thermostat3 Motor Control ─────────────────────────── */
@@ -1014,13 +1014,13 @@ body.dz-light .ng-sp-track {
 .ng-motor-btn:hover {
     background: rgba(var(--dz-accent-rgb), 0.10) !important;
     border-color: var(--dz-accent) !important;
-    color: var(--dz-accent) !important;
+    color: var(--dz-accent-text) !important;
 }
 .ng-motor-btn:active { transform: scale(0.9); }
 .ng-motor-btn--stop {
     background: rgba(var(--dz-warning-rgb, 240, 168, 50), 0.08) !important;
     border-color: rgba(var(--dz-warning-rgb, 240, 168, 50), 0.4) !important;
-    color: var(--dz-warning) !important;
+    color: var(--dz-warning-text) !important;
 }
 .ng-motor-btn--stop:hover {
     background: rgba(var(--dz-warning-rgb, 240, 168, 50), 0.18) !important;
@@ -1028,7 +1028,7 @@ body.dz-light .ng-sp-track {
 }
 .ng-motor-btn--off {
     border-color: rgba(var(--dz-danger-rgb), 0.35) !important;
-    color: var(--dz-danger) !important;
+    color: var(--dz-danger-text) !important;
 }
 .ng-motor-btn--off:hover {
     background: rgba(var(--dz-danger-rgb), 0.10) !important;
@@ -1061,12 +1061,12 @@ body.dz-light .ng-sp-track {
 .ng-rfy-btn--enable:hover {
     background: rgba(var(--dz-success-rgb), 0.10) !important;
     border-color: var(--dz-success) !important;
-    color: var(--dz-success) !important;
+    color: var(--dz-success-text) !important;
 }
 .ng-rfy-btn--disable:hover {
     background: rgba(var(--dz-danger-rgb), 0.10) !important;
     border-color: var(--dz-danger) !important;
-    color: var(--dz-danger) !important;
+    color: var(--dz-danger-text) !important;
 }
 .ng-rfy-btn i {
     font-size: 1rem;
@@ -1369,7 +1369,7 @@ body.dz-light .ng-sp-track {
 
 .ng-rgbw-preset--off {
     border-color: rgba(var(--dz-danger-rgb), 0.35) !important;
-    color: var(--dz-danger) !important;
+    color: var(--dz-danger-text) !important;
 }
 
 .ng-rgbw-preset--off:hover {
@@ -1523,7 +1523,7 @@ body.dz-light .ng-sp-track {
 
     .device-selector__item.selected {
         background: rgba(var(--dz-accent-rgb), 0.15);
-        color: var(--dz-accent);
+        color: var(--dz-accent-text);
     }
 
 /* ── 9k. General form inputs inside dialogs ───────────────────── */

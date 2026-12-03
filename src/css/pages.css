@@ -123,7 +123,7 @@
             .dd-favorites-tabs .active,
             .dd-favorites-tabs button.active,
             .dd-favorites-tabs a.active {
-                color: var(--dz-accent) !important;
+                color: var(--dz-accent-text) !important;
                 border-bottom-color: var(--dz-accent) !important;
             }
     /* Energy dashboard widget */
@@ -789,7 +789,7 @@
 #settingscontent span[style*="color: red"],
 #tabnotifications span[style*="color:red"],
 #tabnotifications span[style*="color: red"] {
-    color: var(--dz-danger) !important;
+    color: var(--dz-danger-text) !important;
     font-size: var(--dz-fs-sm);
 }
 
@@ -820,7 +820,7 @@
 #settingscontent .norm-link,
 #settingscontent .norm-link a,
 #settingscontent a.norm-link {
-    color: var(--dz-accent) !important;
+    color: var(--dz-accent-text) !important;
 }
 
     #settingscontent .norm-link:hover,
@@ -848,7 +848,7 @@
 
 #tabbackuprestore #dbsize_display,
 #tabbackuprestore #dbfreesize_display {
-    color: var(--dz-accent) !important;
+    color: var(--dz-accent-text) !important;
 }
 
 /* ── Security tab info link ──────────────────────────────────── */
@@ -862,7 +862,7 @@
 
 #settingscontent span[style*="color:red"],
 #settingscontent span[style*="color: red"] {
-    color: var(--dz-danger) !important;
+    color: var(--dz-danger-text) !important;
 }
 
 /* ── File input styling ──────────────────────────────────────── */
@@ -1338,7 +1338,7 @@
     .js-device-notifications .fg-button:hover {
         background: rgba(var(--dz-accent-rgb), 0.12) !important;
         border-color: var(--dz-accent) !important;
-        color: var(--dz-accent) !important;
+        color: var(--dz-accent-text) !important;
     }
 
     .js-device-logs .fg-button.ui-state-disabled,
@@ -1847,7 +1847,7 @@ body.dz-light .entity-log-table tbody tr:hover td {
 /* Match highlight */
 mark.dz-cmd-mark {
     background: rgba(var(--dz-accent-rgb), 0.25);
-    color: var(--dz-accent);
+    color: var(--dz-accent-text);
     border-radius: 2px;
     padding: 0 1px;
 }
@@ -1896,12 +1896,12 @@ mark.dz-cmd-mark {
 .dz-cmd-toggle-pill--on {
     background: rgba(var(--dz-accent-rgb), 0.15);
     border-color: rgba(var(--dz-accent-rgb), 0.4);
-    color: var(--dz-accent);
+    color: var(--dz-accent-text);
 }
 
 .dz-cmd-toggle-pill:hover {
     border-color: var(--dz-accent);
-    color: var(--dz-accent);
+    color: var(--dz-accent-text);
 }
 
 /* Action buttons (On/Off for groups, Run for scenes, lock/unlock) */
@@ -1923,13 +1923,13 @@ mark.dz-cmd-mark {
 
 .dz-cmd-action-btn:hover {
     border-color: var(--dz-accent);
-    color: var(--dz-accent);
+    color: var(--dz-accent-text);
 }
 
 .dz-cmd-action-btn--active {
     background: rgba(var(--dz-accent-rgb), 0.13);
     border-color: rgba(var(--dz-accent-rgb), 0.4);
-    color: var(--dz-accent);
+    color: var(--dz-accent-text);
 }
 
 /* Small icon-only buttons (blinds up/stop/down) */
@@ -2009,12 +2009,12 @@ mark.dz-cmd-mark {
     white-space: nowrap;
 }
 
-.dz-cmd-controls .dz-cmd-sel-opt:hover { border-color: var(--dz-accent); color: var(--dz-accent); }
+.dz-cmd-controls .dz-cmd-sel-opt:hover { border-color: var(--dz-accent); color: var(--dz-accent-text); }
 
 .dz-cmd-controls .dz-cmd-sel-opt--active {
     background: rgba(var(--dz-accent-rgb), 0.13);
     border-color: rgba(var(--dz-accent-rgb), 0.4);
-    color: var(--dz-accent);
+    color: var(--dz-accent-text);
     font-weight: 600;
 }
 
@@ -2426,7 +2426,7 @@ body.dz-light #dz-cmd-box {
 }
 
     .iconlist .iconlistitemselected h3 {
-        color: var(--dz-accent);
+        color: var(--dz-accent-text);
     }
 
 /* ── Upload row and the edit form ───────────────────────────────── */

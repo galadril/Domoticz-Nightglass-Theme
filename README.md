@@ -1,6 +1,13 @@
 # Domoticz Nightglass Theme
 
-A clean, modern dark theme for Domoticz dashboards with powerful keyboard shortcuts and real-time features.
+A clean, flat dark/light theme for the latest Domoticz, with powerful keyboard shortcuts and real-time features.
+
+[![Latest release](https://img.shields.io/github/v/release/galadril/Domoticz-Nightglass-Theme)](https://github.com/galadril/Domoticz-Nightglass-Theme/releases/latest)
+[![CI](https://img.shields.io/github/actions/workflow/status/galadril/Domoticz-Nightglass-Theme/ci.yml?branch=development&label=CI)](https://github.com/galadril/Domoticz-Nightglass-Theme/actions/workflows/ci.yml)
+[![Last commit](https://img.shields.io/github/last-commit/galadril/Domoticz-Nightglass-Theme/development)](https://github.com/galadril/Domoticz-Nightglass-Theme/commits/development)
+[![Open issues](https://img.shields.io/github/issues/galadril/Domoticz-Nightglass-Theme)](https://github.com/galadril/Domoticz-Nightglass-Theme/issues)
+[![Stars](https://img.shields.io/github/stars/galadril/Domoticz-Nightglass-Theme?style=flat)](https://github.com/galadril/Domoticz-Nightglass-Theme/stargazers)
+![Domoticz](https://img.shields.io/badge/Domoticz-latest-blue)
 
 **[Documentation →](https://galadril.github.io/Domoticz-Nightglass-Theme)**
 
@@ -188,7 +195,7 @@ git pull
 
 
 ### 3. Restart Domoticz
-Restart Domoticz (only needed when your installing the theme for the first time)
+Restart Domoticz (only needed when installing the theme for the first time)
 
 ```bash
 sudo systemctl restart domoticz
@@ -222,6 +229,12 @@ The zip holds `custom.css`, `custom.js`, `src/`, `themes/`, `images/`, the READM
 
 ---
 
+## 🗑️ Uninstall
+
+Select another theme under **Setup → Settings → Interface**, then delete the `nightglass/` folder from `<domoticz_dir>/www/styles/`. Settings stored by the theme stay in your Domoticz user settings and in the browser's local storage; they are harmless and are picked up again if you reinstall.
+
+---
+
 ## 🧠 Notes
 
 -   Font Awesome is already bundled with Domoticz (no setup required)
@@ -233,7 +246,9 @@ The zip holds `custom.css`, `custom.js`, `src/`, `themes/`, `images/`, the READM
 ## ❤️ Contributing
 
 Ideas, improvements, and feedback are always welcome.  
-Feel free to open an issue or submit a PR on GitHub.
+Feel free to open an issue or submit a PR on GitHub. See [CONTRIBUTING.md](CONTRIBUTING.md) for the conventions and checks.
+
+Security problems: see [SECURITY.md](SECURITY.md).
 
 ---
 

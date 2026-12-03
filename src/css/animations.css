@@ -259,7 +259,7 @@ body table[id^="itemtable"] tr td:first-child + td + td:hover img {
     /* Active / current page item */
     .navbar .nav .dropdown-menu > li.current_page_item > a {
         border-left-color: var(--dz-accent) !important;
-        color: var(--dz-accent) !important;
+        color: var(--dz-accent-text) !important;
     }
 
     /* ── Level-2 submenus: accordion, darker background ───────── */
@@ -1332,7 +1332,7 @@ div.item.itemBlock:hover .dz-sparkline-wrap,
 /* Warning text below progress */
 .update-warning {
     display: inline-block;
-    color: var(--dz-warning);
+    color: var(--dz-warning-text);
     font-size: var(--dz-fs-sm);
     font-weight: 500;
     padding: 6px 14px;
@@ -1394,17 +1394,17 @@ div.item.itemBlock:hover .dz-sparkline-wrap,
     /* Console colour classes */
     #updateconsole .log-red,
     .log-red {
-        color: var(--dz-danger);
+        color: var(--dz-danger-text);
     }
 
     #updateconsole .log-green,
     .log-green {
-        color: var(--dz-success);
+        color: var(--dz-success-text);
     }
 
     #updateconsole .log-yellow,
     .log-yellow {
-        color: var(--dz-warning);
+        color: var(--dz-warning-text);
     }
 
     #updateconsole .log-muted,
@@ -1536,7 +1536,7 @@ body.dz-light .info-item {
 }
 
 body.dz-light .info-label {
-    color: var(--dz-accent) !important;
+    color: var(--dz-accent-text) !important;
 }
 
 body.dz-light .info-value {
@@ -1544,7 +1544,7 @@ body.dz-light .info-value {
 }
 
 body.dz-light .uptime-value {
-    color: var(--dz-success) !important;
+    color: var(--dz-success-text) !important;
 }
 
 /* Section titles */
@@ -1579,7 +1579,7 @@ body.dz-light .btn-modern {
     body.dz-light .btn-modern:hover {
         background: rgba(var(--dz-accent-rgb), 0.18) !important;
         border-color: rgba(var(--dz-accent-rgb), 0.45) !important;
-        color: var(--dz-accent) !important;
+        color: var(--dz-accent-text) !important;
         box-shadow: 0 4px 16px rgba(var(--dz-accent-rgb), 0.12) !important;
     }
 
@@ -1610,7 +1610,7 @@ body.dz-light .glass-progress {
 body.dz-light .glass-alert-danger {
     background: rgba(var(--dz-danger-rgb), 0.08) !important;
     border-color: rgba(var(--dz-danger-rgb), 0.2) !important;
-    color: var(--dz-danger) !important;
+    color: var(--dz-danger-text) !important;
 }
 
 

@@ -82,7 +82,7 @@ body {
 /* ── Links ──────────────────────────────────────────────────────── */
 
 a {
-    color: var(--dz-accent);
+    color: var(--dz-accent-text);
 }
 
     a:hover {
@@ -90,7 +90,7 @@ a {
     }
 
     a:link {
-        color: var(--dz-accent);
+        color: var(--dz-accent-text);
     }
 
 .norm-link,
@@ -98,7 +98,7 @@ a {
 .norm-link a:link,
 .norm-link a:active,
 .norm-link a:visited {
-    color: var(--dz-accent);
+    color: var(--dz-accent-text);
 }
 
 
