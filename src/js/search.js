@@ -585,6 +585,7 @@
         fontSize:           '100',
 
         statusBar:          true,
+        connectionBanner:   true,
         liveToasts:         true,
         liveToastFilter:    'meaningful',
         liveToastDuration:  '4',
@@ -1774,6 +1775,10 @@
         // At-a-Glance Status Bar (hidden via CSS; statusbar.js stays idle)
         root.classList.toggle('ng-sb-off', !_settings.statusBar);
 
+        // Connection-lost banner
+        root.classList.toggle('ng-cb-off', !_settings.connectionBanner);
+        if (window._ngConnBannerApply) window._ngConnBannerApply(!!_settings.connectionBanner);
+
         // Show last update
         var luStyle = document.getElementById('dz-ng-lu-style');
         if (!_settings.showLastUpdate) {
@@ -2019,6 +2024,7 @@
             '<div class="ng-settings-section">' +
             '<div class="ng-section-header"><i class="fa-solid fa-chart-simple"></i> Statusbar</div>' +
             toggle('statusBar', 'Status Bar', 'Slim bar at the bottom of the page showing lights on, temperature, power, battery and the Attention Center count (collapsed until you expand it)') +
+            toggle('connectionBanner', 'Connection Banner', 'Show a banner under the navbar when the live connection to Domoticz is lost (stays hidden for reconnects under 3 seconds)') +
             select('statusBarLightsMode', 'Status Bar Lights Count', [
                 { value: 'lights',   label: 'Lights (switches, dimmers, RGB)' },
                 { value: 'selected', label: 'Selected devices only' }

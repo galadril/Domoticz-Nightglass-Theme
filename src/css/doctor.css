@@ -697,6 +697,12 @@ body table[id^="itemtable"] tr .ui-slider .ui-slider-handle:focus-visible,
     #topBar.dz-tb-expanded #tbLinks a.btn,
     #topBar.dz-tb-expanded #tbLinks a.btn.btn-xs { min-height: 44px !important; }
 
+    /* Connection-lost banner */
+    #ng-conn-banner .ng-cb-btn {
+        min-height: 44px;
+        min-width: 44px;
+    }
+
     /* Room filter panel */
     .ng-rf-pill,
     .ng-rf-clear-all {
