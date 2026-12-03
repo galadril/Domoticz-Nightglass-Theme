@@ -4834,21 +4834,37 @@
             if (_apiAvailable && !_perUser) {
                 window.ngLog('[Settings]', 'PerUser=false — trusted-network session shares one identity; settings are not per-user');
                 var warnKey = 'ngSharedWarnShown';
+                var dismissKey = 'ngSharedWarnDismissed';
                 var alreadyWarned = false;
-                try { alreadyWarned = sessionStorage.getItem(warnKey) === '1'; } catch (e) {}
+                try {
+                    alreadyWarned = sessionStorage.getItem(warnKey) === '1' ||
+                                    localStorage.getItem(dismissKey) === '1';
+                } catch (e) {}
                 if (!alreadyWarned && window.ngShowToast) {
                     try { sessionStorage.setItem(warnKey, '1'); } catch (e) {}
-                    window.ngShowToast({
+                    var sharedToast = window.ngShowToast({
+                        trustedBody: true,
                         icon:     'fa-users',
                         color:    'var(--dz-warning, #f0a832)',
                         title:    'Theme settings are shared, not per-user',
                         body:     'This session was auto-authenticated over a trusted local network, ' +
                                   'so Domoticz can’t tell clients apart. All clients on that network ' +
                                   'share one Nightglass configuration. Log in with a username and password ' +
-                                  '(or disable trusted-network access) for per-user settings.',
-                        duration: 10000,
+                                  '(or disable trusted-network access) for per-user settings.' +
+                                  '<div class="ng-toast-actions">' +
+                                  '<button type="button" class="ng-toast-action ng-toast-action--dismiss">' +
+                                  'Don\u2019t show again</button></div>',
+                        duration: 15000,
                         type:     'system'
                     });
+                    var dismissBtn = sharedToast && sharedToast.querySelector('.ng-toast-action--dismiss');
+                    if (dismissBtn) {
+                        dismissBtn.addEventListener('click', function (e) {
+                            e.stopPropagation();
+                            try { localStorage.setItem(dismissKey, '1'); } catch (err) {}
+                            if (typeof window.ngRemoveToast === 'function') window.ngRemoveToast(sharedToast);
+                        });
+                    }
                 }
             }
         });
