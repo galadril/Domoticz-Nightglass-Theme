@@ -778,15 +778,23 @@ body table[id^="itemtable"] tr .ui-slider .ui-slider-handle:focus-visible,
     }
 
     /* Favourite star (~14-18px glyph) and the chip remove "x" (16px):
-       vertical-only, so the neighbouring controls keep their own taps */
+       44px-wide, 44px-tall hit area centred on the glyph. Neighbours are
+       not guaranteed to leave 14px each side: the star is followed by the
+       .btnsmall chips and the "x" by the next chip. These pseudo-elements
+       may overlap a neighbour's box, but every neighbour that is a control
+       (chip, .btnsmall) comes later in the DOM and is position: relative
+       too, so it paints above and keeps its own area; the overlap only
+       takes space from non-interactive text/padding or from the star's own
+       side. Not verified in a browser. */
     body table[id^="itemtable"] tr td.options i.dz-fa-fav::after,
     .ng-rf-chip-remove::after {
         content: "";
         position: absolute;
-        top: -14px;
-        bottom: -14px;
-        left: 0;
-        right: 0;
+        top: 50%;
+        left: 50%;
+        width: 44px;
+        height: 44px;
+        transform: translate(-50%, -50%);
     }
 
     /* jQuery UI slider handle: 18px knob, 44px hit area */
