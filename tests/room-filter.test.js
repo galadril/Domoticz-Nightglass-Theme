@@ -70,4 +70,20 @@ assert.strictEqual(baseline(true, false), false);
 assert.strictEqual(sc(false, false, baseline(false, true)).favoritesApplied, true);
 assert.strictEqual(sc(false, true, baseline(false, true)).favoritesApplied, false, 'room selected, not explicit');
 
+/* The route-scoped argument is load-bearing: per-request patches (sendRequest,
+   getJson) pass true, the loadFavorites service patches pass false. */
+function firstScopeArg(anchor) {
+    var out = [], re = new RegExp(anchor.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'), hit;
+    while ((hit = re.exec(src))) {
+        var tail = src.slice(hit.index, hit.index + 900);
+        var a = /shouldLoadAllDevices\([^;]*?,\s*(true|false)\s*\)/.exec(tail);
+        assert(a, 'no shouldLoadAllDevices call after ' + anchor);
+        out.push(a[1]);
+    }
+    assert(out.length > 0, 'anchor not found: ' + anchor);
+    return out;
+}
+firstScopeArg('api.sendRequest = function').forEach(function (v) { assert.strictEqual(v, 'true', 'sendRequest patch must be route-scoped'); });
+firstScopeArg('ls.getJson = function').forEach(function (v) { assert.strictEqual(v, 'true', 'getJson patch must be route-scoped'); });
+firstScopeArg('svc.loadFavorites = function').forEach(function (v) { assert.strictEqual(v, 'false', 'loadFavorites patch must not be route-scoped'); });
 console.log('room-filter tests passed');
