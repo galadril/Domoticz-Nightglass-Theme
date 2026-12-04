@@ -59,6 +59,20 @@
         } catch (e) { /* storage blocked or no MutationObserver: core.js sorts it out */ }
     }());
 
+    /* First paint, compact touch size: set html.ng-touch-compact from the
+       cached settings so a compact layout does not flash comfortable sizes
+       until the settings module (7th) runs. Only the exact value 'compact'
+       counts; applySettings() in search.js stays authoritative. */
+    (function earlyTouchSize() {
+        try {
+            var raw = localStorage.getItem('ngThemeSettings');
+            var cached = raw ? JSON.parse(raw) : null;
+            if (cached && cached.touchSize === 'compact') {
+                document.documentElement.classList.add('ng-touch-compact');
+            }
+        } catch (e) { /* storage blocked or bad JSON: the settings module sorts it out */ }
+    }());
+
     var modules = [
         'src/js/core.js',           /* Ace editor, Highcharts theme, logo, dark/light toggle */
         'src/js/connection-banner.js',/* Connection-lost banner: must wrap WebSocket before Domoticz opens it */
