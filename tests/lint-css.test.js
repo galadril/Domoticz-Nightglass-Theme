@@ -205,6 +205,94 @@ if (!/\.navbar \.nav > li\s*\{[^}]*transform:\s*translateY\(0\)/.test(layoutCss)
     fail('layout.css: ".navbar .nav > li" needs transform: translateY(0) (containing block for the fixed dropdown menus)');
 }
 
+/* Compact Dynamic Dashboard tile (#301). Every selector that mentions
+   .dd-dz-compact (components.css and doctor.css, comments ignored) must start
+   with ".dd-dz-compact .dd-dz-inner" or "html.ng-touch-compact .dd-dz-compact
+   .dd-dz-inner" (the bare ".dd-dz-compact" tile surface rule is the one
+   exception), mention it once and before div.item (a duplicated prefix inside
+   div.item can never match). The layout contract (grid row, row numbers, static
+   timestamp) is asserted below. */
+function readCss(name) {
+    return fs.readFileSync(path.join(CSS_DIR, name), 'utf8').replace(/\r/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
+}
+function splitSelectors(css) {
+    var out = [];
+    css.replace(/([^{}]+)\{/g, function (_, prelude) {
+        var depth = 0, cur = '';
+        for (var k = 0; k < prelude.length; k++) {
+            var ch = prelude[k];
+            if (ch === '(') depth++;
+            if (ch === ')') depth--;
+            if (ch === ',' && depth === 0) { out.push(cur.trim()); cur = ''; } else { cur += ch; }
+        }
+        out.push(cur.trim());
+        return '';
+    });
+    return out;
+}
+var compactNoComments = readCss('components.css');
+var compactDoctor = readCss('doctor.css');
+var compactFiles = [['components.css', compactNoComments], ['doctor.css', compactDoctor]];
+var compactTotal = 0;
+compactFiles.forEach(function (f) {
+    var sels = splitSelectors(f[1]).filter(function (sel) { return sel.indexOf('.dd-dz-compact') !== -1; });
+    compactTotal += sels.length;
+    sels.forEach(function (sel) {
+        checks++;
+        var short = sel.replace(/\s+/g, ' ').slice(0, 120);
+        var n = sel.split('.dd-dz-compact').length - 1;
+        if (n > 1) {
+            fail(f[0] + ': ".dd-dz-compact" appears ' + n + ' times in one selector (it can never match): ' + short);
+        }
+        var firstCompact = sel.indexOf('.dd-dz-compact');
+        var divItem = sel.indexOf('div.item');
+        if (divItem !== -1 && firstCompact > divItem) {
+            fail(f[0] + ': ".dd-dz-compact" must come before "div.item" in a selector: ' + short);
+        }
+        var okStart = sel === '.dd-dz-compact' ||
+            /^(html\.ng-touch-compact\s+)?\.dd-dz-compact\s+\.dd-dz-inner(?![\w-])/.test(sel);
+        if (!okStart) {
+            fail(f[0] + ': a .dd-dz-compact selector must start with ".dd-dz-compact .dd-dz-inner" or "html.ng-touch-compact .dd-dz-compact .dd-dz-inner": ' + short);
+        }
+    });
+});
+checks++;
+if (!compactTotal) {
+    fail('no .dd-dz-compact selectors found (#301)');
+}
+/* Body of the first rule whose selector list contains a selector matching selRe. */
+function compactRuleBodies(selRe) {
+    var bodies = [];
+    compactNoComments.replace(/([^{}]+)\{([^}]*)\}/g, function (_, prelude, body) {
+        if (splitSelectors(prelude + '{').some(function (s) { return s.indexOf('.dd-dz-compact') !== -1 && selRe.test(s); })) bodies.push(body);
+        return '';
+    });
+    return bodies;
+}
+function compactHas(selRe, propRe, msg) {
+    checks++;
+    if (!compactRuleBodies(selRe).some(function (b) { return propRe.test(b); })) fail('components.css: ' + msg + ' (#301)');
+}
+checks++;
+if (!/\.dd-dz-compact[^{]*tbody tr\s*\{[^}]*display:\s*grid/.test(compactNoComments)) {
+    fail('components.css: the .dd-dz-compact tile needs its grid row (tbody tr { display: grid }) (#301)');
+}
+checks++;
+if (!/\.dd-dz-compact[^{]*\.dz-time\s*\{[^}]*position:\s*static/.test(compactNoComments)) {
+    fail('components.css: the .dd-dz-compact footer timestamp (.dz-time) must be position: static (#301)');
+}
+compactHas(/td:first-child$/, /grid-column:\s*1\s*\/\s*-1/, 'the name cell (td:first-child) must span grid-column: 1 / -1');
+compactHas(/td:first-child$/, /grid-row:\s*1\s*;/, 'the name cell (td:first-child) must sit in grid-row: 1');
+compactHas(/td#bigtext$/, /grid-row:\s*2\s*;/, 'the value cell (td#bigtext) must sit in grid-row: 2');
+compactHas(/td#bigtext$/, /align-self:\s*center/, 'the value cell (td#bigtext) must have align-self: center');
+compactHas(/td#bigtext$/, /text-align:\s*start/, 'the value cell (td#bigtext) must be text-align: start (left-aligned beside the icon)');
+compactHas(/td:is\(#img[^)]*\)$/, /grid-row:\s*2\s*;/, 'the icon cells (td:is(#img...)) must sit in grid-row: 2');
+compactHas(/td\.input$/, /grid-row:\s*5\s*;/, 'the slider cell (td.input) must sit in grid-row: 5');
+checks++;
+if (!/html\.ng-touch-compact \.dd-dz-compact[^{]*td:is\(#img/.test(compactDoctor)) {
+    fail('doctor.css: the compact tile icon needs a coarse-pointer size and an html.ng-touch-compact override (#301)');
+}
+
 if (failures.length) {
     failures.forEach(function (m) { console.error('FAIL ' + m); });
     console.error(failures.length + ' lint failure(s)');

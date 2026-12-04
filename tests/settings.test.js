@@ -189,6 +189,17 @@ test('sanitizeSettings: strings scrubbed, objects rejected for string settings',
     assert.deepStrictEqual(JSON.parse(JSON.stringify(P.sanitizeSettings(null))), {});
 });
 
+test('touchSize: enum validated, unknown falls back to the default', function () {
+    assert.strictEqual(P.DEFAULTS.touchSize, 'comfortable');
+    assert.strictEqual(P.sanitizeSettings({ touchSize: 'compact' }).touchSize, 'compact');
+    assert.strictEqual(P.sanitizeSettings({ touchSize: 'comfortable' }).touchSize, 'comfortable');
+    ['huge', '', 'COMPACT', 1, true, null, { a: 1 }, ['compact']].forEach(function (v) {
+        assert.ok(!('touchSize' in P.sanitizeSettings({ touchSize: v })), 'dropped: ' + JSON.stringify(v));
+    });
+    assert.strictEqual(P.deserializeSettings({ touchSize: 'huge' }).touchSize, 'comfortable');
+    assert.strictEqual(P.deserializeSettings({ touchSize: 'compact' }).touchSize, 'compact');
+});
+
 test('deserializeSettings layers over DEFAULTS and yields strict colours', function () {
     var d = P.deserializeSettings({ accentColor: 'nope', bgColor: '#123' });
     assert.strictEqual(d.accentColor, P.DEFAULTS.accentColor);

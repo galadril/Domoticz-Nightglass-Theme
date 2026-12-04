@@ -586,6 +586,7 @@
 
         statusBar:          true,
         connectionBanner:   true,
+        touchSize:          'comfortable',
         liveToasts:         true,
         liveToastFilter:    'meaningful',
         liveToastDuration:  '4',
@@ -1106,6 +1107,9 @@
         return m ? ('#' + m[1] + m[1] + m[2] + m[2] + m[3] + m[3]).toLowerCase() : '';
     }
     var COLOR_KEY_RE = /Color(Light)?$/;
+    /* Settings with a closed set of values: anything else is dropped and the
+       default applies. */
+    var ENUM_VALUES = { touchSize: ['comfortable', 'compact'] };
 
     function sanitizeSettings(obj) {
         var out = {};
@@ -1113,7 +1117,9 @@
             if (key === '__proto__' || key === 'constructor' || key === 'prototype') return;
             var v = obj[key];
             var def = DEFAULTS[key];
-            if (typeof def === 'boolean') {
+            if (ENUM_VALUES[key]) {
+                if (typeof v !== 'string' || ENUM_VALUES[key].indexOf(v) === -1) return;
+            } else if (typeof def === 'boolean') {
                 if (typeof v !== 'boolean') return;
             } else if (COLOR_KEY_RE.test(key)) {
                 v = normHex(v);
@@ -1775,6 +1781,9 @@
         // At-a-Glance Status Bar (hidden via CSS; statusbar.js stays idle)
         root.classList.toggle('ng-sb-off', !_settings.statusBar);
 
+        // Touch target size (CSS in doctor.css, coarse pointers only)
+        root.classList.toggle('ng-touch-compact', _settings.touchSize === 'compact');
+
         // Connection-lost banner
         root.classList.toggle('ng-cb-off', !_settings.connectionBanner);
         if (window._ngConnBannerApply) window._ngConnBannerApply(!!_settings.connectionBanner);
@@ -2000,6 +2009,10 @@
             slider('fontSize', 'Base Font Size', 80, 125, 5, '%', 'Scale the entire interface') +
             slider('iconSize', 'Device Icon Size', 60, 150, 5, '%', 'Scale device icons on cards') +
             toggle('showLastUpdate', 'Show Last Update', 'Show the formatted timestamp footer on device cards') +
+            select('touchSize', 'Touch Target Size', [
+                { value: 'comfortable', label: 'Comfortable' },
+                { value: 'compact',     label: 'Compact' }
+            ], 'On touch screens. Compact keeps buttons small and enlarges the tap area where there is room (not in the top bar)') +
             toggle('uppercaseNames', 'Uppercase Device Names', 'Force device names to UPPERCASE on cards') +
             toggle('longPressToggle', 'Hold to Switch', 'Press and hold a card\'s icon to switch the device on or off — works on colour lights, where a click opens the picker') +
 
@@ -4895,6 +4908,7 @@
         DEFAULTS: DEFAULTS,
         normHex: normHex,
         sanitizeSettings: sanitizeSettings,
+        ENUM_VALUES: ENUM_VALUES,
         deserializeSettings: deserializeSettings,
         serializeSettings: serializeSettings,
         sanitizePreset: sanitizePreset,
