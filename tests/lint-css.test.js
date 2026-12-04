@@ -205,6 +205,20 @@ if (!/\.navbar \.nav > li\s*\{[^}]*transform:\s*translateY\(0\)/.test(layoutCss)
     fail('layout.css: ".navbar .nav > li" needs transform: translateY(0) (containing block for the fixed dropdown menus)');
 }
 
+/* Compact Dynamic Dashboard tile (#301): the grid layout and the coarse-pointer
+   icon size must stay, and the compact block must not flow the footer absolutely. */
+checks++;
+var compactCss = fs.readFileSync(path.join(CSS_DIR, 'components.css'), 'utf8').replace(/\r/g, '');
+if (!/\.dd-dz-compact[^{]*tbody tr\s*\{[^}]*display:\s*grid\s*!important/.test(compactCss) ||
+    !/\.dd-dz-compact[^{]*\.dz-card-footer \.dz-time\s*\{[^}]*position:\s*static\s*!important/.test(compactCss)) {
+    fail('components.css: the .dd-dz-compact tile needs its grid row and a static footer timestamp (#301)');
+}
+checks++;
+var compactDoctor = fs.readFileSync(path.join(CSS_DIR, 'doctor.css'), 'utf8').replace(/\r/g, '');
+if (!/html\.ng-touch-compact \.dd-dz-compact[^{]*td:is\(#img/.test(compactDoctor)) {
+    fail('doctor.css: the compact tile icon needs a coarse-pointer size and an html.ng-touch-compact override (#301)');
+}
+
 if (failures.length) {
     failures.forEach(function (m) { console.error('FAIL ' + m); });
     console.error(failures.length + ' lint failure(s)');

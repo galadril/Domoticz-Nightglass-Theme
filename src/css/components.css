@@ -372,8 +372,13 @@
     border: none !important;
     box-shadow: none !important;
     transform: none !important;
+    will-change: auto !important;
     min-height: 0 !important;
-    padding: 0 !important;
+    height: auto !important;
+    box-sizing: border-box !important;
+    /* Same inset as a normal card (12px 14px); the tile surface is the
+       grid cell, so the padding lives on the embedded card. */
+    padding: var(--dz-sp-3) var(--dz-sp-4) !important;
 }
 
 .dd-dz-compact .dd-dz-inner .dz-temp-accent::after,
@@ -397,20 +402,223 @@
     background: transparent !important;
 }
 
-/* The name chip keeps its tint but only over its own text: it must not grow to
-   fill the tile (the #id inside :is() lifts specificity over the card rules in
-   cards.css section 6b). */
-.dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr td:first-child {
-    display: inline-block !important;
-    position: static !important;
+/* ── Compact tile layout (#301) ───────────────────────────────────
+   One horizontal row, like the tour's mini cards: a framed icon on the left
+   (36px, tint ring from cards.css 6d-i), then the name (plain bold xs), the
+   value (md bold) and an optional status line stacked in one text column;
+   the slider / selector buttons take the full width underneath and the
+   "last seen" line closes the tile. The tile HEIGHT comes from the Dynamic
+   Dashboard grid cell, which the theme does not control: nothing here sets a
+   min-height; the content is centred with auto margins (which, unlike
+   justify-content: center, never push content out of the top of a short
+   cell) and the footer is last in the flow, so a cell that is too short clips
+   the footer first.
+
+   Cascade: the cards.css rules for these cells are ID-based and !important
+   (positional chains such as `td:first-child + td + td`, specificity about
+   1,1,6). Every selector below starts from the table id inside :is() (one
+   ID), adds two ancestor classes and, for the cells, an ID of their own, so
+   they beat those rules; inline Domoticz styles on the slider need
+   !important. Not verified in a browser. */
+
+.dd-dz-compact .dd-dz-inner {
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    height: 100%;
+    min-width: 0;
+}
+
+.dd-dz-compact .dd-dz-inner > *,
+.dd-dz-compact .dd-dz-inner .span4 {
+    float: none;
+    width: 100%;
+    min-width: 0;
+    margin-top: auto;
+    margin-bottom: auto;
+    margin-left: 0;
+    margin-right: 0;
+    box-sizing: border-box;
+}
+
+.dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) {
+    width: 100% !important;
+    height: auto !important;
+    table-layout: auto;
+}
+
+/* Row = grid: columns 1-3 hold up to three icon cells (empty tracks are 0
+   wide, so a single icon gets no extra gap), column 4 holds the text. */
+.dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tbody tr {
+    display: grid !important;
+    grid-template-columns: repeat(3, auto) minmax(0, 1fr);
+    align-items: center;
+    column-gap: 0;
+    row-gap: 0;
+    height: auto !important;
+    padding: 0 !important;
+}
+
+.dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td {
+    box-sizing: border-box;
+    min-width: 0;
     float: none !important;
-    flex: 0 0 auto !important;
-    align-self: flex-start !important;
+}
+
+/* Name: plain bold text, no chip (tour look) */
+.dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td:first-child {
+    grid-column: 4;
+    grid-row: 1;
+    align-self: end;
+    justify-self: stretch;
+    display: block !important;
+    position: static !important;
     width: auto !important;
     max-width: 100% !important;
     height: auto !important;
     min-height: 0 !important;
-    box-sizing: border-box;
+    margin: 0 !important;
+    font-size: var(--dz-fs-xs) !important;
+    font-weight: 700 !important;
+    line-height: 1.5 !important;
+    letter-spacing: 0;
+    text-transform: none;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.dd-dz-compact .dd-dz-inner div.item:not(:is(.statusProtected, .statusTimeout, .statusLowBattery)) .dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td:first-child {
+    padding: 0 !important;
+    background: transparent !important;
+    color: var(--dz-text) !important;
+}
+
+/* Timeout / protected / low battery keep the tinted chip and its glyph
+   (colours and ::before come from cards.css 6b), only over their own text. */
+.dd-dz-compact .dd-dz-inner div.item:is(.statusProtected, .statusTimeout, .statusLowBattery) .dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td:first-child {
+    justify-self: start;
+    padding: 0 var(--dz-sp-2) !important;
+    border-radius: var(--dz-r-sm) !important;
+}
+
+/* Value */
+.dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td#bigtext {
+    grid-column: 4;
+    grid-row: 2;
+    align-self: start;
+    margin: 0 !important;
+    padding: 0 !important;
+    min-height: 0 !important;
+    font-size: var(--dz-fs-md) !important;
+    font-weight: 700 !important;
+    line-height: 1.3 !important;
+    color: var(--dz-text) !important;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* Long multi-value text: two smaller lines (as #286), not a cut-off */
+.dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td#bigtext.dz-bigtext-long {
+    display: -webkit-box !important;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    white-space: normal !important;
+    font-size: var(--dz-fs-sm) !important;
+    overflow-wrap: anywhere;
+}
+
+/* Icon cells: size, ring and tint stay with cards.css (6d, 6d-i). Relative
+   (not static) so the hold-to-switch fill (::after, absolute) keeps its box. */
+.dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td:is(#img, #img1, #img2, #img3) {
+    position: relative !important;
+    top: auto !important;
+    left: auto !important;
+    grid-row: 1 / 3;
+    align-self: center;
+    margin: 0 var(--dz-sp-3) 0 0 !important;
+}
+.dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td:is(#img, #img1) { grid-column: 1; }
+.dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td#img2 { grid-column: 2; }
+.dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td#img3 { grid-column: 3; }
+
+/* Status line under the value */
+.dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td#status {
+    grid-column: 4;
+    grid-row: 3;
+    margin: var(--dz-sp-1) 0 0 !important;
+    padding: 0 !important;
+    min-height: 0 !important;
+    font-size: var(--dz-fs-xs) !important;
+    line-height: 1.4 !important;
+    color: var(--dz-text-muted) !important;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td#status:empty { display: none !important; }
+/* Selector buttons / dropdowns / action buttons need the whole width */
+.dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td#status:has(.btn-group, select, .ui-selectmenu-button, a.btnstyle, a.btnstyle3, button, input[type="button"]) {
+    grid-column: 1 / -1;
+    grid-row: 4;
+    margin-top: var(--dz-sp-2) !important;
+}
+
+/* Dimmer / blinds slider: full-width row (the inline margin-left / width
+   Domoticz writes are overridden by cards.css 6h with !important; the
+   padding leaves room for the 18px knob at either end) */
+.dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td.input {
+    grid-column: 1 / -1;
+    grid-row: 5;
+    margin: var(--dz-sp-2) 0 0 !important;
+    padding: 0 var(--dz-sp-2) !important;
+    border-top: 0 !important;
+}
+.dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td.input .dimslider,
+.dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td.input div[class*="dimslider"] {
+    margin-top: var(--dz-sp-2) !important;
+    margin-bottom: var(--dz-sp-1) !important;
+}
+
+.dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td:is(#type, .options) {
+    grid-column: 1 / -1;
+    grid-row: 6;
+    position: static !important;
+    margin: var(--dz-sp-2) 0 0 !important;
+    padding: 0 !important;
+}
+
+/* Blinds / multi-icon: text across the top, the icons in their own row */
+.dd-dz-compact .dd-dz-inner table:is(#itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td:first-child,
+.dd-dz-compact .dd-dz-inner table:is(#itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td#bigtext { grid-column: 1 / -1; }
+.dd-dz-compact .dd-dz-inner table:is(#itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td:is(#img, #img1, #img2, #img3) {
+    grid-row: 3;
+    margin: var(--dz-sp-2) var(--dz-sp-2) 0 0 !important;
+}
+.dd-dz-compact .dd-dz-inner table:is(#itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td#status {
+    grid-column: 1 / -1;
+    grid-row: 4;
+}
+
+/* "Last seen": the old cell stays hidden as in normal cards; the footer
+   line (.dz-time, card-features.js) is a small muted last row in the flow. */
+.dd-dz-compact .dd-dz-inner .dz-card-footer {
+    display: block;
+    margin: var(--dz-sp-1) 0 0 !important;
+    padding: 0;
+    min-width: 0;
+}
+.dd-dz-compact .dd-dz-inner .dz-card-footer .dz-time {
+    display: block;
+    position: static !important;
+    right: auto !important;
+    font-size: var(--dz-fs-xs) !important;
+    line-height: 1.5;
+    color: var(--dz-text-muted) !important;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 /* Edit mode: solid ring instead of dashed outline */

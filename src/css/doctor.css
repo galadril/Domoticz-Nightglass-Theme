@@ -905,3 +905,17 @@ body table[id^="itemtable"] tr .ui-slider .ui-slider-handle:focus-visible,
     .ng-rf-section-label { padding-top: 16px; }
     html.ng-touch-compact .ng-rf-section-label { padding-top: 7px; }
 }
+
+/* Dynamic Dashboard compact tile (#301): the icon cell is the tap target for
+   switching, so it is 44px (scaled like the normal icon cell) with a mouse-sized
+   visual in the Compact touch size. Not browser-verified. */
+@media (pointer: coarse) {
+    .dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td:is(#img, #img1, #img2, #img3) {
+        width: calc(44px * var(--ng-icon-scale, 1)) !important;
+        height: calc(44px * var(--ng-icon-scale, 1)) !important;
+    }
+    html.ng-touch-compact .dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td:is(#img, #img1, #img2, #img3) {
+        width: calc(36px * var(--ng-icon-scale, 1)) !important;
+        height: calc(36px * var(--ng-icon-scale, 1)) !important;
+    }
+}
