@@ -212,6 +212,14 @@ body table[id^="itemtable"] tr td:first-child + td + td:hover img {
         pointer-events: none;
     }
 
+    /* The desktop identity transform on top-level items (layout.css) makes
+       each <li> the containing block of its position:fixed menu. The mobile
+       panel and scrim are anchored to the viewport (top:54px, full width),
+       so the transform must go or the panel collapses inside the item. */
+    .navbar .nav > li {
+        transform: none;
+    }
+
     /* ── Level-1: full-screen panel ───────────────────────────── */
     .navbar .nav .dropdown-menu {
         position: fixed !important;
