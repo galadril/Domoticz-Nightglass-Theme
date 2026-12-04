@@ -205,6 +205,15 @@ if (!/\.navbar \.nav > li\s*\{[^}]*transform:\s*translateY\(0\)/.test(layoutCss)
     fail('layout.css: ".navbar .nav > li" needs transform: translateY(0) (containing block for the fixed dropdown menus)');
 }
 
+/* Issue #313: the mobile (max-width 767px) full-screen menu and its scrim are
+   fixed to the viewport, so the top-level li must NOT be transformed there. */
+checks++;
+var animCss = fs.readFileSync(path.join(CSS_DIR, 'animations.css'), 'utf8').replace(/\r/g, '');
+var mobBlock = animCss.slice(animCss.indexOf('@media (max-width: 767px)'));
+if (!/\.navbar \.nav > li\s*\{[^}]*transform:\s*none/.test(mobBlock)) {
+    fail('animations.css: the mobile block needs ".navbar .nav > li { transform: none }" (fixed menu anchors to the viewport, #313)');
+}
+
 /* Compact Dynamic Dashboard tile (#301). Every selector that mentions
    .dd-dz-compact (components.css and doctor.css, comments ignored) must start
    with ".dd-dz-compact .dd-dz-inner" or "html.ng-touch-compact .dd-dz-compact
