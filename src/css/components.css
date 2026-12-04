@@ -601,6 +601,18 @@
     overflow-wrap: anywhere;
 }
 
+/* Text devices (.dz-text-device on the .itemBlock, card-features.js): the hero
+   value stays hidden (cards.css 6m, display: none !important) even when flagged
+   dz-bigtext-long: this rule has the same specificity as the long rule above and
+   comes after it. The message (.dz-text-msg, inside td#status) spans the whole
+   row instead of sitting under an empty value column. */
+.dd-dz-compact .dd-dz-inner .dz-text-device table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td#bigtext {
+    display: none !important;
+}
+.dd-dz-compact .dd-dz-inner .dz-text-device table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td#status {
+    grid-column: 1 / -1;
+}
+
 /* Icon cells: size, ring and tint stay with cards.css (6d, 6d-i). Relative
    (not static) so the hold-to-switch fill (::after, absolute) keeps its box. */
 .dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td:is(#img, #img1, #img2, #img3) {
