@@ -442,9 +442,17 @@
 }
 
 .dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) {
+    display: block;
     width: 100% !important;
     height: auto !important;
     table-layout: auto;
+}
+
+/* A block table and tbody keep the grid row a plain block child (no anonymous
+   table-cell wrapper that a nowrap long name could blow up). */
+.dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) > tbody {
+    display: block;
+    width: 100%;
 }
 
 /* Row = grid: columns 1-3 hold up to three icon cells (empty tracks are 0
