@@ -488,15 +488,22 @@
     text-overflow: ellipsis;
 }
 
-.dd-dz-compact .dd-dz-inner div.item:not(:is(.statusProtected, .statusTimeout, .statusLowBattery)) .dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td:first-child {
+.dd-dz-compact .dd-dz-inner div.item:not(:is(.statusProtected, .statusTimeout, .statusLowBattery, .statusDisabled)) table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td:first-child {
     padding: 0 !important;
     background: transparent !important;
     color: var(--dz-text) !important;
 }
 
+/* Disabled: plain name too, but it keeps the muted colour (cards.css 6b) */
+.dd-dz-compact .dd-dz-inner div.item.statusDisabled table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td:first-child {
+    padding: 0 !important;
+    background: transparent !important;
+    color: var(--dz-text-muted) !important;
+}
+
 /* Timeout / protected / low battery keep the tinted chip and its glyph
    (colours and ::before come from cards.css 6b), only over their own text. */
-.dd-dz-compact .dd-dz-inner div.item:is(.statusProtected, .statusTimeout, .statusLowBattery) .dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td:first-child {
+.dd-dz-compact .dd-dz-inner div.item:is(.statusProtected, .statusTimeout, .statusLowBattery) table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td:first-child {
     justify-self: start;
     padding: 0 var(--dz-sp-2) !important;
     border-radius: var(--dz-r-sm) !important;
