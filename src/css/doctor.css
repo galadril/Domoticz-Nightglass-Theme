@@ -806,9 +806,87 @@ body table[id^="itemtable"] tr .ui-slider .ui-slider-handle:focus-visible,
         left: -15px;
         right: -15px;
     }
+
+    /* ── Compact touch size (Settings: Touch target size = Compact) ────
+       html.ng-touch-compact is toggled by applySettings(). Visuals go back
+       to the sizes used with a mouse; the 44px tap area is kept with an
+       invisible ::after centred on the control (at least 44px each way,
+       never smaller than the control), so layout does not change. The
+       generic hit area skips cards (table[id^="itemtable"]), which have
+       their own rules above. Neighbouring controls closer than 44px apart
+       have overlapping hit areas; the one later in the DOM wins the tap.
+       Placed after the comfortable rules on purpose. Not browser-verified. */
+    html.ng-touch-compact #topBar { --topbar-h: 26px; }
+    @media (max-width: 420px) { html.ng-touch-compact #topBar { --topbar-h: 24px; } }
+
+    html.ng-touch-compact .btn,
+    html.ng-touch-compact .btnsmall,
+    html.ng-touch-compact .btnsmall-sel,
+    html.ng-touch-compact .btn-modern,
+    html.ng-touch-compact table .btn,
+    html.ng-touch-compact table .btnsmall,
+    html.ng-touch-compact table .btnsmall-sel,
+    html.ng-touch-compact table .btn-modern,
+    html.ng-touch-compact .navbar .nav > li > a,
+    html.ng-touch-compact #ng-notif-btn,
+    html.ng-touch-compact .gz-back-to-top,
+    html.ng-touch-compact #dz-tb-more-btn,
+    html.ng-touch-compact #tbFiltSearch,
+    html.ng-touch-compact #tbLinks a.btn,
+    html.ng-touch-compact .ng-rf-toggle-btn,
+    html.ng-touch-compact .ng-dd-back-btn,
+    html.ng-touch-compact .ng-rf-pill,
+    html.ng-touch-compact .ng-rf-clear-all {
+        min-height: 0;
+        min-width: 0;
+    }
+    html.ng-touch-compact #topBar.dz-tb-expanded #tbLinks a.btn,
+    html.ng-touch-compact #topBar.dz-tb-expanded #tbLinks a.btn.btn-xs { min-height: 38px !important; }
+    html.ng-touch-compact .ng-rf-section { min-height: 0; }
+
+    /* :where() keeps specificity at zero, so any rule that sets its own
+       position (fixed back-to-top, absolute chips) still wins. */
+    :where(html.ng-touch-compact .btn,
+           html.ng-touch-compact .btnsmall,
+           html.ng-touch-compact .btnsmall-sel,
+           html.ng-touch-compact .btn-modern,
+           html.ng-touch-compact .navbar .nav > li > a,
+           html.ng-touch-compact #ng-notif-btn,
+           html.ng-touch-compact .gz-back-to-top,
+           html.ng-touch-compact #dz-tb-more-btn,
+           html.ng-touch-compact #tbFiltSearch,
+           html.ng-touch-compact .ng-rf-toggle-btn,
+           html.ng-touch-compact .ng-dd-back-btn,
+           html.ng-touch-compact .ng-rf-pill,
+           html.ng-touch-compact .ng-rf-clear-all) { position: relative; }
+
+    html.ng-touch-compact .btn:not(table[id^="itemtable"] *)::after,
+    html.ng-touch-compact .btnsmall:not(table[id^="itemtable"] *)::after,
+    html.ng-touch-compact .btnsmall-sel:not(table[id^="itemtable"] *)::after,
+    html.ng-touch-compact .btn-modern:not(table[id^="itemtable"] *)::after,
+    html.ng-touch-compact .navbar .nav > li > a::after,
+    html.ng-touch-compact #ng-notif-btn::after,
+    html.ng-touch-compact #dz-tb-more-btn::after,
+    html.ng-touch-compact #tbFiltSearch::after,
+    html.ng-touch-compact .ng-rf-toggle-btn::after,
+    html.ng-touch-compact .ng-dd-back-btn::after,
+    html.ng-touch-compact .ng-rf-pill::after,
+    html.ng-touch-compact .ng-rf-clear-all::after,
+    html.ng-touch-compact .gz-back-to-top::before {
+        content: "";
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        width: 100%;
+        height: 100%;
+        min-width: 44px;
+        min-height: 44px;
+        transform: translate(-50%, -50%);
+    }
 }
 
 /* Room filter label stays centred on the first (44px) pill row */
 @media (pointer: coarse) and (min-width: 769px) {
     .ng-rf-section-label { padding-top: 16px; }
+    html.ng-touch-compact .ng-rf-section-label { padding-top: 7px; }
 }
