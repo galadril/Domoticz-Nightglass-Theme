@@ -205,13 +205,48 @@ if (!/\.navbar \.nav > li\s*\{[^}]*transform:\s*translateY\(0\)/.test(layoutCss)
     fail('layout.css: ".navbar .nav > li" needs transform: translateY(0) (containing block for the fixed dropdown menus)');
 }
 
-/* Compact Dynamic Dashboard tile (#301): the grid layout and the coarse-pointer
-   icon size must stay, and the compact block must not flow the footer absolutely. */
-checks++;
+/* Compact Dynamic Dashboard tile (#301). Every selector that mentions
+   .dd-dz-compact must mention it once and before div.item (a duplicated prefix
+   inside div.item can never match), the row must stay a grid and the footer
+   timestamp static. */
 var compactCss = fs.readFileSync(path.join(CSS_DIR, 'components.css'), 'utf8').replace(/\r/g, '');
-if (!/\.dd-dz-compact[^{]*tbody tr\s*\{[^}]*display:\s*grid\s*!important/.test(compactCss) ||
-    !/\.dd-dz-compact[^{]*\.dz-card-footer \.dz-time\s*\{[^}]*position:\s*static\s*!important/.test(compactCss)) {
-    fail('components.css: the .dd-dz-compact tile needs its grid row and a static footer timestamp (#301)');
+var compactNoComments = compactCss.replace(/\/\*[\s\S]*?\*\//g, '');
+var compactSelectors = [];
+compactNoComments.replace(/([^{}]+)\{/g, function (_, prelude) {
+    var depth = 0, cur = '';
+    for (var k = 0; k < prelude.length; k++) {
+        var ch = prelude[k];
+        if (ch === '(') depth++;
+        if (ch === ')') depth--;
+        if (ch === ',' && depth === 0) { compactSelectors.push(cur.trim()); cur = ''; } else { cur += ch; }
+    }
+    compactSelectors.push(cur.trim());
+    return '';
+});
+compactSelectors = compactSelectors.filter(function (sel) { return sel.indexOf('.dd-dz-compact') !== -1; });
+checks++;
+if (!compactSelectors.length) {
+    fail('components.css: no .dd-dz-compact selectors found (#301)');
+}
+compactSelectors.forEach(function (sel) {
+    checks++;
+    var n = sel.split('.dd-dz-compact').length - 1;
+    if (n > 1) {
+        fail('components.css: ".dd-dz-compact" appears ' + n + ' times in one selector (it can never match): ' + sel.slice(0, 120));
+    }
+    var firstCompact = sel.indexOf('.dd-dz-compact');
+    var divItem = sel.indexOf('div.item');
+    if (divItem !== -1 && firstCompact > divItem) {
+        fail('components.css: ".dd-dz-compact" must come before "div.item" in a selector: ' + sel.slice(0, 120));
+    }
+});
+checks++;
+if (!/\.dd-dz-compact[^{]*tbody tr\s*\{[^}]*display:\s*grid/.test(compactNoComments)) {
+    fail('components.css: the .dd-dz-compact tile needs its grid row (tbody tr { display: grid }) (#301)');
+}
+checks++;
+if (!/\.dd-dz-compact[^{]*\.dz-time\s*\{[^}]*position:\s*static/.test(compactNoComments)) {
+    fail('components.css: the .dd-dz-compact footer timestamp (.dz-time) must be position: static (#301)');
 }
 checks++;
 var compactDoctor = fs.readFileSync(path.join(CSS_DIR, 'doctor.css'), 'utf8').replace(/\r/g, '');
