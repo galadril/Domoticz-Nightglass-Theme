@@ -58,4 +58,16 @@ assert.strictEqual(fns.scope({ dd: false, onDashboard: false, roomsActive: true,
 });
 assert.strictEqual(fns.scope({ dd: false, onDashboard: true }).loadAll, true);
 assert.strictEqual(fns.scope({ dd: false, onDashboard: false }).loadAll, false);
+/* Clear all / chip removal: DD off on the Dashboard the favourites default is the baseline */
+var mb = /function favoritesBaseline\(dd, onDashboard\) \{[\s\S]*?\r?\n    \}\r?\n/.exec(src);
+assert(mb, 'favoritesBaseline not found');
+var baseline = new Function(mb[0] + '; return favoritesBaseline;')();
+assert.strictEqual(baseline(false, true), true, 'DD off Dashboard: clear returns to favourites');
+assert.strictEqual(baseline(true, true), false, 'DD on: clear means no favourites filter');
+assert.strictEqual(baseline(false, false), false, 'other routes: favourites is a plain filter');
+assert.strictEqual(baseline(true, false), false);
+/* the baseline state is not an active user filter, but is still applied */
+assert.strictEqual(sc(false, false, baseline(false, true)).favoritesApplied, true);
+assert.strictEqual(sc(false, true, baseline(false, true)).favoritesApplied, false, 'room selected, not explicit');
+
 console.log('room-filter tests passed');
