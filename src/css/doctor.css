@@ -809,9 +809,10 @@ body table[id^="itemtable"] tr .ui-slider .ui-slider-handle:focus-visible,
 
     /* ── Compact touch size (Settings: Touch target size = Compact) ────
        html.ng-touch-compact is toggled by applySettings(). Visuals go back
-       to the sizes used with a mouse; the 44px tap area is kept with an
-       invisible ::after centred on the control (at least 44px each way,
-       never smaller than the control), so layout does not change. The
+       to the sizes used with a mouse; where there is room the 44px tap area
+       is kept with an invisible ::after centred on the control (at least
+       44px each way, never smaller than the control), so layout does not
+       change. Top bar controls are the exception (see below). The
        generic hit area skips cards (table[id^="itemtable"]), which have
        their own rules above. Neighbouring controls closer than 44px apart
        have overlapping hit areas; the one later in the DOM wins the tap.
@@ -860,19 +861,33 @@ body table[id^="itemtable"] tr .ui-slider .ui-slider-handle:focus-visible,
            html.ng-touch-compact .ng-rf-pill,
            html.ng-touch-compact .ng-rf-clear-all) { position: relative; }
 
-    html.ng-touch-compact .btn:not(table[id^="itemtable"] *)::after,
-    html.ng-touch-compact .btnsmall:not(table[id^="itemtable"] *)::after,
-    html.ng-touch-compact .btnsmall-sel:not(table[id^="itemtable"] *)::after,
-    html.ng-touch-compact .btn-modern:not(table[id^="itemtable"] *)::after,
+    /* Hit areas. #topBar clips its overflow (layout.css), so the top bar
+       controls (#dz-tb-more-btn, #tbFiltSearch, .ng-rf-toggle-btn,
+       .ng-dd-back-btn, #tbLinks a.btn) get no 44px area here: they stay
+       compact and only keep the room the bar itself gives them.
+       The rule is split in two: an old WebView that does not parse a
+       complex selector inside :not() drops only the second rule, not
+       this one. */
     html.ng-touch-compact .navbar .nav > li > a::after,
     html.ng-touch-compact #ng-notif-btn::after,
-    html.ng-touch-compact #dz-tb-more-btn::after,
-    html.ng-touch-compact #tbFiltSearch::after,
-    html.ng-touch-compact .ng-rf-toggle-btn::after,
-    html.ng-touch-compact .ng-dd-back-btn::after,
     html.ng-touch-compact .ng-rf-pill::after,
     html.ng-touch-compact .ng-rf-clear-all::after,
     html.ng-touch-compact .gz-back-to-top::before {
+        content: "";
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        width: 100%;
+        height: 100%;
+        min-width: 44px;
+        min-height: 44px;
+        transform: translate(-50%, -50%);
+    }
+
+    html.ng-touch-compact .btn:not(table[id^="itemtable"] *)::after,
+    html.ng-touch-compact .btnsmall:not(table[id^="itemtable"] *)::after,
+    html.ng-touch-compact .btnsmall-sel:not(table[id^="itemtable"] *)::after,
+    html.ng-touch-compact .btn-modern:not(table[id^="itemtable"] *)::after {
         content: "";
         position: absolute;
         top: 50%;

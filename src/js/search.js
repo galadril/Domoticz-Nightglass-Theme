@@ -2012,7 +2012,7 @@
             select('touchSize', 'Touch Target Size', [
                 { value: 'comfortable', label: 'Comfortable' },
                 { value: 'compact',     label: 'Compact' }
-            ], 'On touch screens. Compact keeps buttons and the top bar small, but still enlarges the tap area') +
+            ], 'On touch screens. Compact keeps buttons small and enlarges the tap area where there is room (not in the top bar)') +
             toggle('uppercaseNames', 'Uppercase Device Names', 'Force device names to UPPERCASE on cards') +
             toggle('longPressToggle', 'Hold to Switch', 'Press and hold a card\'s icon to switch the device on or off — works on colour lights, where a click opens the picker') +
 
