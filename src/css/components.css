@@ -358,6 +358,50 @@
         overflow: auto;
     }
 
+/* Device widget frame (normal and compact). One surface: the grid cell
+   (.grid-stack-item-content: surface, 1px border, radius) draws the card; the
+   device card inside it (div.item.itemBlock) is only its content, so there is
+   no card inside a card. Nothing between the cell and the card adds an inset:
+   body / device / inner wrapper have no padding or margin and the Bootstrap
+   span wrapper (float, 20px margin-left, row-fluid tint) is a plain full-width
+   block. The card's own padding (12px 14px, from cards.css) is the one inset,
+   so text and icons sit the same distance from the cell border on every side
+   (the bottom has room for the "last seen" line). Context is in :where() so
+   the compact rules below (higher specificity, !important) still win. The
+   temperature accent (border-top) and its range gradient are kept. Not
+   verified in a browser. */
+:where(.dd-widget--dz-device) .dd-widget-body,
+:where(.dd-dz-device),
+:where(.dd-dz-device .dd-dz-inner) {
+    padding: 0;
+    margin: 0;
+    box-sizing: border-box;
+}
+
+:where(.dd-dz-device .dd-dz-inner) > div[class*="span"] {
+    float: none;
+    width: 100%;
+    min-width: 0;
+    margin-left: 0 !important;
+    margin-right: 0 !important;
+    padding: 0;
+    background: transparent !important;
+    border-radius: 0;
+    box-sizing: border-box;
+}
+
+:where(.dd-dz-device .dd-dz-inner) div.item.itemBlock,
+:where(.dd-dz-device .dd-dz-inner) .itemBlock > div.item,
+:where(.dd-dz-device .dd-dz-inner) div.item.itemBlock:hover,
+:where(.dd-dz-device .dd-dz-inner) .itemBlock:hover > div.item {
+    background: transparent;
+    border-width: 0;
+    border-radius: 0;
+    box-shadow: none !important;
+    transform: none;
+    margin: 0 !important;
+}
+
 /* Compact Device widget (Domoticz .dd-dz-compact): the dashboard tile already
    provides the card surface, so the embedded device card must not paint a second
    one (grey fill, border, temperature accent/gradient, hover lift). */
