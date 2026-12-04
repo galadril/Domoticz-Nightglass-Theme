@@ -403,11 +403,12 @@
 }
 
 /* ── Compact tile layout (#301) ───────────────────────────────────
-   One horizontal row, like the tour's mini cards: a framed icon on the left
-   (36px, tint ring from cards.css 6d-i), then the name (plain bold xs), the
-   value (md bold) and an optional status line stacked in one text column;
-   the slider / selector buttons take the full width underneath and the
-   "last seen" line closes the tile. The tile HEIGHT comes from the Dynamic
+   Same layout as the tour's mini cards (.dzt-card--mini): the name (plain
+   bold xs, one line, ellipsis) on its own row on top; under it one row with
+   the framed icon (36px, tint ring from cards.css 6d-i) on the left and the
+   value (md bold) beside it, vertically centred with the icon; the optional
+   status line under the value; the slider / selector buttons take the full
+   width underneath and the "last seen" line closes the tile. The tile HEIGHT comes from the Dynamic
    Dashboard grid cell, which the theme does not control: nothing here sets a
    min-height; the content is centred with auto margins (which, unlike
    justify-content: center, never push content out of the top of a short
@@ -456,7 +457,9 @@
 }
 
 /* Row = grid: columns 1-3 hold up to three icon cells (empty tracks are 0
-   wide, so a single icon gets no extra gap), column 4 holds the text. */
+   wide, so a single icon gets no extra gap), column 4 holds the value.
+   Rows: 1 name, 2 icon + value, 3 status, 4 buttons (status with controls),
+   5 slider, 6 type / options. */
 .dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tbody tr {
     display: grid !important;
     grid-template-columns: repeat(3, auto) minmax(0, 1fr);
@@ -475,7 +478,7 @@
 
 /* Name: plain bold text, no chip (tour look) */
 .dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td:first-child {
-    grid-column: 4;
+    grid-column: 1 / -1;
     grid-row: 1;
     align-self: end;
     justify-self: stretch;
@@ -485,7 +488,7 @@
     max-width: 100% !important;
     height: auto !important;
     min-height: 0 !important;
-    margin: 0 !important;
+    margin: 0 0 var(--dz-sp-2) !important; /* the gap to the icon / value row */
     font-size: var(--dz-fs-xs) !important;
     font-weight: 700 !important;
     line-height: 1.5 !important;
@@ -521,7 +524,7 @@
 .dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td#bigtext {
     grid-column: 4;
     grid-row: 2;
-    align-self: start;
+    align-self: center;
     margin: 0 !important;
     padding: 0 !important;
     min-height: 0 !important;
@@ -551,7 +554,7 @@
     position: relative !important;
     top: auto !important;
     left: auto !important;
-    grid-row: 1 / 3;
+    grid-row: 2;
     align-self: center;
     margin: 0 var(--dz-sp-3) 0 0 !important;
 }
@@ -586,6 +589,7 @@
 .dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td.input {
     grid-column: 1 / -1;
     grid-row: 5;
+    width: 100% !important; /* Domoticz writes width:0px inline before layout */
     margin: var(--dz-sp-2) 0 0 !important;
     padding: 0 var(--dz-sp-2) !important;
     border-top: 0 !important;
@@ -604,12 +608,16 @@
     padding: 0 !important;
 }
 
-/* Blinds / multi-icon: text across the top, the icons in their own row */
-.dd-dz-compact .dd-dz-inner table:is(#itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td:first-child,
-.dd-dz-compact .dd-dz-inner table:is(#itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td#bigtext { grid-column: 1 / -1; }
-.dd-dz-compact .dd-dz-inner table:is(#itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td:is(#img, #img1, #img2, #img3) {
+/* Blinds / multi-icon: name on top, the icons in their own row, then the
+   value and the status across the full width; the slider follows (row 5). */
+.dd-dz-compact .dd-dz-inner table:is(#itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td#bigtext {
+    grid-column: 1 / -1;
     grid-row: 3;
-    margin: var(--dz-sp-2) var(--dz-sp-2) 0 0 !important;
+    margin-top: var(--dz-sp-2) !important;
+}
+.dd-dz-compact .dd-dz-inner table:is(#itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td:is(#img, #img1, #img2, #img3) {
+    grid-row: 2;
+    margin: 0 var(--dz-sp-2) 0 0 !important;
 }
 .dd-dz-compact .dd-dz-inner table:is(#itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td#status {
     grid-column: 1 / -1;
