@@ -563,7 +563,7 @@
 .dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td#status {
     grid-column: 4;
     grid-row: 3;
-    margin: var(--dz-sp-1) 0 0 !important;
+    margin: 0 !important; /* spacing only when it holds controls (:has rule below): whitespace/comment-only cells cannot be matched by :empty */
     padding: 0 !important;
     min-height: 0 !important;
     font-size: var(--dz-fs-xs) !important;
