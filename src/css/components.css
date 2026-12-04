@@ -447,24 +447,21 @@
 }
 
 /* ── Compact tile layout (#301) ───────────────────────────────────
-   Same layout as the tour's mini cards (.dzt-card--mini): the name (plain
-   bold xs, one line, ellipsis) on its own row on top; under it one row with
-   the framed icon (36px, tint ring from cards.css 6d-i) on the left and the
-   value (md bold) beside it, vertically centred with the icon; the optional
-   status line under the value; the slider / selector buttons take the full
-   width underneath and the "last seen" line closes the tile. The tile HEIGHT comes from the Dynamic
-   Dashboard grid cell, which the theme does not control: nothing here sets a
-   min-height; the content is centred with auto margins (which, unlike
-   justify-content: center, never push content out of the top of a short
-   cell) and the footer is last in the flow, so a cell that is too short clips
-   the footer first.
+   Same layout as the tour's mini cards (.dzt-card--mini): the name (plain bold
+   xs, one line, ellipsis) on top; under it the framed icon (36px, tint ring
+   from cards.css 6d-i) with the value (md bold) beside it; then the optional
+   status line; the slider / selector buttons take the full width; the "last
+   seen" line closes the tile.
+
+   Height: it comes from the Dynamic Dashboard grid cell, which the theme does
+   not control. Nothing here sets a min-height; content is centred with auto
+   margins (never pushed out of the top of a short cell) and the footer is last
+   in the flow, so a cell that is too short clips the footer first.
 
    Cascade: the cards.css rules for these cells are ID-based and !important
-   (positional chains such as `td:first-child + td + td`, specificity about
-   1,1,6). Every selector below starts from the table id inside :is() (one
-   ID), adds two ancestor classes and, for the cells, an ID of their own, so
-   they beat those rules; inline Domoticz styles on the slider need
-   !important. Not verified in a browser. */
+   (about 1,1,6). Every selector below starts at the table id inside :is() (one
+   ID) plus two ancestor classes and, for cells, an ID of their own, so they
+   win; inline Domoticz styles need !important. Not verified in a browser. */
 
 .dd-dz-compact .dd-dz-inner {
     display: flex;
