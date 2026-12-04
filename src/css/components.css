@@ -482,6 +482,7 @@
     grid-row: 1;
     align-self: end;
     justify-self: stretch;
+    text-align: start !important;
     display: block !important;
     position: static !important;
     width: auto !important;
@@ -525,6 +526,14 @@
     grid-column: 4;
     grid-row: 2;
     align-self: center;
+    /* Left-aligned, directly beside the icon (Domoticz right-aligns #bigtext;
+       a stretched grid item would also span the free column) */
+    justify-self: start;
+    text-align: start !important;
+    float: none !important;
+    width: auto !important;
+    max-width: 100% !important;
+    padding-left: 0 !important;
     margin: 0 !important;
     padding: 0 !important;
     min-height: 0 !important;
@@ -566,6 +575,8 @@
 .dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td#status {
     grid-column: 4;
     grid-row: 3;
+    justify-self: stretch;
+    text-align: start !important;
     margin: 0 !important; /* spacing only when it holds controls (:has rule below): whitespace/comment-only cells cannot be matched by :empty */
     padding: 0 !important;
     min-height: 0 !important;
