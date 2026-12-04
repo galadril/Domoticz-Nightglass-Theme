@@ -416,6 +416,35 @@
     margin: 0 !important;
 }
 
+/* Equal tile height in view mode (#301). Domoticz (www/css/dashboard.css) sets
+   .dd-dz-inner { display:flex; align-items:flex-start } and the card keeps its
+   content height, so the visible card is only as tall as its content: dimmer /
+   selector cards (slider or button row) come out taller than a plain switch and
+   get clipped by .dd-dz-device { overflow:hidden }, while short ones stop above
+   the cell bottom. In edit mode .dd-widget paints the whole cell (panel bg and
+   border), which hides this. Stretch the span wrapper and the card to the cell
+   so every tile paints the full grid cell. Not verified in a browser. */
+.dd-widget--dz-device .dd-dz-device .dd-dz-inner {
+    align-items: stretch;
+}
+
+.dd-widget--dz-device .dd-dz-device .dd-dz-inner > div[class*="span"] {
+    height: 100%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.dd-widget--dz-device .dd-dz-device .dd-dz-inner div.item.itemBlock,
+.dd-widget--dz-device .dd-dz-device .dd-dz-inner .itemBlock > div.item {
+    flex: 1 1 auto;
+    min-height: 0;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+}
+
 /* Compact Device widget (Domoticz .dd-dz-compact): the dashboard tile already
    provides the card surface, so the embedded device card must not paint a second
    one (grey fill, border, temperature accent/gradient, hover lift). */
