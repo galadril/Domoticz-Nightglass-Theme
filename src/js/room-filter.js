@@ -66,6 +66,7 @@
     var _stripWasOpen   = false;
     var _svcPatched     = false;
     var _viewTimers     = [];     /* late-render rebuild timers; cleared on route change */
+    var _cloakTimer     = null;   /* safety timeout that always lifts the ng-rf-reloading cloak */
 
     var _planCacheReady     = false;
     var _planCacheCallbacks = [];
@@ -1626,11 +1627,36 @@
 
     /* ══ Angular hooks ══════════════════════════════════════════════ */
 
+    /* Hide the view while the room filter is not applied yet, so the first
+       Dashboard paint (DD off) does not flash every device before the
+       favourites default applies. applyFilter() lifts it; the safety timer
+       lifts it regardless, so a failed bar build never leaves a blank page. */
+    function cloakView(ms) {
+        document.body.classList.add('ng-rf-reloading');
+        if (_cloakTimer) clearTimeout(_cloakTimer);
+        _cloakTimer = setTimeout(function () {
+            _cloakTimer = null;
+            document.body.classList.remove('ng-rf-reloading');
+        }, ms);
+    }
+
+    function uncloakView() {
+        if (_cloakTimer) { clearTimeout(_cloakTimer); _cloakTimer = null; }
+        document.body.classList.remove('ng-rf-reloading');
+    }
+
     function attachHooks() {
         window.ngWhenAngular(function ($rs) {
             try { _$route = angular.element(document.body).injector().get('$route'); } catch (e) {}
 
             patchAngularServices();
+
+            /* First load: the initial route may already have started before
+               this hook existed, so cloak a plain Dashboard (DD off) here too. */
+            if (_prevPath === null && shouldLoadAllDevices(false, currentHashPath().toLowerCase(), true) &&
+                !isDynamicDashboardEnabled() && !document.getElementById('ng-room-filter')) {
+                cloakView(2000);
+            }
 
             $rs.$on('$routeChangeStart', function () {
                 var path = currentHashPath();
@@ -1653,8 +1679,13 @@
                 if (ddPlan && !isDetailPath(path)) {
                     _pendingDDPlan = String(ddPlan);
                     window.myglobals.LastPlanSelected = 0;
-                    document.body.classList.add('ng-rf-reloading');
+                    cloakView(4000);
                     log('$routeChangeStart: captured DD plan', _pendingDDPlan, '— zeroed LastPlanSelected');
+                } else if (shouldLoadAllDevices(false, path.toLowerCase(), true) && !isDynamicDashboardEnabled()) {
+                    /* Dashboard with DD off: favourites default applies in applyFilter() */
+                    cloakView(2000);
+                } else {
+                    uncloakView();
                 }
             });
 
@@ -1678,7 +1709,7 @@
                         _cameFromDD = true;
                         _pendingDDPlan = null;
                         setTimeout(function () {
-                            document.body.classList.remove('ng-rf-reloading');
+                            uncloakView();
                             fixMobileSliderWidths();
                         }, 2000);
                     } else {
