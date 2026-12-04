@@ -434,9 +434,28 @@
     min-height: 0 !important;
     height: auto !important;
     box-sizing: border-box !important;
-    /* Same inset as a normal card (12px 14px); the tile surface is the
-       grid cell, so the padding lives on the embedded card. */
+    /* Same inset as a normal card (12px 14px). */
     padding: var(--dz-sp-3) var(--dz-sp-4) !important;
+}
+
+/* Same painting layer and box as the normal widget (#301): the card
+   (div.item.itemBlock) paints the surface with the widget radius, and it fills
+   the whole cell (wrapper and card stretch, content centred inside) instead of
+   shrinking to its content and floating between auto margins, so compact and
+   normal tiles have the same visible box and height. */
+.dd-dz-compact .dd-dz-inner div.item.itemBlock,
+.dd-dz-compact .dd-dz-inner .itemBlock > div.item,
+.dd-dz-compact .dd-dz-inner div.item.itemBlock:hover,
+.dd-dz-compact .dd-dz-inner .itemBlock:hover > div.item,
+.dd-dz-compact .dd-dz-inner div.item.itemBlock.dz-temp-accent.dz-range-gradient,
+.dd-dz-compact .dd-dz-inner .itemBlock > div.item.dz-temp-accent.dz-range-gradient {
+    background: var(--dz-surface) !important;
+    border-radius: var(--dz-widget-border-radius) !important;
+    margin: 0 !important;
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
 }
 
 .dd-dz-compact .dd-dz-inner .dz-temp-accent::after,
@@ -450,7 +469,15 @@
 .dd-dz-compact {
     background: var(--dz-surface) !important;
     border-radius: var(--dz-widget-border-radius, var(--dz-r-lg)) !important;
-    overflow: hidden;
+    overflow: clip;
+}
+
+.dd-dz-compact .dd-dz-inner > div[class*="span"] {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    min-height: 0;
 }
 
 .dd-dz-compact .dd-dz-inner,
