@@ -18,4 +18,44 @@ assert.strictEqual(label({ Type: 'Managed Counter', SubType: 'Managed Counter' }
 assert.strictEqual(label({ Type: 'Lighting 2', SubType: 'AC', SwitchType: 'Dimmer' }), 'Dimmer');
 assert.strictEqual(label({ Type: 'General', SubType: 'Pressure' }), 'Pressure');
 assert.strictEqual(label({ Type: 'Energy', SubType: 'kWh' }), 'Energy');
+/* #171: scope of the plain Dashboard. DD on/off x room selected/not x favourites default. */
+var ms = /function dashboardScope\(s\) \{[\s\S]*?\r?\n    \}\r?\n/.exec(src);
+assert(ms, 'dashboardScope not found');
+var mo = /function shouldLoadAllDevices\(dd, path, routeScoped\) \{[\s\S]*?\r?\n    \}\r?\n/.exec(src);
+assert(mo, 'shouldLoadAllDevices not found');
+var fns = new Function(ms[0] + mo[0] + '; return { scope: dashboardScope, load: shouldLoadAllDevices };')();
+function sc(dd, rooms, fav, expl) {
+    return fns.scope({ dd: dd, onDashboard: true, roomsActive: rooms, favorites: fav, favExplicit: !!expl });
+}
+/* DD off, no filter: favourites only (Domoticz default) */
+assert.strictEqual(sc(false, false, true).favoritesApplied, true);
+/* DD off, room selected: all devices of the room, favourites default bypassed */
+assert.strictEqual(sc(false, true, true).favoritesApplied, false);
+/* ... unless the user asked for favourites explicitly */
+assert.strictEqual(sc(false, true, true, true).favoritesApplied, true);
+/* room cleared again: default returns */
+assert.strictEqual(sc(false, false, true).favoritesApplied, true);
+/* user chose "All": stays all */
+assert.strictEqual(sc(false, false, false).favoritesApplied, false);
+assert.strictEqual(sc(false, true, false).favoritesApplied, false);
+/* DD on: unchanged, the flag is applied as is */
+assert.strictEqual(sc(true, false, true).favoritesApplied, true);
+assert.strictEqual(sc(true, true, true).favoritesApplied, true);
+assert.strictEqual(sc(true, true, false).favoritesApplied, false);
+/* off the Dashboard the flag is a plain user filter */
+assert.strictEqual(fns.scope({ dd: false, onDashboard: false, roomsActive: true, favorites: true }).favoritesApplied, true);
+/* loading: Dashboard loads all used devices with DD on or off; other routes untouched */
+['dashboard', ''].forEach(function (p) {
+    assert.strictEqual(fns.load(false, p, true), true);
+    assert.strictEqual(fns.load(true, p, true), true);
+    assert.strictEqual(fns.load(false, p, false), true);
+});
+['lightswitches', 'utility', 'temperature', 'weather', 'scenes'].forEach(function (p) {
+    assert.strictEqual(fns.load(false, p, true), false);
+    assert.strictEqual(fns.load(false, p, false), false);
+    assert.strictEqual(fns.load(true, p, true), false);
+    assert.strictEqual(fns.load(true, p, false), true, 'DD on: service patch stays unconditional');
+});
+assert.strictEqual(fns.scope({ dd: false, onDashboard: true }).loadAll, true);
+assert.strictEqual(fns.scope({ dd: false, onDashboard: false }).loadAll, false);
 console.log('room-filter tests passed');

@@ -6,9 +6,10 @@
    no comboroom manipulation, no Angular route reloads.
 
    Angular's dashboardService.loadFavorites is patched to return all used
-   devices (when Dynamic Dashboard is enabled) so every device is in the DOM
-   for client-side filtering.  When DD is disabled the Dashboard retains its
-   default favorites-only load and filters are scoped to those favorites.
+   devices so every device is in the DOM for client-side filtering.  With
+   Dynamic Dashboard off the plain Dashboard also loads all used devices, but
+   starts on a favourites default filter (same view as Domoticz); the default
+   is bypassed while a room is selected (#171, see dashboardScope).
 
    Filter dimensions are computed from what's on the current page:
      Rooms    — from PlanIDs; persists across all page navigations
@@ -60,6 +61,7 @@
     var _safetyTimer    = null;
     var _buildBarTimer  = null;
     var _cameFromDD     = false;
+    var _favExplicit    = false;   /* user clicked the Favourites pill (DD off: survives a room) */
     var _$route         = null;
     var _stripWasOpen   = false;
     var _svcPatched     = false;
@@ -86,6 +88,52 @@
             var rs = angular.element(document.body).injector().get('$rootScope');
             return !!(rs.config && rs.config.EnableTabDashboardDynamic);
         } catch (e) { return false; }
+    }
+
+    /* Scope of the plain Dashboard (#171). Pure: tests/room-filter.test.js.
+         s.dd            Dynamic Dashboard enabled
+         s.onDashboard   current route is the Dashboard
+         s.roomsActive   at least one room is selected
+         s.favorites     the favourites flag (auto-applied default or a click)
+         s.favExplicit   the user clicked the Favourites pill
+       Returns { loadAll, favoritesApplied }.
+       loadAll: the Dashboard loads every used device (not only starred) so a
+       room can be filtered client-side; the default no-filter view is kept
+       to favourites by the favourites flag.
+       favoritesApplied: with DD on, or off the Dashboard, the flag is
+       applied as is. With DD off on the Dashboard the flag is only a default:
+       it is bypassed while a room is selected (a room is a filter over all
+       devices) unless the user asked for favourites explicitly. */
+    function dashboardScope(s) {
+        var applied = !!s.favorites;
+        if (applied && !s.dd && s.onDashboard) {
+            applied = !s.roomsActive || !!s.favExplicit;
+        }
+        return { loadAll: !!s.dd || !!s.onDashboard, favoritesApplied: applied };
+    }
+
+    /* True when the Dashboard route should be loaded with all used devices.
+       routeScoped: the per-request patches (domoticzApi / livesocket) only
+       touch Dashboard requests; the service patch replaces loadFavorites,
+       which with DD on has always been unconditional. */
+    function shouldLoadAllDevices(dd, path, routeScoped) {
+        var onDash = path === 'dashboard' || path === '';
+        if (routeScoped) return onDash;
+        return !!dd || onDash;
+    }
+
+    function favsEffective(favorites, explicit, roomsCount) {
+        return dashboardScope({
+            dd:           isDynamicDashboardEnabled(),
+            onDashboard:  ['dashboard', ''].indexOf(currentHashPath().toLowerCase()) !== -1,
+            roomsActive:  roomsCount > 0,
+            favorites:    favorites,
+            favExplicit:  explicit
+        }).favoritesApplied;
+    }
+
+    function favsInEffect() {
+        return favsEffective(_activeFilters.favorites, _favExplicit, _activeFilters.rooms.length);
     }
 
     /* Returns 'on', 'off', or null (unrecognised / not binary) for a device. */
@@ -328,20 +376,14 @@
     /* Return all devices from _deviceMap that belong on the current route.
        Used for computing filter sections (always reflects the full set of
        available devices, regardless of what is currently rendered in the DOM).
-       Exception: when the Dynamic Dashboard is disabled and the path is the
-       plain Dashboard, only favorites are loaded into the DOM so sections must
-       be computed from favorites only to keep filters in sync. */
+       The plain Dashboard loads every used device whether or not Dynamic
+       Dashboard is on (#171); favourites are a default filter on top. */
     function getRouteDevices() {
         var allDevs = [];
         Object.keys(_deviceMap).forEach(function (k) { allDevs.push(_deviceMap[k]); });
         if (!allDevs.length) return [];
 
         var path = currentHashPath().toLowerCase();
-
-        /* Plain Dashboard without DD — only favorites are rendered */
-        if ((path === 'dashboard' || path === '') && !isDynamicDashboardEnabled()) {
-            return allDevs.filter(function (d) { return d.Favorite == 1; });
-        }
 
         if (path === 'lightswitches' || path === 'switches' || path === 'lights') {
             return allDevs.filter(function (d) {
@@ -609,12 +651,12 @@
         }
 
         /* Favourites section:
-           - DD disabled + mobile: skip — Domoticz already loads only favorites,
-             filter would be redundant.
-           - DD enabled + mobile: always add — favorites is auto-applied as default;
-             this makes the active pill visible and lets the user toggle it off.
+           - mobile Dashboard (DD on or off): always add — favorites is
+             auto-applied as default; this makes the active pill visible and lets
+             the user toggle it off. With DD off the default is bypassed while a
+             room is selected (see dashboardScope).
            - All other routes: add only when there is a mix of fav / non-fav devices. */
-        if (isDynamicDashboardEnabled() && isOnMobileDashboardView()) {
+        if (isOnMobileDashboardView()) {
             _filterSections.push({
                 id:     'favorites',
                 label:  'Show',
@@ -683,7 +725,7 @@
         var roomsActive   = _activeFilters.rooms.length    > 0;
         var typesActive   = _activeFilters.types.length    > 0;
         var hwActive      = _activeFilters.hardware.length > 0;
-        var favsActive    = _activeFilters.favorites;
+        var favsActive    = favsInEffect();
         var stateActive   = _activeFilters.state !== null;
         var cards         = getCards();
         /* Track unique device idx to avoid double-counting devices that appear in
@@ -750,15 +792,7 @@
             summaryEl.textContent = isAnyFilterActive()
                 ? ('Showing ' + visibleCount + ' of ' + totalCount + ' devices')
                 : (totalCount + ' devices');
-            /* Without Dynamic Dashboard Domoticz only loads favourites on the
-               plain Dashboard (#171); say so instead of looking like a bug. */
-            var _favOnly = isOnMobileDashboardView() && !isDynamicDashboardEnabled();
-            if (_favOnly) {
-                summaryEl.textContent += ' \u2014 favourites only. Enable Dynamic Dashboard to filter all devices.';
-                summaryEl.title = 'The Dashboard only loads favourite devices unless Dynamic Dashboard is enabled in Setup > Settings.';
-            } else if (summaryEl.title) {
-                summaryEl.removeAttribute('title');
-            }
+            if (summaryEl.title) summaryEl.removeAttribute('title');
         }
 
         syncPills();
@@ -780,7 +814,7 @@
         return _activeFilters.rooms.length    > 0 ||
                _activeFilters.types.length    > 0 ||
                _activeFilters.hardware.length > 0 ||
-               _activeFilters.favorites                ||
+               favsInEffect()                          ||
                _activeFilters.state !== null;
     }
 
@@ -800,10 +834,12 @@
             types:     _activeFilters.types.slice(),
             hardware:  _activeFilters.hardware.slice(),
             favorites: _activeFilters.favorites,
+            favExplicit: _favExplicit,
             state:     _activeFilters.state
         };
         if (dim === 'favorites') {
-            hypo.favorites = (value === 'favorites');
+            hypo.favorites   = (value === 'favorites');
+            hypo.favExplicit = hypo.favorites;
         } else if (dim === 'state') {
             hypo.state = (value === '') ? null : value;
         } else if (value === '') {
@@ -811,6 +847,8 @@
         } else {
             hypo[dim] = [value];
         }
+
+        var hypoFavs = favsEffective(hypo.favorites, hypo.favExplicit, hypo.rooms.length);
 
         return devices.filter(function (dev) {
             var idx = String(dev.idx);
@@ -837,7 +875,7 @@
                 if (getDeviceStateLabel(dev) !== hypo.state) return false;
             }
 
-            if (hypo.favorites) {
+            if (hypoFavs) {
                 if (dev.Favorite != 1) return false;
             }
 
@@ -850,6 +888,7 @@
         _activeFilters.types     = [];
         _activeFilters.hardware  = [];
         _activeFilters.favorites = false;
+        _favExplicit             = false;
         _activeFilters.state     = null;
         syncPills();
         applyFilter();
@@ -864,6 +903,7 @@
             /* "All" pill — clear this dimension */
             if (dim === 'favorites') {
                 _activeFilters.favorites = false;
+                _favExplicit             = false;
             } else if (dim === 'state') {
                 _activeFilters.state = null;
             } else {
@@ -872,6 +912,7 @@
         } else if (dim === 'favorites') {
             /* Favourites is a simple toggle: "All" → "Favourites" → "All" */
             _activeFilters.favorites = true;
+            _favExplicit             = true;
         } else if (dim === 'state') {
             /* State is exclusive: clicking the active value toggles back to All */
             _activeFilters.state = (_activeFilters.state === value) ? null : value;
@@ -898,14 +939,14 @@
             if (value === '') {
                 /* "All" pill — active when dimension has no active values */
                 if (dim === 'favorites') {
-                    active = !_activeFilters.favorites;
+                    active = !favsInEffect();
                 } else if (dim === 'state') {
                     active = _activeFilters.state === null;
                 } else {
                     active = (_activeFilters[dim] || []).length === 0;
                 }
             } else if (dim === 'favorites') {
-                active = _activeFilters.favorites;
+                active = favsInEffect();
             } else if (dim === 'state') {
                 active = _activeFilters.state === value;
             } else {
@@ -948,7 +989,7 @@
                     _activeFilters.types.length +
                     _activeFilters.hardware.length +
                     (_activeFilters.state !== null ? 1 : 0) +
-                    (_activeFilters.favorites ? 1 : 0);
+                    (favsInEffect() ? 1 : 0);
         if (count) {
             count.textContent   = total > 0 ? String(total) : '';
             count.style.display = total > 0 ? 'inline-flex' : 'none';
@@ -993,7 +1034,7 @@
             chips.push({ dim: 'state', value: _activeFilters.state,
                          label: _activeFilters.state === 'on' ? 'On / Active' : 'Off / Inactive' });
         }
-        if (_activeFilters.favorites) {
+        if (favsInEffect()) {
             chips.push({ dim: 'favorites', value: 'favorites', label: 'Favourites ★' });
         }
         return chips;
@@ -1032,6 +1073,7 @@
                     e.stopPropagation();
                     if (c.dim === 'favorites') {
                         _activeFilters.favorites = false;
+                        _favExplicit             = false;
                     } else if (c.dim === 'state') {
                         _activeFilters.state = null;
                     } else {
@@ -1315,6 +1357,7 @@
             _activeFilters.types      = [];
             _activeFilters.hardware   = [];
             _activeFilters.favorites  = false;
+            _favExplicit              = false;
             removeBar();
             try {
                 var inj    = angular.element(document.body).injector();
@@ -1350,9 +1393,9 @@
         /* DD is enabled but Domoticz fell back to the mobile classic widget view:
            auto-apply the favourites filter to reproduce native Domoticz behaviour
            (mobile dashboard always shows only starred devices). */
-        if (isDynamicDashboardEnabled() && isOnMobileDashboardView()) {
+        if (isOnMobileDashboardView()) {
             _activeFilters.favorites = true;
-            log('buildBar: mobile+DD detected → auto-applying favourites filter');
+            log('buildBar: mobile dashboard → auto-applying favourites default');
         }
 
         /* Compute filter sections from current page devices */
@@ -1476,7 +1519,7 @@
                        favorites-only behaviour. */
                     if (params && params.param === 'getdevices') {
                         var path = currentHashPath().toLowerCase();
-                        if ((path === 'dashboard' || path === '') && isDynamicDashboardEnabled()) {
+                        if (shouldLoadAllDevices(isDynamicDashboardEnabled(), path, true)) {
                             params = Object.assign({}, params, {
                                 favorite: 0, plan: 0, used: 'true'
                             });
@@ -1495,8 +1538,8 @@
                 if (svc && !svc.__ngRfPatched) {
                     var origLoadFavorites = svc.loadFavorites.bind(svc);
                     svc.loadFavorites = function () {
-                        if (!isDynamicDashboardEnabled()) {
-                            log('loadFavorites: DD disabled — using original favorites behaviour');
+                        if (!shouldLoadAllDevices(isDynamicDashboardEnabled(), currentHashPath().toLowerCase(), false)) {
+                            log('loadFavorites: not the Dashboard — using original behaviour');
                             return origLoadFavorites();
                         }
                         log('loadFavorites: patched — loading all used devices');
@@ -1527,7 +1570,7 @@
                 var origGetJson = ls.getJson.bind(ls);
                 ls.getJson = function (url, cb) {
                     if (typeof url === 'string' && url.indexOf('param=getdevices') !== -1 &&
-                            isDynamicDashboardEnabled()) {
+                            shouldLoadAllDevices(isDynamicDashboardEnabled(), currentHashPath().toLowerCase(), true)) {
                         url = url.replace(/\bfavorite=1\b/, 'favorite=0');
                         url = url.replace(/\bplan=\d+\b/, 'plan=0');
                     }
@@ -1555,8 +1598,8 @@
             if (svc && !svc.__ngRfPatched) {
                 var origLoadFav = svc.loadFavorites.bind(svc);
                 svc.loadFavorites = function () {
-                    if (!isDynamicDashboardEnabled()) {
-                        log('patchDashboardServiceIfNeeded: DD disabled — using original favorites behaviour');
+                    if (!shouldLoadAllDevices(isDynamicDashboardEnabled(), currentHashPath().toLowerCase(), false)) {
+                        log('patchDashboardServiceIfNeeded: not the Dashboard — using original behaviour');
                         return origLoadFav();
                     }
                     return api.sendRequest({
@@ -1649,6 +1692,7 @@
                             _activeFilters.types     = [];
                             _activeFilters.hardware  = [];
                             _activeFilters.favorites = false;
+                            _favExplicit             = false;
                             _activeFilters.state     = null;
                             log('$routeChangeSuccess: category nav, reset type/hw/favs, rooms=', _activeFilters.rooms);
                         }
