@@ -391,8 +391,17 @@
     margin-right: 0 !important;
     padding: 0;
     background: transparent !important;
-    border-radius: 0;
+    border-radius: inherit;
     box-sizing: border-box;
+}
+
+/* The cell may not clip its content: the wrapper chain carries the widget
+   radius and clips, so the card fill and footer bar follow the rounded corners. */
+:where(.dd-widget--dz-device) .dd-widget-body,
+:where(.dd-dz-device),
+:where(.dd-dz-device .dd-dz-inner) {
+    border-radius: var(--dz-widget-border-radius);
+    overflow: clip;
 }
 
 :where(.dd-dz-device .dd-dz-inner) div.item.itemBlock,
@@ -401,7 +410,7 @@
 :where(.dd-dz-device .dd-dz-inner) .itemBlock:hover > div.item {
     background: var(--dz-surface);
     border-width: 0;
-    border-radius: 0;
+    border-radius: var(--dz-widget-border-radius);
     box-shadow: none !important;
     transform: none;
     margin: 0 !important;
