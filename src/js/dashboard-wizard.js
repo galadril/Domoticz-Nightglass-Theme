@@ -1391,7 +1391,7 @@
     var CAT_ORDER = ['energy', 'climate', 'light', 'info'];
 
     /* widget type to preview family; unknown types are 'generic' */
-    function familyOf(widgetType, config, device) {
+    function familyOf(widgetType, config) {
         var t = String(widgetType == null ? '' : widgetType);
         if (t === 'dz-device') return config && config.compact ? 'pill' : 'tile';
         return Object.prototype.hasOwnProperty.call(FAMILY, t) ? FAMILY[t] : 'generic';
@@ -1416,7 +1416,16 @@
     function valueText(device) {
         if (!device || typeof device !== 'object') return '';
         var raw = device.Data != null && device.Data !== '' ? device.Data : (device.Status != null ? device.Status : '');
-        var s = String(raw).replace(/<[^>]*>/g, ' ').replace(/[<>]/g, ' ').replace(/\s+/g, ' ').trim();
+        var s = String(raw).replace(/<[^>]*>/g, ' ');
+        /* Domoticz Data can carry entities such as &deg;: decode the common ones, then drop any markup the decoding produced; esc() below keeps it safe */
+        s = s.replace(/&(deg|amp|lt|gt|quot|apos|nbsp|#\d{1,4}|#x[0-9a-f]{1,4});/gi, function (m, e) {
+            var k = e.toLowerCase();
+            if (k === 'deg') return '\u00b0'; if (k === 'amp') return '&'; if (k === 'lt') return '<'; if (k === 'gt') return '>';
+            if (k === 'quot') return '"'; if (k === 'apos') return "'"; if (k === 'nbsp') return ' ';
+            var c = k.charAt(1) === 'x' ? parseInt(k.slice(2), 16) : parseInt(k.slice(1), 10);
+            return c >= 32 && c < 0xd800 ? String.fromCharCode(c) : ' ';
+        });
+        s = s.replace(/[<>]/g, ' ').replace(/\s+/g, ' ').trim();
         if (s.length > 24) s = s.slice(0, 23) + '…';
         return esc(s);
     }
@@ -1431,8 +1440,8 @@
         if (f == null || !isFinite(f)) return null;
         return Math.max(0, Math.min(1, f));
     }
-    function ariaLabel(typeLabel, name, w, h) {
-        return [typeLabel, name, (w | 0) + ' by ' + (h | 0)].filter(function (x) { return x !== '' && x != null; }).join(', ');
+    function ariaLabel(categoryName, typeLabel, name, w, h) {
+        return [categoryName, typeLabel, name, (w | 0) + ' by ' + (h | 0)].filter(function (x) { return x !== '' && x != null; }).join(', ');
     }
     function plainText(s) { return String(s == null ? '' : s).replace(/<[^>]*>/g, ' ').replace(/[<>]/g, ' ').replace(/\s+/g, ' ').trim(); }
 
@@ -1516,7 +1525,7 @@
     function previewCardHtml(widget, deviceById, opts) {
         opts = opts || {};
         var E = opts.esc || esc, cfg = widget.config || {}, dev = deviceOf(widget, deviceById);
-        var fam = familyOf(widget.type, cfg, dev), cat = categoryOf(widget, dev), ty = widget.type;
+        var fam = familyOf(widget.type, cfg), cat = categoryOf(widget, dev), ty = widget.type;
         var tl = typeLabelOf(widget, dev, fam);
         var name = String(opts.name != null ? opts.name : (dev && dev.Name) || cfg.title || cfg.label || (fam === 'header' ? opts.label : '') || '');
         var val = fam === 'header' ? '' : valueText(dev);
@@ -1526,7 +1535,7 @@
         switch (fam) {
         case 'tile': sub = controlHint(dev); break;
         case 'pill': break;
-        case 'scene': sub = '<span class="dzw-pv-play" aria-hidden="true">' + glyph('fa-play') + '</span>'; break;
+        case 'scene': sub = glyph('fa-play'); break;
         case 'room': sub = lines(4); break;
         case 'favorites': sub = lines(3); break;
         case 'clock': big = '<span class="dzw-pv-big">12:34</span>'; break;
@@ -1542,19 +1551,19 @@
         case 'header': break;
         default: break;
         }
-        var cls = 'dzw-pv dzw-pv--' + fam + ' dzw-pv--c-' + cat + (opts.narrow ? ' dzw-pv--narrow' : '');
-        var al = ariaLabel(tl, name, widget.w, widget.h);
+        var cls = 'dzw-pv dzw-pv--' + fam + ' dzw-pv--c-' + cat + '';
+        var al = ariaLabel(fam === 'header' ? '' : CATEGORY[cat].name, tl, name, widget.w, widget.h);
         var badge = opts.guessed ? '<span class="dzw-pv-badge">Guessed</span>' : '';
         var catIcon = '<i class="fa-solid ' + CATEGORY[cat].icon + '" aria-hidden="true"></i>';
         var body = fam === 'header'
             ? '<span class="dzw-pv-name dzw-pv-name--head">' + E(name) + '</span><span class="dzw-pv-rule" aria-hidden="true"></span>'
             : '<span class="dzw-pv-type">' + catIcon + ' ' + E(tl) + badge + '</span>' +
-              '<span class="dzw-pv-row"><i class="dzw-pv-ico ' + E(icon) + '" aria-hidden="true"></i>' +
+              '<span class="dzw-pv-row"><i class="dzw-pv-cat fa-solid ' + CATEGORY[cat].icon + '" aria-hidden="true"></i><i class="dzw-pv-ico ' + E(icon) + '" aria-hidden="true"></i>' +
               (name ? '<span class="dzw-pv-name">' + E(name) + '</span>' : (fam === 'generic' ? '<span class="dzw-pv-name">' + E(tl) + '</span>' : '')) +
               (val ? '<span class="dzw-pv-val">' + val + '</span>' : '') + '</span>' +
               (big ? '<span class="dzw-pv-bigwrap">' + big + '</span>' : '') +
               (sub ? '<span class="dzw-pv-sub">' + sub + '</span>' : '');
-        return '<div class="' + cls + '" style="' + (opts.pos || '') + '" role="group" aria-label="' + E(al) + '" title="' + E(al) + '" data-family="' + fam + '" data-cat="' + cat + '">' +
+        return '<div class="' + cls + '" style="' + (opts.pos || '') + '" role="img" aria-label="' + E(al) + '" data-family="' + fam + '" data-cat="' + cat + '">' +
                '<span class="dzw-pv-in">' + body + '</span></div>';
     }
 
@@ -1578,7 +1587,7 @@
             var p = meta[w.id];
             if (!p) {
                 if (!res.kinds || res.kinds[w.id] !== 'header') return '';
-                return previewCardHtml(w, map, { esc: h.esc, pos: pos, label: res.labels[w.id] || '', name: res.labels[w.id] || '' });
+                return previewCardHtml(w, map, { esc: h.esc, pos: pos, label: (res.labels || {})[w.id] || '', name: (res.labels || {})[w.id] || '' });
             }
             var ic = (h.icon && h.icon(p)) || ('fa-solid ' + (ROLE_ICON[p.role] || CATEGORY[categoryOf(w, deviceOf(w, map))].icon));
             return previewCardHtml(w, map, { esc: h.esc, pos: pos, icon: ic, name: p.name, guessed: !!p.guessed });
@@ -1988,7 +1997,7 @@
             (ir.length ? ', ' + ir.length + ' shown inside room widgets' : '') +
             (sk.length ? ', ' + sk.length + ' not placed' : '') + '. This is a scaled preview.</p>';
         if (!n) return h + '<p class="dzw-note">' + escUi(P.emptyText(S.goal)) + '</p>';
-        h += P.previewLegendHtml({ esc: escUi }) + '<div class="dzw-preview-wrap"><div class="dzw-preview" role="group" aria-label="Dashboard preview">' + P.previewHtml(r, { esc: escUi, icon: iconFor, devices: S.data ? S.data.devices : [] }) + '</div></div>';
+        h += P.previewLegendHtml({ esc: escUi }) + '<div class="dzw-preview-wrap" tabindex="0" role="region" aria-label="Dashboard preview"><div class="dzw-preview">' + P.previewHtml(r, { esc: escUi, icon: iconFor, devices: S.data ? S.data.devices : [] }) + '</div></div>';
         function list(title, items, note) {
             return '<details class="dzw-skipped"><summary>' + title + ' (' + items.length + ')</summary><ul>' + items.slice(0, 60).map(function (s) {
                 return '<li><span>' + escUi(s.name) + '</span> <span class="dzw-hint">' + escUi(note(s)) + '</span></li>';

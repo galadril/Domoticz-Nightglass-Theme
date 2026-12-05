@@ -874,7 +874,8 @@ function totalRows(res) { return res.layout.widgets.reduce(function (a, w) { ret
     eq(cmf.layout.widgets.filter(function (w) { return w.type === 'dz-room'; })[0].h, 8);
     /* the preview shows headers and skips nothing else */
     var html = P.previewHtml(dflt, { esc: win.ngEsc });
-    ok(html.indexOf('dzw-pv--header') >= 0 && html.split('dzw-pv--header').length - 1 === 5);
+    var nHead = dflt.layout.widgets.filter(function (w) { return dflt.kinds && dflt.kinds[w.id] === 'header'; }).length;
+    ok(nHead > 0 && html.split('dzw-pv--header').length - 1 === nHead, 'one header card per res.kinds header: ' + nHead);
     ok((html.match(/class="dzw-pv /g) || []).length === dflt.layout.widgets.length, 'every widget is previewed');
 })();
 
@@ -1487,7 +1488,19 @@ eq(P.pruneExclude(null, ['p1']), []);
     eq(P.fractionOf({ Level: 50, MaxDimLevel: 100 }), 0.5); eq(P.fractionOf({ Level: 500, MaxDimLevel: 100 }), 1); eq(P.fractionOf({ Data: '150 %' }), 1);
     eq(P.fractionOf({ Data: '-5 %' }), 0); eq(P.fractionOf({ Data: '37,5 %' }), 0.375); eq(P.fractionOf({ Data: '1.2 kW' }), null); eq(P.fractionOf(null), null);
     /* ariaLabel */
-    eq(P.ariaLabel('Dimmer', 'Lamp', 3, 2), 'Dimmer, Lamp, 3 by 2'); eq(P.ariaLabel('Gauge', '', 2, 3), 'Gauge, 2 by 3');
+    eq(P.ariaLabel('Energy', 'Dimmer', 'Lamp', 3, 2), 'Energy, Dimmer, Lamp, 3 by 2'); eq(P.ariaLabel('Info', 'Gauge', '', 2, 3), 'Info, Gauge, 2 by 3'); eq(P.ariaLabel('', 'Header', 'X', 24, 1), 'Header, X, 24 by 1');
+    /* entities in Data are decoded, then escaped */
+    eq(P.valueText(dev(1, 'x', 'T', 'x', null, null, { Data: '21.5 &deg;C' })), '21.5 \u00b0C');
+    eq(P.valueText(dev(1, 'x', 'T', 'x', null, null, { Data: '&lt;b&gt;1' })).indexOf('<'), -1);
+    /* quote-breaking name stays inside the aria-label; category name is in it; role img, no title */
+    var qn = '" onmouseover="alert(1)" x="';
+    var qc = P.previewCardHtml({ id: 'w', type: 'dz-device', w: 4, h: 3, config: { deviceIdx: '7' } }, { '7': { idx: '7', Name: qn, Type: 'Temp', SubType: 'x', Data: '1' } }, { esc: win.ngEsc, name: qn });
+    ok(qc.indexOf('" onmouseover=') < 0 && qc.indexOf('&quot; onmouseover=') >= 0, 'quote escaped in aria-label: ' + qc);
+    ok(/aria-label="Climate, /.test(qc) && qc.indexOf('role="img"') >= 0 && qc.indexOf(' title=') < 0, 'category in label, role img, no title');
+    ok(qc.indexOf('dzw-pv-cat') >= 0, 'category glyph beside the icon');
+    /* the scrolling wrap is keyboard reachable (the step renderer is not exposed, so check the source) */
+    var wrapTag = /<div class="dzw-preview-wrap"[^>]*>/.exec(fs.readFileSync(path.join(__dirname, '..', 'src', 'js', 'dashboard-wizard.js'), 'utf8'));
+    ok(wrapTag && /tabindex="0"/.test(wrapTag[0]) && /role="region"/.test(wrapTag[0]) && /aria-label="Dashboard preview"/.test(wrapTag[0]), 'preview wrap has tabindex, role, aria-label');
     /* hostile names and values in the card */
     var d = { idx: '7', Name: hostile, Type: 'Temp', SubType: 'x', Data: hostile };
     var card = P.previewCardHtml({ id: 'w', type: 'dz-device', x: 0, y: 0, w: 4, h: 3, config: { deviceIdx: '7' } }, { '7': d }, { esc: win.ngEsc, name: hostile });

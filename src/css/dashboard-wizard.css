@@ -192,6 +192,7 @@ input.dzw-input[type="text"] { width: 100%; }
     border: 1px solid var(--dz-border);
     border-radius: var(--dz-r-lg);
 }
+.dzw-preview-wrap:focus-visible { outline: 2px solid var(--dz-accent); outline-offset: 2px; }
 .dzw-preview {
     --dz-pv-row: 28px;
     display: grid;
@@ -224,6 +225,8 @@ input.dzw-input[type="text"] { width: 100%; }
 .dzw-pv-badge { flex: 0 0 auto; margin-left: var(--dz-sp-1); padding: 0 var(--dz-sp-1); border: 1px solid var(--dz-border); border-radius: var(--dz-r-xs); text-transform: none; letter-spacing: 0; color: var(--dz-text-soft); }
 .dzw-pv-row { display: flex; align-items: center; gap: var(--dz-sp-1); min-width: 0; }
 .dzw-pv-ico { flex: 0 0 auto; color: var(--dz-accent-text); }
+/* category glyph beside the icon: only when the type label (which carries the same glyph) is hidden */
+.dzw-pv-cat { display: none; flex: 0 0 auto; font-size: var(--dz-fs-xs); color: var(--dz-text-muted); }
 .dzw-pv-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dzw-pv-val { flex: 0 1 auto; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dz-text-soft); }
 .dzw-pv-sub, .dzw-pv-bigwrap { display: flex; align-items: center; gap: var(--dz-sp-2); flex: 1 1 auto; min-height: 0; min-width: 0; overflow: hidden; color: var(--dz-text-muted); }
@@ -252,7 +255,7 @@ input.dzw-input[type="text"] { width: 100%; }
 .dzw-pv--setpoint .dzw-pv-val { display: none; }
 
 /* Degradation as the card shrinks: type label, then sub-lines and controls, then name, then value, then the icon alone */
-@container (max-height: 59px), (max-width: 119px) { .dzw-pv-type { display: none; } }
+@container (max-height: 57px), (max-width: 119px) { .dzw-pv-type { display: none; } .dzw-pv-cat { display: inline-block; } }
 @container (max-height: 43px), (max-width: 89px) { .dzw-pv-sub, .dzw-pv-bigwrap { display: none; } }
 @container (max-width: 69px) { .dzw-pv-name { display: none; } }
 @container (max-width: 49px) { .dzw-pv-val { display: none; } .dzw-pv-in { align-items: center; } }
