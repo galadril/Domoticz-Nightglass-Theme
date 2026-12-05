@@ -109,6 +109,7 @@ var FIXTURES = {
     eq(C(dev(1, 'Zonnepanelen', 'General', 'kWh')).config.colorToken, 'solar');
     eq(C(dev(1, 'PV total', 'General', 'kWh')).config.colorToken, 'solar');
     eq(C(dev(1, 'Grid', 'General', 'kWh')).config.colorToken, 'import');
+    eq(C(dev(1, 'Teruglevering', 'General', 'kWh')).config.colorToken, 'export');
     eq(w(['Setpoint', 'SetPoint']).widget, 'setpoint');
     eq(w(['Baro', '']).widget, 'baro');
     ['Temp', 'Temp + Humidity', 'Temp + Humidity + Baro', 'Wind', 'Rain', 'UV'].forEach(function (t) {
@@ -144,14 +145,9 @@ var FIXTURES = {
     ok(first.some(function (w) { return w.type === 'p1-electricity'; }));
     ok(first.some(function (w) { return w.type === 'combo-thermostat'; }));
     eq(P.generate({ plans: PLANS, devices: small().devices, scenes: [], registry: REG }, { hero: false }).layout.widgets.filter(function (w) { return w.type === 'clock'; }).length, 0);
-    /* kWh token override */
-    var r2 = P.generate({ plans: PLANS, devices: small().devices, scenes: [], registry: REG }, { template: 'energy', kwhTokens: { '8': 'export', '7': 'bogus' } });
-    var tok = {}; r2.layout.widgets.forEach(function (w) { if (w.type === 'kwh-summary') tok[w.config.deviceIdx] = w.config.colorToken; });
-    eq(tok, { '7': 'solar' }, 'only the kWh meter is a kwh-summary; a bogus token is ignored');
-    eq(r2.layout.widgets.map(function (w) { return w.type; }), ['text-note', 'p1-electricity', 'gas-summary', 'energy-dashboard', 'kwh-summary', 'dz-device']);
-    eq(r2.layout.widgets[5].config, { deviceIdx: '8' }, 'Usage meter is a normal device tile');
-    var order = r2.placed.map(function (p) { return p.type; });
-    ok(order.indexOf('p1-electricity') < order.indexOf('gas-summary') && order.indexOf('gas-summary') < order.indexOf('energy-dashboard') && order.indexOf('energy-dashboard') < order.indexOf('kwh-summary'), 'energy order');
+    /* energy template on the small fixture: no ESettings, heuristics only */
+    var r2 = P.generate({ plans: PLANS, devices: small().devices, scenes: [], registry: REG }, { template: 'energy' });
+    ok(r2.layout.widgets.every(function (w) { return w.type !== 'energy-dashboard'; }), 'no energy-dashboard without ESettings');
     /* lights template: lights, dimmers, scenes only */
     var r3 = P.generate({ plans: PLANS, devices: small().devices, scenes: small().scenes, registry: REG }, { template: 'lights' });
     eq(r3.placed.map(function (p) { return p.role; }).filter(function (v, i, a) { return a.indexOf(v) === i; }).sort(), ['dimmer', 'light', 'scene']);
@@ -259,8 +255,8 @@ eq(P.generate({ plans: [], devices: [], scenes: [], registry: REG }, {}).layout.
     eq(u.inRoomWidget, []);
     var kwh = []; for (var j = 0; j < 20; j++) kwh.push(dev(600 + j, 'Meter ' + j, 'General', 'kWh', null, [0]));
     var e = P.generate({ plans: PLANS, devices: kwh, scenes: [], registry: REG }, { template: 'energy' });
-    eq(sectionCounts(e).energy, 12, 'energy section: 12 incl. the energy dashboard');
-    eq(e.skipped.length, 9); ok(e.skipped.every(function (s) { return /^Over the section limit/.test(s.reason); }));
+    eq(sectionCounts(e)['energy-more'], 12, 'leftover energy section: 12');
+    eq(e.skipped.length, 8); ok(e.skipped.every(function (s) { return /^Over the section limit/.test(s.reason); }));
     ok(e.layout.widgets.length <= 13);
     /* a real room still collapses into one room widget; without the widget type it is trimmed like the others */
     var noRoom = registryOf({}, ['dz-room']);
@@ -307,10 +303,190 @@ eq(P.generate({ plans: [], devices: [], scenes: [], registry: REG }, {}).layout.
         dev(5, 'Lamp', 'Light/Switch', 'Switch', 'On/Off', [0])
     ];
     var r = P.generate({ plans: PLANS, devices: devs, scenes: [], registry: REG }, { template: 'energy' });
-    var by = {}; r.placed.forEach(function (p) { by[p.idx] = p.type + '/' + p.role; });
-    eq(by['1'], 'kwh-summary/kwh'); eq(by['2'], 'dz-device/meter'); eq(by['3'], 'kwh-summary/kwh'); eq(by['4'], 'dz-device/meter');
+    var by = {}; r.placed.forEach(function (p) { if (!by[p.idx]) by[p.idx] = p.type + '/' + p.role; });
+    /* no ESettings: Solar is guessed from its name, the rest is leftover energy devices as plain tiles */
+    eq(by["1"], "dz-device/meter"); eq(by["2"], "stat-counter/water"); eq(by['3'], 'kwh-summary/solar'); eq(by['4'], 'stat-counter/heatpump');
     ok(!by['5'], 'a lamp is not an energy item');
     eq(r.skipped, []);
+})();
+
+/* ── energy template: Energy Dashboard settings, heuristics, fallbacks ── */
+(function () {
+    var ES_FULL = { idP1: 1417, idSolar: '1661', idGas: 1434, idWater: 1536, idOutsideTempSensor: 1452,
+        idBatterySoc: 2170, idBatteryWatt: 2169, idBatteryEnergyIn: -1, idBatteryEnergyOut: 0, idBatteryVolt: '',
+        idExtra1: 2174, Extra1Icon: 'car', idExtra2: 1685, Extra2Icon: 'heater', idExtra3: -1, idTextSensor: 1672, idAirco: [] };
+    function owner() {
+        return [
+            dev(1417, 'Power', 'P1 Smart Meter', 'Energy', null, [0]),
+            dev(1434, 'Gas', 'P1 Smart Meter', 'Gas', null, [0]),
+            dev(1661, 'Solar - AC Power + YieldTotal', 'General', 'kWh', null, [0], { SwitchTypeVal: 4 }),
+            dev(1536, 'Watermeter - Total usage', 'RFXMeter', 'RFXMeter counter', null, [0], { SwitchTypeVal: 2 }),
+            dev(1535, 'Watermeter - Current usage', 'General', 'Waterflow', null, [0]),
+            dev(1452, 'Buiten', 'Temp + Humidity + Baro', 'THB1', null, [0]),
+            dev(2170, 'Battery State of Charge', 'General', 'Percentage', null, [0]),
+            dev(2169, 'Battery Power', 'Usage', 'Electric', null, [0]),
+            dev(2174, 'Charging Power', 'Usage', 'Electric', null, [0]),
+            dev(1685, 'HP1 Power Electric', 'Usage', 'Electric', null, [0]),
+            dev(1672, 'Quatt - Status', 'General', 'Text', null, [0]),
+            dev(1686, 'Quatt - HP1 COP', 'General', 'Custom Sensor', null, [0]),
+            dev(2218, 'ZonneDimmer - Solar Generation', 'Usage', 'Electric', null, [0]),
+            dev(3, 'Lamp', 'Light/Switch', 'Switch', 'On/Off', [2])
+        ];
+    }
+    function gen(devs, es, opts, reg) {
+        return P.generate({ plans: PLANS, devices: devs, scenes: [], registry: reg || REG, energySettings: es }, Object.assign({ template: 'energy' }, opts || {}));
+    }
+    function typesOf(r) { return r.layout.widgets.map(function (w) { return w.type; }); }
+    function first(r, type) { return r.layout.widgets.filter(function (w) { return w.type === type; }); }
+    function checkInvariants(r, reg, label) {
+        /* limits, and no device in two tiles (a trend chart is a second view of a meter, so charts are one per device) */
+        var seen = {}, charts = {};
+        r.layout.widgets.forEach(function (w) {
+            var L = P.limitsFor(w.type, false, reg || REG);
+            ok(L && w.w >= L.minW && w.w <= L.maxW && w.h >= L.minH && w.h <= L.maxH, label + ': ' + w.type + ' ' + w.w + 'x' + w.h + ' within limits');
+            ok(w.x >= 0 && w.x + w.w <= 24, label + ': inside the grid');
+            var d = w.config.deviceIdx;
+            if (d == null) return;
+            if (w.type === 'energy-chart') { ok(!charts[d], label + ': one chart per device'); charts[d] = 1; }
+            else { ok(!seen[d], label + ': device ' + d + ' placed once'); seen[d] = 1; }
+        });
+        var rows = {};
+        r.layout.widgets.forEach(function (w) { (rows[w.y] = rows[w.y] || []).push(w.h); });
+        Object.keys(rows).forEach(function (y) { ok(rows[y].every(function (h) { return h === rows[y][0]; }), label + ': one height per row'); });
+    }
+
+    /* unset ids */
+    ['-1', -1, 0, '0', '', null, undefined, 'abc'].forEach(function (v) { ok(P.isUnsetId(v), 'unset: ' + JSON.stringify(v)); });
+    [1, '1', 1417, '1417'].forEach(function (v) { ok(!P.isUnsetId(v), 'set: ' + v); });
+    var unsetEs = { idP1: -1, idSolar: 0, idGas: '', idWater: '-1', idOutsideTempSensor: null, idExtra1: '0' };
+    var rr = P.resolveEnergyRoles(owner(), unsetEs);
+    eq(rr.configured, false);
+    ok(rr.list.every(function (r) { return r.source === 'guessed'; }), 'unset ids fall back to heuristics');
+
+    /* owner fixture */
+    var res = P.resolveEnergyRoles(owner(), ES_FULL);
+    eq(res.configured, true);
+    var src = {}; res.list.forEach(function (r) { src[r.key] = r.idx + ':' + r.source; });
+    eq(src, { p1: '1417:settings', solar: '1661:settings', gas: '1434:settings', water: '1536:settings', outside: '1452:settings',
+              batSoc: '2170:settings', batWatt: '2169:settings', extra1: '2174:settings', extra2: '1685:settings', text: '1672:settings',
+              cop: '1686:guessed' });
+    eq(res.extras.map(function (e) { return e.label; }), ['EV charging', 'Heat pump']);
+    eq(P.resolveEnergyRoles(owner().concat([dev(9, 'Wallbox', 'Usage', 'Electric')]), Object.assign({}, ES_FULL, { idExtra3: 9, Extra3Icon: 'wave' })).extras[2].label, 'Other');
+
+    var r = gen(owner(), ES_FULL);
+    var w = r.layout.widgets, by = {};
+    r.placed.forEach(function (p) { by[p.id] = p; });
+    function at(type, idx) { return w.filter(function (x) { return x.type === type && (idx == null || x.config.deviceIdx === idx); })[0]; }
+    var dash = at('energy-dashboard');
+    eq([dash.w, dash.h], [24, 5]);
+    eq(dash.config, { showWeather: true, showSolar: true, showGas: true, showHouse: true, showWater: true, showBattery: true, showBalance: true, refreshInterval: 60 });
+    eq(at('battery-status').config, { useEnergyDashboard: true });
+    eq(at('self-sufficiency').config, { showGauge: true });
+    var soc = at('gauge', '2170');
+    eq([soc.config.min, soc.config.max, soc.config.unit, soc.config.ranges.length], [0, 100, '%', 3]);
+    var topRow = w.filter(function (x) { return x.y === soc.y; });
+    eq(topRow.length, 3); eq(topRow.reduce(function (a, x) { return a + x.w; }, 0), 24, 'top row fills the 24 columns');
+    eq(at('p1-electricity').config, { deviceIdx: '1417', showPrice: true });
+    eq(at('kwh-summary', '1661').config, { deviceIdx: '1661', colorToken: 'solar' });
+    eq(at('gas-summary').config, { deviceIdx: '1434' });
+    eq(at('stat-counter', '1536').config.label, 'Water');
+    ok(at('dz-device', '1535'), 'waterflow device is a tile');
+    eq(at('stat-counter', '2174').config, { deviceIdx: '2174', label: 'EV charging', showGraph: true });
+    eq(at('stat-counter', '1685').config, { deviceIdx: '1685', label: 'Heat pump', showGraph: true });
+    eq(at('stat-counter', '2169').config.label, 'Battery power');
+    eq(at('text-sensor').config, { deviceIdx: '1672', showTitle: true });
+    var cop = at('gauge', '1686'); eq([cop.config.min, cop.config.max], [0, 8]);
+    eq(at('energy-weather').config, { mode: 'heat' });
+    var ch = {}; first(r, 'energy-chart').forEach(function (c) { ch[c.config.deviceIdx] = c.config.chartType + ' ' + c.w + 'x' + c.h; });
+    eq(ch, { '1417': 'day 12x4', '1661': 'day 12x4', '1434': 'week 12x4', '1536': 'week 12x4' });
+    ok(at('dz-device', '2218'), 'leftover Usage meter is a tile');
+    ok(!w.some(function (x) { return x.config.deviceIdx === '3'; }), 'a lamp is not energy');
+    eq(r.skipped, []);
+    checkInvariants(r, REG, 'owner');
+    /* section order: top, now, consumers, trends, other */
+    eq(w.filter(function (x) { return x.type === 'text-note'; }).map(function (x) { return r.labels[x.id]; }), ['Energy overview', 'Now', 'Consumers', 'Trends', 'Other energy devices']);
+    /* placed entries do not have a device twice outside the charts */
+    eq(gen(owner(), ES_FULL), r, 'deterministic');
+    eq(gen(owner().reverse(), ES_FULL), r, 'input order does not matter');
+
+    /* export-named kWh meter used as P1 gets the export token; the heuristic token never asks */
+    var kw = [dev(5, 'Teruglevering', 'General', 'kWh')];
+    eq(gen(kw, { idP1: 5 }).layout.widgets.filter(function (x) { return x.type === 'kwh-summary'; })[0].config.colorToken, 'export');
+
+    /* empty ESettings: heuristics, marked guessed, no energy-dashboard */
+    var devs = [
+        dev(10, 'Power', 'P1 Smart Meter', 'Energy'), dev(11, 'Gas', 'P1 Smart Meter', 'Gas'),
+        dev(12, 'PV inverter', 'General', 'kWh'), dev(13, 'Wallbox power', 'Usage', 'Electric'),
+        dev(14, 'Warmtepomp', 'Usage', 'Electric'), dev(15, 'Accu level', 'General', 'Percentage'),
+        dev(16, 'Accu power', 'Usage', 'Electric'), dev(17, 'Quatt COP', 'General', 'Custom Sensor'),
+        dev(18, 'Kitchen counter', 'Usage', 'Electric')
+    ];
+    [null, {}, { idP1: -1 }].forEach(function (es) {
+        var g = P.resolveEnergyRoles(devs, es), m = {};
+        g.list.forEach(function (x) { m[x.key] = x.idx + ':' + x.source; });
+        eq(m, { p1: '10:guessed', gas: '11:guessed', solar: '12:guessed', batSoc: '15:guessed', batWatt: '16:guessed', cop: '17:guessed', ev: '13:guessed', heatpump: '14:guessed' });
+        var rg = gen(devs, es);
+        ok(typesOf(rg).indexOf('energy-dashboard') < 0 && typesOf(rg).indexOf('battery-status') < 0 && typesOf(rg).indexOf('self-sufficiency') < 0);
+        ok(typesOf(rg).indexOf('gauge') >= 0 && typesOf(rg).indexOf('energy-weather') < 0);
+        ok(rg.layout.widgets.some(function (x) { return x.config.deviceIdx === '18'; }), 'unmatched Usage meter lands in the leftover section');
+        checkInvariants(rg, REG, 'guessed');
+    });
+
+    /* an id that is missing, not used, or of the wrong type is dropped (the heuristic may still fill the role) */
+    var broken = Object.assign({}, ES_FULL, { idP1: 99999, idSolar: 1434, idGas: 3, idBatterySoc: 1417 });
+    var br = P.resolveEnergyRoles(owner(), broken), bm = {};
+    br.list.forEach(function (x) { bm[x.key] = x.idx + ':' + x.source; });
+    eq(bm.p1, '1417:guessed', 'missing id: heuristic'); eq(bm.solar, '1661:guessed', 'a gas meter is not solar: heuristic'); eq(bm.gas, '1434:guessed', 'a lamp is not gas'); eq(bm.batSoc, '2170:guessed', 'a P1 is not a percentage: heuristic');
+    var gone = owner().filter(function (d) { return d.idx !== '1661'; });
+    ok(!P.resolveEnergyRoles(gone, ES_FULL).by.solar, 'ESettings id not among the devices: dropped');
+    var unused = owner(); unused[2].Used = 0;
+    var ru = gen(unused, ES_FULL);
+    ok(!ru.layout.widgets.some(function (x) { return x.config.deviceIdx === '1661'; }), 'unused device is not placed');
+    eq(first(ru, 'energy-dashboard')[0].config.showSolar, false);
+    checkInvariants(ru, REG, 'unused');
+
+    /* excluded roles */
+    var rx = gen(owner(), ES_FULL, { energyExclude: ['solar', 'extra1', 'text', 'cop'] });
+    var ids = rx.layout.widgets.map(function (x) { return x.config.deviceIdx; });
+    ['1661', '2174', '1672', '1686'].forEach(function (i) { ok(ids.indexOf(i) < 0, i + ' left out'); });
+    eq(first(rx, 'energy-dashboard')[0].config.showSolar, false);
+    ok(typesOf(rx).indexOf('self-sufficiency') < 0, 'no self-sufficiency without solar');
+    ok(rx.skipped.some(function (s) { return s.idx === '1661'; }), 'left out is reported');
+    ok(P.resolveEnergyRoles(owner(), ES_FULL, ['solar']).by.solar.excluded);
+    var allOff = gen(owner(), ES_FULL, { energyExclude: res.list.map(function (x) { return x.key; }) });
+    ok(typesOf(allOff).indexOf('energy-dashboard') < 0 && typesOf(allOff).indexOf('battery-status') < 0);
+    checkInvariants(rx, REG, 'excluded');
+
+    /* registry without battery-status, stat-counter and gauge */
+    var lean = registryOf({}, ['battery-status', 'stat-counter', 'gauge']);
+    var rl = gen(owner(), ES_FULL, {}, lean);
+    ok(['battery-status', 'stat-counter', 'gauge'].every(function (t) { return typesOf(rl).indexOf(t) < 0; }));
+    ['2170', '2169', '2174', '1685', '1686', '1536'].forEach(function (i) {
+        var t = rl.layout.widgets.filter(function (x) { return x.config.deviceIdx === i && x.type !== 'energy-chart'; });
+        ok(t.length === 1 && t[0].type === 'dz-device', i + ' falls back to a device tile');
+    });
+    eq(rl.skipped, []);
+    checkInvariants(rl, lean, 'lean');
+    /* with stat-counter but no gauge the SoC becomes a stat-counter */
+    var noGauge = gen(owner(), ES_FULL, {}, registryOf({}, ['gauge']));
+    eq(noGauge.layout.widgets.filter(function (x) { return x.config.deviceIdx === '2170'; })[0].type, 'stat-counter');
+    /* a bare registry: nothing unknown is emitted */
+    var bare = registryOf({}, ['energy-dashboard', 'self-sufficiency', 'energy-chart', 'energy-weather', 'text-sensor', 'text-note', 'p1-electricity', 'kwh-summary', 'gas-summary']);
+    var rb = gen(owner(), ES_FULL, {}, bare);
+    ok(rb.layout.widgets.every(function (x) { return P.limitsFor(x.type, false, bare); }), 'only known types');
+    checkInvariants(rb, bare, 'bare');
+
+    /* no energy devices at all */
+    eq(gen([], null).layout.widgets, []);
+    /* widget cap still holds */
+    ok(gen(owner(), ES_FULL, { cap: 24 }).layout.widgets.length <= 24);
+    ok(gen(owner(), ES_FULL, { cap: 1000 }).layout.widgets.length <= P.MAX_CAP);
+    /* the other templates ignore ESettings */
+    eq(P.generate({ plans: PLANS, devices: small().devices, scenes: [], registry: REG, energySettings: ES_FULL }, { template: 'lights' }),
+       P.generate({ plans: PLANS, devices: small().devices, scenes: [], registry: REG }, { template: 'lights' }));
+    /* escaping: names with markup never reach a config */
+    var evil = gen([dev(70, '<img src=x onerror=1>', 'P1 Smart Meter', 'Energy')], null);
+    ok(JSON.stringify(evil.layout.widgets.map(function (x) { return x.config; })).indexOf('<') < 0);
 })();
 
 /* ── determinism ── */
@@ -333,7 +509,8 @@ eq(P.generate({ plans: [], devices: [], scenes: [], registry: REG }, {}).layout.
     var d = P.limitsFor('dz-device', false, null), c = P.limitsFor('dz-device', true, null);
     eq([d.minW, d.maxW, c.minW], [4, 12, 2]);
     eq(P.limitsFor('energy-dashboard', false, null).maxW, 24);
-    ['dz-device', 'dz-scene', 'dz-room', 'text-note', 'clock', 'p1-electricity', 'gas-summary', 'kwh-summary', 'setpoint', 'combo-thermostat', 'baro', 'energy-dashboard'].forEach(function (t) {
+    ['dz-device', 'dz-scene', 'dz-room', 'text-note', 'clock', 'p1-electricity', 'gas-summary', 'kwh-summary', 'setpoint', 'combo-thermostat', 'baro', 'energy-dashboard',
+     'self-sufficiency', 'battery-status', 'gauge', 'stat-counter', 'text-sensor', 'energy-chart', 'energy-weather'].forEach(function (t) {
         eq(P.limitsFor(t, false, REG), P.limitsFor(t, false, null), t + ' registry == fallback');
     });
     eq(P.limitsFor('nope', false, null), null);

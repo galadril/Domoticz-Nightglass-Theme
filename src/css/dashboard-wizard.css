@@ -180,8 +180,6 @@ body.dzw-open { overflow: hidden !important; }
 }
 input.dzw-input[type="text"] { width: 100%; }
 .dzw-input--num { width: 96px; }
-.dzw-kwh { display: flex; align-items: center; justify-content: space-between; gap: var(--dz-sp-3); margin: 0 0 var(--dz-sp-2); }
-.dzw-kwh-name { font-size: var(--dz-fs-sm); color: var(--dz-text-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Preview: 24 columns, each grid row is one layout row */
 .dzw-preview {

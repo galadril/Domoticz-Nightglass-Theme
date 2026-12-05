@@ -21,7 +21,6 @@
     var HIDDEN_PLAN = '$Hidden Devices';
     var ROOM_CAP = 12;
     var DEFAULT_CAP = 48, MIN_CAP = 24, MAX_CAP = 48;   /* MAX_CAP is a hard maximum for the whole dashboard */
-    var KWH_TOKENS = ['solar', 'import', 'export', 'gas'];
 
     var GOALS = [
         { id: 'overview', label: 'Overview', icon: 'fa-table-columns',
@@ -47,7 +46,14 @@
         'setpoint':         { minW: 2, maxW: 4, minH: 2, maxH: 4 },
         'combo-thermostat': { minW: 2, maxW: 4, minH: 2, maxH: 4 },
         'baro':             { minW: 2, maxW: 6, minH: 2, maxH: 4 },
-        'energy-dashboard': { minW: 2, maxW: 12, minH: 2, maxH: 8 }
+        'energy-dashboard': { minW: 2, maxW: 12, minH: 2, maxH: 8 },
+        'self-sufficiency': { minW: 3, maxW: 8, minH: 1, maxH: 4 },
+        'battery-status':   { minW: 2, maxW: 6, minH: 2, maxH: 4 },
+        'gauge':            { minW: 2, maxW: 4, minH: 3, maxH: 4 },
+        'stat-counter':     { minW: 2, maxW: 4, minH: 1, maxH: 3 },
+        'text-sensor':      { minW: 2, maxW: 12, minH: 1, maxH: 11 },
+        'energy-chart':     { minW: 3, maxW: 12, minH: 2, maxH: 8 },
+        'energy-weather':   { minW: 2, maxW: 4, minH: 2, maxH: 3 }
     };
 
     var RANK = { dimmer: 10, color: 10, selector: 11, blinds: 11, scene: 12, light: 15, trigger: 16,
@@ -126,7 +132,12 @@
     var ON_OFF_LIKE = /^(On\/Off|Push On Button|Push Off Button|Contact|Door Contact|Motion Sensor)$/i;
     var TRIGGER_LIKE = /^(Push On Button|Push Off Button|Contact|Door Contact|Motion Sensor)$/i;
 
-    function guessKwhToken(name) { return /solar|pv|zon/i.test(String(name || '')) ? 'solar' : 'import'; }
+    /* kwh-summary colour, derived (never asked): solar, export, gas or import */
+    var RE_SOLAR = /solar|pv|zon|inverter/i, RE_EXPORT = /export|deliv|terug/i;
+    function guessKwhToken(name) {
+        var n = String(name || '');
+        return /solar|pv|zon/i.test(n) ? 'solar' : (RE_EXPORT.test(n) ? 'export' : 'import');
+    }
 
     function classify(d) {
         d = d || {};
@@ -204,7 +215,7 @@
             plans: Array.isArray(opts.plans) ? opts.plans.map(String) : null,
             unassigned: opts.unassigned !== false,
             favoritesOnly: !!opts.favoritesOnly,
-            kwhTokens: opts.kwhTokens || {}
+            energyExclude: Array.isArray(opts.energyExclude) ? opts.energyExclude.map(String) : []
         };
     }
 
@@ -269,10 +280,6 @@
             real.sort(function (a, b) { return planById[a].rank - planById[b].rank; });
             var c = classify(d);
             if (r.kind === 'scene') { c.widget = 'dz-scene'; c.role = 'scene'; c.config = { sceneIdx: r.idx }; }
-            if (c.role === 'kwh') {
-                var t = o.kwhTokens[r.idx];
-                if (KWH_TOKENS.indexOf(t) >= 0) c.config.colorToken = t;
-            }
             items.push({ kind: r.kind, idx: r.idx, name: name, dev: d, plans: real,
                          fav: +d.Favorite === 1, widget: c.widget, role: c.role, compact: c.compact,
                          wide: c.wide, h: c.h, config: c.config });
@@ -301,19 +308,17 @@
         data = data || {};
         var o = normaliseOpts(opts);
         var prep = prepare(data, o);
-        var counts = {}, un = 0, kwh = [];
+        var counts = {}, un = 0;
         prep.items.forEach(function (it) {
             if (o.favoritesOnly && !it.fav) return;
             if (!it.plans.length) un++;
             it.plans.forEach(function (p) { counts[p] = (counts[p] || 0) + 1; });
-            if (it.role === 'kwh') kwh.push({ idx: it.idx, name: it.name, token: it.config.colorToken });
         });
-        kwh.sort(function (a, b) { return a.name.localeCompare(b.name) || cmpIdx(a.idx, b.idx); });
         return {
             plans: prep.plans.filter(function (p) { return counts[p.idx]; })
                 .map(function (p) { return { idx: p.idx, name: p.name, count: counts[p.idx] }; })
                 .filter(function (p) { return p.name !== HIDDEN_PLAN; }),
-            unassigned: un, kwh: kwh, total: prep.items.length
+            unassigned: un, total: prep.items.length
         };
     }
 
@@ -375,6 +380,303 @@
         it.hDesired = h;
     }
 
+    /* ── energy roles ──────────────────────────────────────────────── */
+
+    /* getenergydashboarddevices ESettings: -1, 0, '' and anything non-numeric mean "not set" */
+    function isUnsetId(v) {
+        if (v == null) return true;
+        var t = String(v).trim();
+        if (!t || !/^\d+$/.test(t)) return true;
+        return parseInt(t, 10) <= 0;
+    }
+
+    function isKwhMeter(d) { return d.Type === 'Energy' || (d.Type === 'General' && d.SubType === 'kWh'); }
+    function isP1Energy(d) { return d.Type === 'P1 Smart Meter' && d.SubType === 'Energy'; }
+    function isGasMeter(d) {
+        return (d.Type === 'P1 Smart Meter' && d.SubType === 'Gas') || d.Type === 'Gas' ||
+               (d.Type === 'RFXMeter' && +d.SwitchTypeVal === 1);
+    }
+    function isWaterCounter(d) {
+        return (d.Type === 'RFXMeter' && +d.SwitchTypeVal !== 1) || +d.SwitchTypeVal === 2;
+    }
+    function isPercentage(d) { return d.Type === 'General' && d.SubType === 'Percentage'; }
+    function isTempLike(d) { return /^Temp/.test(String(d.Type || '')); }
+    function isTextLike(d) { return d.Type === 'General' && /^(Text|Alert)$/.test(String(d.SubType || '')); }
+    function isPowerLike(d) { return d.Type === 'Usage' || isKwhMeter(d) || d.Type === 'Current/Energy'; }
+    function isCustomSensor(d) { return d.Type === 'General' && d.SubType === 'Custom Sensor'; }
+    function always() { return true; }
+
+    var RE_BATT = /batt|accu|soc/i, RE_EV = /\bev\b|laad|charg|wallbox/i,
+        RE_HP = /heat ?pump|warmtepomp|\bhp\d?\b|cop/i, RE_COP = /\bcop\b/i,
+        RE_WATER = /water|wasser|\beau\b/i, RE_OUTSIDE = /buiten|outdoor|outside|garden|tuin/i;
+
+    /* ESettings fields in resolution order, with the type each must fit */
+    var ES_ROLES = [
+        { key: 'p1', field: 'idP1', label: 'Grid (P1)', fit: function (d) { return isP1Energy(d) || isKwhMeter(d); } },
+        { key: 'solar', field: 'idSolar', label: 'Solar', fit: isKwhMeter },
+        { key: 'gas', field: 'idGas', label: 'Gas', fit: isGasMeter },
+        { key: 'water', field: 'idWater', label: 'Water', fit: isWaterCounter },
+        { key: 'outside', field: 'idOutsideTempSensor', label: 'Outside temperature', fit: isTempLike },
+        { key: 'batSoc', field: 'idBatterySoc', label: 'Battery charge', fit: isPercentage },
+        { key: 'batWatt', field: 'idBatteryWatt', label: 'Battery power', fit: always },
+        { key: 'batIn', field: 'idBatteryEnergyIn', label: 'Battery energy in', fit: always },
+        { key: 'batOut', field: 'idBatteryEnergyOut', label: 'Battery energy out', fit: always },
+        { key: 'batVolt', field: 'idBatteryVolt', label: 'Battery voltage', fit: always },
+        { key: 'extra1', field: 'idExtra1', extra: 1 },
+        { key: 'extra2', field: 'idExtra2', extra: 2 },
+        { key: 'extra3', field: 'idExtra3', extra: 3 },
+        { key: 'text', field: 'idTextSensor', label: 'Text sensor', fit: isTextLike }
+    ];
+    var BATTERY_KEYS = ['batSoc', 'batWatt', 'batIn', 'batOut', 'batVolt'];
+
+    function extraLabel(icon) {
+        var i = String(icon == null ? '' : icon).toLowerCase();
+        return i === 'car' ? 'EV charging' : (i === 'heater' ? 'Heat pump' : 'Other');
+    }
+
+    /* devices: raw Domoticz device objects (eligible ones only). esettings: ESettings or null.
+       exclude: role keys the user left out (kept in the list with excluded: true).
+       Returns { list, by, extras, configured }. Every entry: { key, label, idx, name, dev, source, excluded }.
+       ESettings win when the id is a listed device of the right type; heuristics (Type plus name)
+       only fill roles ESettings left unset, on devices no role has taken. */
+    function resolveEnergyRoles(devices, esettings, exclude) {
+        var devs = (Array.isArray(devices) ? devices : []).filter(function (d) { return d && d.idx != null; })
+            .slice().sort(function (a, b) { return cmpIdx(String(a.idx), String(b.idx)); });
+        var byIdx = {};
+        devs.forEach(function (d) { byIdx[String(d.idx)] = d; });
+        var es = esettings && typeof esettings === 'object' ? esettings : {};
+        var excl = Array.isArray(exclude) ? exclude : [];
+        var used = {}, list = [], by = {};
+        function add(key, label, d, source) {
+            var e = { key: key, label: label, idx: String(d.idx), name: String(d.Name == null ? '' : d.Name) || ('#' + d.idx),
+                      dev: d, source: source, excluded: excl.indexOf(key) >= 0 };
+            used[e.idx] = 1; list.push(e); by[key] = e;
+            return e;
+        }
+        var configured = false;
+        ES_ROLES.forEach(function (r) {
+            var raw = es[r.field];
+            if (isUnsetId(raw)) return;
+            var d = byIdx[String(parseInt(String(raw).trim(), 10))];
+            if (!d || used[String(d.idx)]) return;
+            var label = r.extra ? extraLabel(es['Extra' + r.extra + 'Icon']) : r.label;
+            if (r.fit && !r.fit(d)) return;
+            add(r.key, label, d, 'settings');
+            configured = true;
+        });
+        /* heuristics, only for roles still unset, on unused devices */
+        function guess(key, label, test, nameRe) {
+            if (by[key]) return;
+            for (var i = 0; i < devs.length; i++) {
+                var d = devs[i];
+                if (used[String(d.idx)] || !test(d)) continue;
+                if (nameRe && !nameRe.test(String(d.Name == null ? '' : d.Name))) continue;
+                add(key, label, d, 'guessed');
+                return;
+            }
+        }
+        guess('p1', 'Grid (P1)', isP1Energy);
+        guess('gas', 'Gas', isGasMeter);
+        guess('solar', 'Solar', isKwhMeter, RE_SOLAR);
+        guess('water', 'Water', isWaterCounter, RE_WATER);
+        guess('outside', 'Outside temperature', isTempLike, RE_OUTSIDE);
+        guess('batSoc', 'Battery charge', isPercentage, RE_BATT);
+        guess('batWatt', 'Battery power', function (d) { return d.Type === 'Usage'; }, RE_BATT);
+        guess('cop', 'Heat pump COP', isCustomSensor, RE_COP);
+        guess('ev', 'EV charging', isPowerLike, RE_EV);
+        guess('heatpump', 'Heat pump', isPowerLike, RE_HP);
+        var extras = list.filter(function (e) { return /^extra\d$/.test(e.key) || e.key === 'ev' || e.key === 'heatpump'; });
+        return { list: list, by: by, extras: extras, configured: configured };
+    }
+
+    /* The role list the options step shows: eligible devices only (hidden, unused and, with
+       favoritesOnly, non-favourites are out), same inputs as generate(). */
+    function energyRoles(data, opts) {
+        data = data || {};
+        var o = normaliseOpts(opts);
+        var devs = prepare(data, o).items.filter(function (it) {
+            return it.kind === 'device' && (!o.favoritesOnly || it.fav);
+        }).map(function (it) { return it.dev; });
+        return resolveEnergyRoles(devs, data.energySettings, o.energyExclude);
+    }
+
+    /* Energy template: sections of rows, built from the resolved roles. Returns
+       [{ key, title, items, groups }]; groups are packed one block at a time. */
+    function buildEnergy(pool, o, registry, esettings, skipped) {
+        var devItems = pool.filter(function (it) { return it.kind === 'device'; });
+        var itemOf = {};
+        devItems.forEach(function (it) { itemOf[it.idx] = it; });
+        var res = resolveEnergyRoles(devItems.map(function (it) { return it.dev; }), esettings, o.energyExclude);
+        var by = res.by, placed = {}, rank = 0, secs = [];
+        res.list.forEach(function (r) {
+            placed[r.idx] = 1;   /* a role's device is never offered again, also when the role is left out */
+            if (r.excluded) skipped.push({ idx: r.idx, name: r.name, reason: 'Left out (' + r.label + ')' });
+        });
+        function live(key) { return by[key] && !by[key].excluded ? by[key] : null; }
+        function fromSettings(key) { var r = live(key); return r && r.source === 'settings' ? r : null; }
+        function has(t) { return hasType(t, registry); }
+
+        function mk(widget, role, r, config, h, extra) {
+            var base = r ? itemOf[r.idx] : null;
+            var it = { kind: base ? 'device' : 'synthetic', idx: base ? base.idx : '', name: base ? base.name : (extra && extra.name) || widget,
+                       dev: base ? base.dev : null, plans: [], fav: base ? base.fav : false, widget: widget, role: role,
+                       compact: false, wide: false, h: h, config: config, rank: rank++, section: 'energy', hDesired: h };
+            it.limits = limitsFor(widget, false, registry);
+            return it;
+        }
+        function size(it, pref) {
+            var L = it.limits;
+            it.minW = clamp(pref, L.minW, L.maxW);
+            it.maxW = L.maxW;
+        }
+        /* n items over rows of at most perRow, as even as possible; each starts at its share of 24 and packRows widens */
+        function rowsOf(items, perRow) {
+            var n = items.length, groups = [];
+            if (!n) return groups;
+            var k = Math.ceil(n / perRow), at = 0;
+            for (var g = 0; g < k; g++) {
+                var cnt = Math.floor(n / k) + (g < n % k ? 1 : 0), grp = items.slice(at, at + cnt);
+                at += cnt;
+                grp.forEach(function (it) { size(it, Math.floor(COLS / grp.length)); });
+                groups.push(grp);
+            }
+            return groups;
+        }
+        /* first widget type the registry knows */
+        function pick(role, r, types, mkConfig, h) {
+            for (var i = 0; i < types.length; i++) if (has(types[i])) return mk(types[i], role, r, mkConfig(types[i]), h);
+            return null;
+        }
+        function tile(role, r, h) {
+            return mk('dz-device', role, r, { deviceIdx: r.idx }, h || 3);
+        }
+        function statOr(role, r, label, graph) {
+            return pick(role, r, ['stat-counter', 'dz-device'], function (t) {
+                return t === 'stat-counter' ? { deviceIdx: r.idx, label: label, showGraph: !!graph } : { deviceIdx: r.idx };
+            }, 3);
+        }
+        function section(key, title, groups) {
+            groups = groups.filter(function (g) { return g.length; });
+            var items = [];
+            groups.forEach(function (g) { g.forEach(function (it) { items.push(it); }); });
+            items.forEach(function (it) { it.section = key; });
+            if (items.length) secs.push({ key: key, title: title, items: items, groups: groups });
+        }
+
+        /* Top: the Energy Dashboard widget (it reads ESettings itself), then self-sufficiency, battery, SoC gauge */
+        var top = [];
+        var cfg = res.list.filter(function (r) { return r.source === 'settings' && !r.excluded; });
+        if (cfg.length && has('energy-dashboard')) {
+            var any = function (keys) { return keys.some(function (k) { return fromSettings(k); }); };
+            var dash = mk('energy-dashboard', 'dash', null, {
+                showWeather: !!fromSettings('outside'), showSolar: !!fromSettings('solar'), showGas: !!fromSettings('gas'),
+                showHouse: !!fromSettings('p1'), showWater: !!fromSettings('water'), showBattery: any(BATTERY_KEYS),
+                showBalance: !!(fromSettings('p1') || fromSettings('solar')), refreshInterval: 60
+            }, 5, { name: 'Energy dashboard' });
+            size(dash, COLS);
+            top.push([dash]);
+        }
+        var row = [];
+        if (fromSettings('p1') && fromSettings('solar') && has('self-sufficiency')) {
+            row.push(mk('self-sufficiency', 'balance', null, { showGauge: true }, 3, { name: 'Self-sufficiency' }));
+        }
+        if (BATTERY_KEYS.some(function (k) { return fromSettings(k); }) && has('battery-status')) {
+            row.push(mk('battery-status', 'battery', null, { useEnergyDashboard: true }, 3, { name: 'Battery' }));
+        }
+        var soc = live('batSoc');
+        if (soc) {
+            var g = pick('battery', soc, ['gauge', 'stat-counter', 'dz-device'], function (t) {
+                if (t === 'gauge') return { deviceIdx: soc.idx, title: 'Battery charge', min: 0, max: 100, unit: '%',
+                    ranges: [{ from: 0, to: 20, color: '#df2d3a' }, { from: 20, to: 50, color: '#ffb300' }, { from: 50, to: 100, color: '#66bb6a' }] };
+                return t === 'stat-counter' ? { deviceIdx: soc.idx, label: 'Battery charge', showGraph: false } : { deviceIdx: soc.idx };
+            }, 3);
+            if (g) row.push(g);
+        }
+        rowsOf(row, 4).forEach(function (grp) { top.push(grp); });
+        section('energy-top', 'Energy overview', top);
+
+        /* Now */
+        var now = [], p1 = live('p1'), solar = live('solar'), gas = live('gas'), water = live('water');
+        if (p1) {
+            var it1 = null;
+            if (isP1Energy(p1.dev) && has('p1-electricity')) it1 = mk('p1-electricity', 'p1', p1, { deviceIdx: p1.idx, showPrice: true }, 3);
+            else if (isKwhMeter(p1.dev) && has('kwh-summary')) it1 = mk('kwh-summary', 'p1', p1, { deviceIdx: p1.idx, colorToken: RE_EXPORT.test(p1.name) ? 'export' : 'import' }, 3);
+            else if (has('dz-device')) it1 = tile('p1', p1);
+            if (it1) now.push(it1);
+        }
+        if (solar) {
+            var it2 = has('kwh-summary') ? mk('kwh-summary', 'solar', solar, { deviceIdx: solar.idx, colorToken: 'solar' }, 3) : (has('dz-device') ? tile('solar', solar) : null);
+            if (it2) now.push(it2);
+        }
+        if (gas) {
+            var it3 = has('gas-summary') ? mk('gas-summary', 'gas', gas, { deviceIdx: gas.idx }, 3) : (has('dz-device') ? tile('gas', gas) : null);
+            if (it3) now.push(it3);
+        }
+        if (water) {
+            var it4 = statOr('water', water, 'Water', false);
+            if (it4) now.push(it4);
+        }
+        devItems.filter(function (it) { return it.dev.SubType === 'Waterflow' && !placed[it.idx]; }).forEach(function (it) {
+            if (has('dz-device')) { now.push(mk('dz-device', 'waterflow', { idx: it.idx }, { deviceIdx: it.idx }, 3)); placed[it.idx] = 1; }
+        });
+        now.forEach(function (it) { if (it.idx) placed[it.idx] = 1; });
+        section('energy-now', 'Now', rowsOf(now, 4));
+
+        /* Consumers */
+        var cons = [], batW = live('batWatt');
+        if (batW) { var c0 = statOr('battery', batW, 'Battery power', true); if (c0) cons.push(c0); }
+        res.extras.forEach(function (r) {
+            if (r.excluded) return;
+            var c = statOr(r.key === 'ev' || r.label === 'EV charging' ? 'ev' : (r.label === 'Heat pump' ? 'heatpump' : 'extra'), r,
+                           r.label === 'Other' ? r.name : r.label, true);
+            if (c) cons.push(c);
+        });
+        var cop = live('cop');
+        if (cop) {
+            var c1 = pick('cop', cop, ['gauge', 'stat-counter', 'dz-device'], function (t) {
+                if (t === 'gauge') return { deviceIdx: cop.idx, title: 'Heat pump COP', min: 0, max: 8, unit: '' };
+                return t === 'stat-counter' ? { deviceIdx: cop.idx, label: 'Heat pump COP', showGraph: true } : { deviceIdx: cop.idx };
+            }, 3);
+            if (c1) cons.push(c1);
+        }
+        if (fromSettings('gas') && fromSettings('outside') && has('energy-weather')) {
+            cons.push(mk('energy-weather', 'weather', null, { mode: 'heat' }, 3, { name: 'Energy weather' }));
+        }
+        var consGroups = rowsOf(cons, 4);
+        var txt = live('text');
+        if (txt) {
+            var ct = pick('text', txt, ['text-sensor', 'dz-device'], function (t) {
+                return t === 'text-sensor' ? { deviceIdx: txt.idx, showTitle: true } : { deviceIdx: txt.idx };
+            }, 2);
+            if (ct) { size(ct, COLS); consGroups.push([ct]); }
+        }
+        [batW, cop, txt].forEach(function (r) { if (r) placed[r.idx] = 1; });
+        section('energy-consumers', 'Consumers', consGroups);
+
+        /* Trends: one chart per main meter, two to a row */
+        var charts = [];
+        if (has('energy-chart')) {
+            [['p1', p1, 'day', 'Grid, today'], ['solar', solar, 'day', 'Solar, today'],
+             ['gas', gas, 'week', 'Gas, last 7 days'], ['water', water, 'week', 'Water, last 7 days']].forEach(function (c) {
+                if (!c[1]) return;
+                var ch = mk('energy-chart', 'chart', c[1], { deviceIdx: c[1].idx, chartType: c[2], title: c[3] }, 4);
+                charts.push(ch);
+            });
+        }
+        section('energy-trends', 'Trends', rowsOf(charts, 2).map(function (grp) {
+            grp.forEach(function (it) { size(it, 12); });
+            return grp;
+        }));
+
+        /* Remaining energy-like devices nobody took */
+        var rest = devItems.filter(function (it) {
+            return !placed[it.idx] && /^(p1|gas|kwh|meter)$/.test(it.role);
+        }).sort(cmpItems).map(function (it) { return tile('meter', { idx: it.idx }, 3); });
+        section('energy-more', 'Other energy devices', rowsOf(rest, 4));
+
+        return secs;
+    }
+
     /* ── generator ─────────────────────────────────────────────────── */
 
     function generate(data, opts) {
@@ -386,6 +688,7 @@
         var skipped = prep.skipped.slice();
         var pool = prep.items.filter(function (it) { return !o.favoritesOnly || it.fav; });
         var energy = o.template === 'energy';
+        var energySecs = null;
 
         if (!energy) {
             pool = pool.filter(function (it) { it.section = sectionOf(it, o); return it.section !== null; });
@@ -443,10 +746,14 @@
         /* template filter */
         var ROLES = {
             lights: { light: 1, dimmer: 1, color: 1, scene: 1 },
-            climate: { setpoint: 1, combo: 1, temp: 1, weather: 1, baro: 1 },
-            energy: { p1: 1, gas: 1, kwh: 1, meter: 1 }
+            climate: { setpoint: 1, combo: 1, temp: 1, weather: 1, baro: 1 }
         }[o.template];
         if (ROLES) pool = pool.filter(function (it) { return ROLES[it.role]; });
+        if (energy) {
+            energySecs = buildEnergy(pool, o, registry, data.energySettings, skipped);
+            pool = [];
+            energySecs.forEach(function (s) { s.items.forEach(function (it) { pool.push(it); }); });
+        }
 
         /* widget types the registry does not know */
         var unknownNoted = {};
@@ -465,13 +772,10 @@
             (bySec[it.section] = bySec[it.section] || []).push(it);
         });
         if (energy) {
-            if (bySec.energy) {
-                if (hasType('energy-dashboard', registry)) {
-                    bySec.energy.push({ kind: 'synthetic', idx: '', name: 'Energy dashboard', widget: 'energy-dashboard',
-                                        role: 'dash', config: {}, rank: RANK.dash, section: 'energy' });
-                }
-                sections.push({ key: 'energy', title: 'Energy', items: bySec.energy });
-            }
+            energySecs.forEach(function (s) {
+                var keep = s.items.filter(function (it) { return pool.indexOf(it) >= 0; });
+                if (keep.length) sections.push({ key: s.key, title: s.title, items: keep, groups: s.groups, energy: true });
+            });
         } else {
             prep.plans.forEach(function (p) {
                 if (bySec[p.idx]) sections.push({ key: p.idx, title: headerText(p.name, 'Room'), planName: p.name, items: bySec[p.idx] });
@@ -486,7 +790,7 @@
         sections.forEach(function (s) {
             s.items.sort(cmpItems);
             if (s.items.length <= ROOM_CAP) return;
-            if (s.key !== 'unassigned' && s.key !== 'energy' && hasType('dz-room', registry)) {
+            if (s.key !== 'unassigned' && !s.energy && hasType('dz-room', registry)) {
                 s.items.forEach(function (it) {
                     inRoom.push({ idx: it.idx, name: it.name, kind: it.kind, section: s.key, room: s.planName || s.title });
                 });
@@ -577,6 +881,14 @@
                 labels[hid] = s.title;
                 y += hh;
             }
+            if (s.energy) {
+                /* sizes were set by buildEnergy; one packed block per group, whatever survived the caps */
+                s.groups.forEach(function (g) {
+                    var rest = g.filter(function (it) { return s.items.indexOf(it) >= 0; });
+                    if (rest.length) emitRows(packRows(rest), s.key);
+                });
+                return;
+            }
             s.items.forEach(function (it) { specify(it, o, registry); });
             runs(s.items).forEach(function (r) {
                 if (r.cls === 'full') r.items.forEach(function (it) { emitRows(packRows([it]), s.key); });
@@ -602,7 +914,8 @@
     var ROLE_ICON = { light: 'fa-lightbulb', dimmer: 'fa-lightbulb', color: 'fa-palette', selector: 'fa-list',
         blinds: 'fa-window-maximize', scene: 'fa-film', combo: 'fa-temperature-half', setpoint: 'fa-temperature-half',
         temp: 'fa-temperature-half', baro: 'fa-gauge', weather: 'fa-cloud-sun', p1: 'fa-bolt', gas: 'fa-fire',
-        kwh: 'fa-plug', text: 'fa-font', trigger: 'fa-toggle-on', room: 'fa-door-open', dash: 'fa-bolt', clock: 'fa-clock' };
+        kwh: 'fa-plug', text: 'fa-font', solar: 'fa-sun', water: 'fa-droplet', battery: 'fa-battery-half', ev: 'fa-charging-station',
+        heatpump: 'fa-fan', chart: 'fa-chart-column', cop: 'fa-gauge', trigger: 'fa-toggle-on', room: 'fa-door-open', dash: 'fa-bolt', clock: 'fa-clock' };
 
     /* h.esc escapes, h.icon(placedEntry) returns a Font Awesome class string */
     function previewHtml(res, h) {
@@ -735,7 +1048,7 @@
 
     var P = {
         COLS: COLS, MIN_CAP: MIN_CAP, MAX_CAP: MAX_CAP, ROW_HEIGHT: ROW_HEIGHT, ROOM_CAP: ROOM_CAP, GOALS: GOALS, FALLBACK_LIMITS: FALLBACK_LIMITS,
-        KWH_TOKENS: KWH_TOKENS, MESSAGES: MESSAGES,
+        MESSAGES: MESSAGES, resolveEnergyRoles: resolveEnergyRoles, energyRoles: energyRoles, isUnsetId: isUnsetId,
         classify: classify, generate: generate, summarize: summarize, limitsFor: limitsFor, scaleW: scaleW,
         uniqueName: uniqueName, defaultName: defaultName, headerText: headerText, makeId: makeId, fnv1a: fnv1a,
         buildExport: buildExport, previewHtml: previewHtml, saveFlow: saveFlow, classifyError: classifyError,
@@ -755,7 +1068,6 @@
         { id: 'preview', label: 'Preview', icon: 'fa-eye' },
         { id: 'save', label: 'Save', icon: 'fa-floppy-disk' }
     ];
-    var TOKEN_LABEL = { solar: 'Solar', 'import': 'Import', 'export': 'Export', gas: 'Gas' };
 
     var root = null, S = null, restoreFocus = null;
 
@@ -859,15 +1171,18 @@
     function freshState() {
         return { step: 0, reached: 0, load: 'loading', data: null, registry: null, summary: null,
                  goal: 'overview', plans: null, unassigned: true, favoritesOnly: false,
-                 density: 'comfortable', compact: true, headers: true, hero: true, cap: 48, kwhTokens: {},
+                 density: 'comfortable', compact: true, headers: true, hero: true, cap: 48, energySettings: null, exclude: [],
                  result: null, name: '', nameTouched: false, existing: [], busy: false, msg: null };
     }
     function genOpts() {
         return { template: S.goal, density: S.density, compact: S.compact, headers: S.headers, hero: S.hero,
                  cap: S.cap, plans: S.plans, unassigned: S.unassigned, favoritesOnly: S.favoritesOnly,
-                 kwhTokens: S.kwhTokens };
+                 energyExclude: S.exclude };
     }
-    function summaryOpts() { return { favoritesOnly: S.favoritesOnly, kwhTokens: S.kwhTokens }; }
+    function summaryOpts() { return { favoritesOnly: S.favoritesOnly }; }
+    function genData() {
+        return { devices: S.data.devices, scenes: S.data.scenes, plans: S.data.plans, registry: S.registry, energySettings: S.energySettings };
+    }
     function refreshSummary() {
         S.summary = P.summarize({ devices: S.data.devices, scenes: S.data.scenes, plans: S.data.plans }, summaryOpts());
     }
@@ -879,10 +1194,16 @@
         Promise.all([
             getResult('type=command&param=getdevices&filter=all&used=true&order=Name'),
             getResult('type=command&param=getscenes'),
-            getResult('type=command&param=getplans')
+            getResult('type=command&param=getplans'),
+            /* Setup > Settings > Energy Dashboard; read-only, and an ERR reply just means "no settings" */
+            getJson('type=command&param=getenergydashboarddevices').then(function (d) {
+                var es = d && d.status === 'OK' && d.result && d.result.ESettings;
+                return es && typeof es === 'object' ? es : null;
+            }, function () { return null; })
         ]).then(function (r) {
             if (!S) return;
             S.data = { devices: r[0], scenes: r[1], plans: r[2] };
+            S.energySettings = r[3];
             S.registry = getService('widgetRegistry');
             refreshSummary();
             S.load = 'ready';
@@ -924,6 +1245,22 @@
         return h;
     }
 
+    /* Energy goal: which device each role got, with a checkbox per role to leave it out */
+    function energyRolesHtml() {
+        var res = P.energyRoles({ devices: S.data.devices, scenes: S.data.scenes, plans: S.data.plans, energySettings: S.energySettings },
+                                { favoritesOnly: S.favoritesOnly, energyExclude: S.exclude });
+        var h = '<div class="dzw-field"><span class="dzw-label" id="dzw-roles">Using your Energy Dashboard settings</span>';
+        if (!res.configured) {
+            h += '<span class="dzw-hint">No Energy Dashboard settings found. Setup &gt; Settings &gt; Energy Dashboard gives better results.</span>';
+        }
+        if (!res.list.length) return h + '<span class="dzw-hint">No energy devices were found.</span></div>';
+        h += '<div role="group" aria-labelledby="dzw-roles">' + res.list.map(function (r) {
+            return '<label class="dzw-check"><input type="checkbox" data-role="' + escUi(r.key) + '" data-k="role-' + escUi(r.key) + '"' + (r.excluded ? '' : ' checked') + '> ' +
+                   '<span>' + escUi(r.label) + ': ' + escUi(r.name) + (r.source === 'guessed' ? ' <span class="dzw-hint">(guessed)</span>' : '') + '</span></label>';
+        }).join('') + '</div></div>';
+        return h;
+    }
+
     function stepOptions() {
         function check(key, label, on, disabled) {
             return '<label class="dzw-check"><input type="checkbox" data-opt="' + key + '" data-k="opt-' + key + '"' + (on ? ' checked' : '') +
@@ -940,14 +1277,7 @@
             '<div class="dzw-field"><label class="dzw-label" for="dzw-cap">Widget limit (24 to 48)</label>' +
             '<input type="number" id="dzw-cap" class="dzw-input dzw-input--num" min="' + P.MIN_CAP + '" max="' + P.MAX_CAP + '" step="1" value="' + (+S.cap | 0) + '" data-opt="cap" data-k="opt-cap">' +
             '<span class="dzw-hint">A dashboard never has more than ' + P.MAX_CAP + ' widgets and a section never more than ' + P.ROOM_CAP + '. A room over that becomes one room widget; anything else over a limit is listed as not placed.</span></div>';
-        if (S.summary.kwh.length && (S.goal === 'overview' || S.goal === 'energy')) {
-            h += '<div class="dzw-field"><span class="dzw-label">kWh meter colours</span>' + S.summary.kwh.map(function (k, i) {
-                return '<label class="dzw-kwh"><span class="dzw-kwh-name">' + escUi(k.name) + '</span><select class="dzw-input" data-kwh="' + escUi(k.idx) + '" data-k="kwh-' + i + '">' +
-                    P.KWH_TOKENS.map(function (t) {
-                        return '<option value="' + t + '"' + (t === k.token ? ' selected' : '') + '>' + TOKEN_LABEL[t] + '</option>';
-                    }).join('') + '</select></label>';
-            }).join('') + '</div>';
-        }
+        if (S.goal === 'energy') h += energyRolesHtml();
         return h;
     }
 
@@ -1051,7 +1381,7 @@
         n = clamp(n, 0, STEPS.length - 1);
         if (n > S.step + 1) n = S.step + 1;
         if (n === 3 || n === 4) {
-            S.result = P.generate({ devices: S.data.devices, scenes: S.data.scenes, plans: S.data.plans, registry: S.registry }, genOpts());
+            S.result = P.generate(genData(), genOpts());
         }
         S.step = n;
         S.reached = Math.max(S.reached, n);
@@ -1178,8 +1508,11 @@
         var opt = t.getAttribute('data-opt');
         if (opt === 'cap') { S.cap = clamp(parseInt(t.value, 10) || P.MAX_CAP, P.MIN_CAP, P.MAX_CAP); render(); }
         else if (opt) { S[opt] = !!t.checked; render(); }
-        else if (t.getAttribute('data-kwh')) {
-            S.kwhTokens[t.getAttribute('data-kwh')] = t.value; refreshSummary(); render();
+        else if (t.getAttribute('data-role')) {
+            var rk = t.getAttribute('data-role'), at = S.exclude.indexOf(rk);
+            if (t.checked && at >= 0) S.exclude.splice(at, 1);
+            else if (!t.checked && at < 0) S.exclude.push(rk);
+            render();
         }
     }
     function onInput(e) {
