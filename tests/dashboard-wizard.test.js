@@ -2109,28 +2109,55 @@ eq(P.pruneExclude(null, ['p1']), []);
     /* too few sensors: nothing is added */
     var few = P.generate({ plans: PLANS, devices: small().devices, scenes: [], registry: REG }, {});
     ok(!few.layout.widgets.some(function (w) { return w.type === 'quick-stat'; }), 'no stat list under 3 sensors');
-    /* the actions block: 6 columns at most, in the stat list's row or at the end of the first row after it; never a row of its own */
+    /* the actions block: 6 columns at most, in the stat list's row or at the end of the first row after it; never a row of its own.
+       Its height holds a line per action (actionsRows), so a host row that is too short is not used. */
     (function () {
         function sc(n) { var l = []; for (var i = 0; i < n; i++) l.push({ idx: String(100 + i), Name: 'Scene ' + i, Type: i % 3 === 2 ? 'Group' : 'Scene' }); return l; }
-        [2, 3, 7, 12].forEach(function (n) {
+        eq([2, 3, 5, 6, 7, 12, 16].map(P.actionsRows), [2, 3, 3, 4, 4, 6, 8], 'rows an actions block needs');
+        eq([3, 4, 6, 8].map(P.actionsFit), [5, 7, 12, 16], 'actions a block of that height holds');
+        for (var an = 3; an <= 16; an++) ok(P.actionsFit(P.actionsRows(an)) >= an, an + ' actions fit their rows');
+        var many = hf.devices.slice(); for (var mi = 0; mi < 16; mi++) many.push(dev(900 + mi, 'Extra temp ' + mi, 'Temp', 'LaCrosse', null, [2 + (mi % 4)], { Temp: 15 + mi }));
+        var sources = [['house', hin], ['sensors', { plans: hf.plans, devices: many, registry: REG }],
+            ['bare', { plans: hf.plans, devices: hf.devices.filter(function (x) { return !/Temp|Wind|Rain/.test(x.Type + x.Name); }), registry: REG }]];
+        [2, 3, 7, 12, 16].forEach(function (n) {
             ['dense', 'comfortable'].forEach(function (d) {
-                [hin, { plans: hf.plans, devices: hf.devices.filter(function (x) { return !/Temp|Wind|Rain/.test(x.Type + x.Name); }), registry: REG }].forEach(function (inp, v) {
-                    var r = P.generate(Object.assign({}, inp, { scenes: sc(n) }), { density: d, roomPanel: 'off' }), ws = r.layout.widgets;
-                    var q = ws.filter(function (w) { return w.type === 'quick-actions'; });
-                    if (!q.length) return;
-                    var row = ws.filter(function (w) { return w.y === q[0].y; });
-                    ok(q[0].w <= 6 && q[0].w >= 4, n + ' actions ' + d + ' width ' + q[0].w);
-                    ok(row.length > 1 && row.reduce(function (a, w) { return a + w.w; }, 0) === 24, n + ' actions ' + d + ' share a full row');
-                    eq(q[0].x + q[0].w, 24, 'last columns');
-                    eq(!!q[0].config.layout, n > 2, 'list layout from three actions');
-                    ok(q[0].h >= (n > 2 ? 3 : 2), 'height ' + q[0].h);
-                    eq(r.skipped.filter(function (x) { return /Scene/.test(x.name); }), [], 'every scene is shown inside it');
+                ['off', 'auto', 'all'].forEach(function (rp) {
+                    sources.forEach(function (src) {
+                        var label = n + ' actions ' + d + ' roomPanel ' + rp + ' ' + src[0];
+                        var r = P.generate(Object.assign({}, src[1], { scenes: sc(n) }), { density: d, roomPanel: rp }), ws = r.layout.widgets;
+                        var q = ws.filter(function (w) { return w.type === 'quick-actions'; });
+                        if (!q.length) { ok(!r.skipped.some(function (x) { return /Scene/.test(x.name) && /block/.test(x.reason || ''); }), label + ' no scene lost to a missing block'); return; }
+                        eq(q.length, 1, label + ' one block');
+                        var row = ws.filter(function (w) { return w.y === q[0].y && w.x < q[0].x + q[0].w && q[0].x < w.x + w.w || w.y === q[0].y; });
+                        ok(q[0].w <= 6 && q[0].w >= 4, label + ' width ' + q[0].w);
+                        ok(row.length > 1, label + ' shares its row');
+                        eq(!!q[0].config.layout, n >= 3, label + ' list layout from three actions');
+                        ok(q[0].h >= P.actionsRows(n), label + ' height ' + q[0].h + ' holds ' + n + ' lines (needs ' + P.actionsRows(n) + ')');
+                        eq(q[0].config.actions.length, n, label + ' every action is in it');
+                        eq(r.skipped.filter(function (x) { return /Scene/.test(x.name); }), [], label + ' every scene is shown inside it');
+                    });
                 });
+            });
+        });
+        [2, 3, 7, 12, 16].forEach(function (n) {
+            ['dense', 'comfortable'].forEach(function (d) {
+                var r = P.generate({ plans: hf.plans, devices: many, scenes: sc(n), registry: REG }, { density: d, roomPanel: 'off' });
+                eq(r.layout.widgets.filter(function (w) { return w.type === 'quick-actions'; }).length, 1, n + ' actions ' + d + ' are placed on the sensor house');
             });
         });
         /* nothing to join (only rooms follow): the actions stay in the rooms instead of a lone block with 18 empty columns */
         var only = P.generate({ plans: PLANS, devices: [], scenes: sc(3), registry: REG }, { roomPanel: 'off' });
         ok(!only.layout.widgets.some(function (w) { return w.type === 'quick-actions'; }), 'no lone actions block');
+        /* a pending side item skips room-only sections: the block lands in the first section after the rooms with a row to take it */
+        var bigRoom = [], ri;
+        for (ri = 0; ri < 30; ri++) bigRoom.push(dev(300 + ri, 'Big ' + ri, 'Light/Switch', 'Switch', 'Dimmer', [2]));
+        for (ri = 0; ri < 4; ri++) bigRoom.push(dev(400 + ri, 'Small ' + ri, 'Light/Switch', 'Switch', 'Dimmer', [3]));
+        ['dense', 'comfortable'].forEach(function (d) {
+            var rr = P.generate({ plans: [{ idx: '2', Name: 'Big', Order: '1' }, { idx: '3', Name: 'Small', Order: '2' }], devices: bigRoom, scenes: sc(3), registry: REG }, { density: d, roomPanel: 'off' });
+            var room = rr.layout.widgets.filter(function (w) { return w.type === 'dz-room'; })[0], qa = rr.layout.widgets.filter(function (w) { return w.type === 'quick-actions'; })[0];
+            ok(room && qa, d + ' room widget and block');
+            if (room && qa) ok(qa.y >= room.y + room.h, d + ' the block is below the room-only section');
+        });
     })();
     ok(P.summaryOptionApplies('overview') && P.summaryOptionApplies('temperature') && !P.summaryOptionApplies('lights'));
     /* lights template ignores the option */

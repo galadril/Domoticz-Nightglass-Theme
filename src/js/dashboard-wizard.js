@@ -325,9 +325,18 @@
     var ACTION_ICON = { scene: 'fa-solid fa-play', group: 'fa-solid fa-toggle-on', security: 'fa-solid fa-shield-halved',
                         dimmer: 'fa-solid fa-power-off', 'switch': 'fa-solid fa-power-off' };
     var ACTION_KINDS = ['scene', 'group', 'security', 'selector', 'blind', 'dimmer', 'switch'];
-    var STAT_CAP = 16, ACTIONS_LIST_FROM = 6;
+    var STAT_CAP = 16, ACTIONS_LIST_FROM = 3;   /* the list layout (one line per action) from this many actions; fewer are buttons in a row */
     /* quick-actions is a small block: never wider than this (of 24 columns); packBands puts it at the end of a row of other content */
     var ACTIONS_MAX_W = 6;
+    /* The height of the list layout: one line of about ACTIONS_LINE_PX per action plus the panel padding and the grid margin
+       (ACTIONS_PAD_PX), in grid rows of ROW_HEIGHT + 8 (the margin). n actions need actionsRows(n) rows: 3 -> 3, 5 -> 3,
+       7 -> 4, 12 -> 6, 16 -> 8; up to two actions are buttons in a row of 2. */
+    var ACTIONS_LINE_PX = 32, ACTIONS_PAD_PX = 24;
+    function actionsRows(n) {
+        return n < ACTIONS_LIST_FROM ? 2 : Math.max(3, Math.ceil((n * ACTIONS_LINE_PX + ACTIONS_PAD_PX) / (ROW_HEIGHT + 8)));
+    }
+    /* the most actions a block of h rows holds in the list layout */
+    function actionsFit(h) { return Math.max(0, Math.floor(((ROW_HEIGHT + 8) * h - ACTIONS_PAD_PX) / ACTIONS_LINE_PX)); }
     function actionItem(p) {
         var kind = String((p && (p.kind || p.type)) || '');
         if (ACTION_KINDS.indexOf(kind) < 0 || p.idx == null || p.idx === '') return null;
@@ -339,7 +348,7 @@
     }
     function buildActions(picks, o) {
         var acts = pickList(picks).map(actionItem).filter(Boolean).slice(0, STAT_CAP), c = { actions: acts };
-        if (acts.length > ACTIONS_LIST_FROM || (o && o.layout)) c.layout = true;   /* a long list needs the list layout */
+        if (acts.length >= ACTIONS_LIST_FROM || (o && o.layout)) c.layout = true;   /* a list needs the list layout */
         return c;
     }
     function buildStats(picks, o) {
@@ -937,8 +946,10 @@
             if (gap - w > 0) warnings.push({ row: at, band: last.band, gap: gap - w, items: last.cells.map(function (c) { return c.item.idx; }) });
             return true;
         }
-        /* A side item (quick-actions) takes the last columns of the first row that can hold it: the row's own items
-           are re-split over the columns that are left, so the row stays full. Nothing else moves. */
+        /* A side item (quick-actions) takes the last columns of the first row that can hold it: a row of tile, compact, kpi or
+           list items with at most 5 of them, at least item.sideH high (so every action keeps its line). The block is
+           6 wide (ACTIONS_MAX_W) beside 1 to 3 other items, 4 wide beside 4 or 5; the row's own items are re-split over the
+           columns that are left, so the row stays full. Nothing else moves. */
         function attachSide(it) {
             limit(it);
             var L = itemLimits(it);
@@ -1619,10 +1630,13 @@
                 else skipped.push({ idx: String(c.idx), name: headerText(c.Name, 'Camera ' + c.idx), reason: 'Over the camera limit (' + WALL_CAMERAS + ')' });
             });
         }
-        var scenes = pool.filter(function (it) { return it.kind === 'scene' && it.role === 'scene'; }).sort(cmpItems), act = null, secs = K.secs;
+        var scenes = pool.filter(function (it) { return it.kind === 'scene' && it.role === 'scene'; }).sort(cmpItems), act = null, shown = [], secs = K.secs;
         var at = secs.length;
         if (has('quick-actions') && scenes.length >= ACTIONS_MIN) {
-            var cfg = nowSpec('quick-actions').build(scenes.map(sceneAction));
+            /* the block joins a favourites row (h3 tiles), which holds actionsFit(3) lines; the rest are reported, like the cameras */
+            shown = scenes.slice(0, actionsFit(BAND_SPEC.tile.h));
+            scenes.slice(shown.length).forEach(function (it) { skipped.push({ idx: it.idx, name: it.name, reason: 'Over the scenes block limit (' + shown.length + ')' }); });
+            var cfg = nowSpec('quick-actions').build(shown.map(sceneAction));
             act = actionsItem(cfg, 'wall-actions');
             secs.push({ key: 'wall-actions', title: 'Scenes', items: [act], bands: [], side: act, headerless: true });
         }
@@ -1641,7 +1655,7 @@
             });
         }
         var alt = act ? secs.filter(function (s) { return s.side !== act; }) : null;
-        return { hero: hero, secs: secs, alt: alt, scenes: act ? scenes : [], actionsAt: at };
+        return { hero: hero, secs: secs, alt: alt, scenes: act ? shown : [], actionsAt: at };
     }
 
     /* System template: one section, two rows. Health: status, low batteries and timeouts (all h4: system-status is at most
@@ -1918,13 +1932,14 @@
         return { kind: /^Group$/i.test(String(it.dev && it.dev.Type || '')) ? 'group' : 'scene', idx: it.idx, label: it.name };
     }
     /* The quick-actions block of a scenes list: a copy of cfg, small (at most ACTIONS_MAX_W columns), up to two actions
-       fit a kpi height row, more use the list layout (3 rows). packBands puts it at the end of another row (side). */
+       fit a kpi height row, more use the list layout, which needs actionsRows(n) rows (sideH). packBands puts it at the end
+       of another row (side) that is at least that high; a candidate with no such row is dropped, the scenes stay tiles. */
     function actionsItem(cfg, sectionKey) {
         cfg = JSON.parse(JSON.stringify(cfg));
         var n = cfg.actions.length;
-        if (n > 2) cfg.layout = true; else delete cfg.layout;
+        if (n >= ACTIONS_LIST_FROM) cfg.layout = true; else delete cfg.layout;
         var it = synthItem('quick-actions', 'actions', 'Scenes', cfg, sectionKey);
-        it.sideH = n > 2 ? 3 : 2;
+        it.sideH = actionsRows(n);   /* attachSide only takes a row at least this high: every action keeps its line */
         return it;
     }
 
@@ -2899,7 +2914,7 @@
         PERIOD_MAP: PERIOD_MAP, PERIODS: PERIODS, DEFAULT_PERIOD: DEFAULT_PERIOD, TEMPLATES: TEMPLATES, energyKit: energyKit, buildInsights: buildInsights,
         PERIOD_NOTE: PERIOD_NOTE, emptyText: emptyText, periodChips: periodChips, periodChipsFor: periodChipsFor, roomsRequired: roomsRequired,
         WIDGET_SPECS: WIDGET_SPECS, TYPE_LABEL: TYPE_LABEL, summaryOptionApplies: summaryOptionApplies,
-        outdoorOf: outdoorOf, forecastLocationFrom: forecastLocationFrom, isAdmin: isAdmin, camerasUsable: camerasUsable, goalAvailable: goalAvailable, availComputes: function () { return availComputes; },
+        outdoorOf: outdoorOf, forecastLocationFrom: forecastLocationFrom, isAdmin: isAdmin, camerasUsable: camerasUsable, goalAvailable: goalAvailable, actionsRows: actionsRows, actionsFit: actionsFit, availComputes: function () { return availComputes; },
         goalCardsMarkup: goalCardsMarkup, TEMPLATE_DEF: TEMPLATE_DEF, resultEmpty: resultEmpty, defOf: defOf
     };
     window._ngDashWizardPure = P;
