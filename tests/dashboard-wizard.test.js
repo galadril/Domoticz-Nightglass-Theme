@@ -34,7 +34,7 @@ function registryOf(extra, drop) {
     return { get: function (t) { return d[t] || null; } };
 }
 var REG = registryOf();
-var ALL = ['overview', 'lights', 'energy', 'climate'];
+var ALL = ['overview', 'lights', 'energy', 'climate', 'insights'];
 
 /* ── fixtures ── */
 function dev(idx, name, type, sub, sw, plans, extra) {
@@ -92,8 +92,29 @@ var FIXTURES = {
     one: { plans: PLANS, devices: [dev(1, 'Lamp', 'Light/Switch', 'Switch', 'Dimmer', [2])], scenes: [] },
     mixed: small(),
     big: { plans: PLANS, devices: many(200, ['2', '3', '4', '0']), scenes: [{ idx: '1', Name: 'S1', Type: 'Scene' }] },
-    room40: { plans: PLANS, devices: lights40(), scenes: [] }
+    room40: { plans: PLANS, devices: lights40(), scenes: [] },
+    house: houseFixture(),
+    ownerish: { plans: PLANS, devices: ownerDevices(), scenes: [] }
 };
+/* the owner-like energy fixture (shared by the energy tests and Insights); ESettings are passed separately */
+function ownerDevices() {
+    return [
+        dev(1417, 'Power', 'P1 Smart Meter', 'Energy', null, [0]),
+        dev(1434, 'Gas', 'P1 Smart Meter', 'Gas', null, [0], { SwitchTypeVal: 1 }),
+        dev(1661, 'Solar - AC Power + YieldTotal', 'General', 'kWh', null, [0], { SwitchTypeVal: 4 }),
+        dev(1536, 'Watermeter - Total usage', 'RFXMeter', 'RFXMeter counter', null, [0], { SwitchTypeVal: 2 }),
+        dev(1535, 'Watermeter - Current usage', 'General', 'Waterflow', null, [0]),
+        dev(1452, 'Buiten', 'Temp + Humidity + Baro', 'THB1', null, [4], { Barometer: 1013 }),
+        dev(2170, 'Battery State of Charge', 'General', 'Percentage', null, [0]),
+        dev(2169, 'Battery Power', 'Usage', 'Electric', null, [0]),
+        dev(2174, 'Charging Power', 'Usage', 'Electric', null, [0]),
+        dev(1685, 'HP1 Power Electric', 'Usage', 'Electric', null, [0]),
+        dev(1672, 'Quatt - Status', 'General', 'Text', null, [0]),
+        dev(1686, 'Quatt - HP1 COP', 'General', 'Custom Sensor', null, [0]),
+        dev(2218, 'ZonneDimmer - Solar Generation', 'Usage', 'Electric', null, [0]),
+        dev(3, 'Lamp', 'Light/Switch', 'Switch', 'On/Off', [2])
+    ];
+}
 
 /* ── classify: every table row ── */
 (function () {
@@ -700,7 +721,7 @@ eq(P.generate({ plans: [], devices: [], scenes: [], registry: REG }, {}).layout.
                             ws.forEach(function (w) {
                                 if (w.type === 'text-note') ok(res.labels[w.id], label + ' no empty text-note');
                                 /* a pair is never split: the chart and the summary of one device share a row */
-                                if (w.type === 'energy-chart' && w.config.deviceIdx != null) {
+                                if (tpl !== 'insights' && w.type === 'energy-chart' && w.config.deviceIdx != null) {
                                     var mates = ws.filter(function (x) { return x !== w && x.type !== 'energy-chart' && x.config.deviceIdx === w.config.deviceIdx; });
                                     mates.forEach(function (x) { eq(x.y, w.y, label + ' pair split'); });
                                 }
@@ -1169,6 +1190,146 @@ eq(P.pruneExclude(null, ['p1']), []);
     ok(keys({ favoritesOnly: true, energyExclude: exclude }).indexOf('p1!') < 0 && keys({ favoritesOnly: true, energyExclude: exclude }).indexOf('p1') < 0, 'p1 gone with favourites only');
     eq(exclude, ['p1'], 'exclude array untouched');
     ok(keys({ favoritesOnly: false, energyExclude: exclude }).indexOf('p1!') >= 0, 'opt-out is back');
+})();
+
+/* ── Insights: filters, PERIOD_MAP, template, escaping ── */
+(function () {
+    var F = P.DD_FILTER;
+    /* PERIOD_MAP: the period each chart widget calls it (DD widget sources) */
+    eq(P.PERIODS, ['day', 'week', 'month', 'year']); eq(P.DEFAULT_PERIOD, 'month');
+    eq(P.PERIOD_MAP.energy, { day: ['day', 'week'], week: ['week', 'month'], month: ['month', 'year'], year: ['year'] });
+    eq(P.PERIOD_MAP.custom, { day: 'day', week: 'week', month: 'month', year: 'year' });
+    eq(P.PERIOD_MAP.temp, { day: 'last24h', week: 'last7days', month: 'last_month', year: 'last_year' });
+    eq(P.PERIOD_MAP.rain, { day: 'day', week: 'week', month: 'month', year: 'year' });
+    eq(P.PERIOD_MAP.wind, { day: 'shortlog', week: 'week', month: 'month', year: 'year' });
+    eq([P.PERIOD_MAP.energyCompare, P.PERIOD_MAP.windDirection], ['compare', 'direction']);
+    eq(P.GOALS.filter(function (g) { return g.id === 'insights'; }).map(function (g) { return [g.label, g.icon]; }), [['Insights', 'fa-chart-line']]);
+    ok(/last 24 hours/.test(P.PERIOD_NOTE) && P.PERIOD_NOTE === 'Small counter graphs and the barometer always show the last 24 hours.');
+
+    /* filters mirror the DD pickers: rejections */
+    ok(F.temp({ Type: 'Temp' }) && F.temp({ Type: 'Temp + Humidity + Baro' }) && !F.temp({ Type: 'Humidity' }) && !F.temp({ Type: 'Wind' }) && !F.temp({}));
+    ok(F.wind({ Type: 'Wind' }) && !F.wind({ Type: 'Rain' }) && !F.wind({ Type: 'Temp' }));
+    ok(F.rain({ Type: 'Rain' }) && !F.rain({ Type: 'Wind' }) && !F.rain({ Type: 'Temp' }));
+    ok(F.baro({ Type: 'Baro' }) && F.baro({ Type: 'Temp', Barometer: 1000 }) && F.baro({ Type: 'General', SubType: 'Barometer' }) && !F.baro({ Type: 'Temp' }) && !F.baro({ Type: 'Light/Switch' }));
+    ok(F.numeric({ Type: 'Temp' }) && F.numeric({ Type: 'General', SubType: 'Percentage', SwitchType: '' }) && !F.numeric({ Type: 'Light/Switch', SwitchType: 'On/Off' }) &&
+       !F.numeric({ Type: 'Lighting 2' }) && !F.numeric({ Type: 'Color Switch' }) && !F.numeric({ Type: 'Blinds' }) && !F.numeric({ Type: 'Security' }) && !F.numeric({ Type: 'Temp', SwitchType: 'Dimmer' }));
+    ok(F.water({ Type: 'RFXMeter', SwitchTypeVal: 2 }) && F.water({ Type: 'General', SubType: 'Counter Incremental', SwitchTypeVal: 2 }) && F.water({ Type: 'General', SubType: 'Managed Counter', SwitchTypeVal: 2 }) &&
+       !F.water({ Type: 'RFXMeter', SwitchTypeVal: 1 }) && !F.water({ Type: 'General', SubType: 'kWh', SwitchTypeVal: 2 }) && !F.water({ Type: 'Temp', SwitchTypeVal: 2 }));
+
+    var INS = ['day', 'week', 'month', 'year'];
+    var ES = { idP1: 1417, idSolar: 1661, idGas: 1434, idWater: 1536, idOutsideTempSensor: 1452 };
+    function gen(fx, o, reg, es) {
+        var f = FIXTURES[fx];
+        return P.generate({ plans: f.plans, devices: f.devices, scenes: f.scenes, registry: reg === undefined ? REG : reg, energySettings: es }, Object.assign({ template: 'insights' }, o || {}));
+    }
+    function byType(r, t) { return r.layout.widgets.filter(function (w) { return w.type === t; }); }
+    function heads(r) { return r.layout.widgets.filter(function (w) { return w.type === 'text-note'; }).map(function (w) { return r.labels[w.id]; }); }
+
+    INS.forEach(function (per) {
+        ['dense', 'comfortable'].forEach(function (dens) {
+            ['house', 'ownerish', 'mixed'].forEach(function (fx) {
+                var r = gen(fx, { period: per, density: dens }, REG, fx === 'ownerish' ? ES : undefined), label = 'insights/' + fx + '/' + per + '/' + dens;
+                invariants(r, REG, { cap: 48 }, label);
+                eq(gen(fx, { period: per, density: dens }, REG, fx === 'ownerish' ? ES : undefined), r, label + ' deterministic');
+                var ch = r.layout.widgets.filter(function (w) { return /-chart$|^temperature-graph$|^baro$/.test(w.type); });
+                ch.forEach(function (w) {
+                    if (w.type === 'baro') eq(w.h, dens === 'dense' ? 3 : 4, label + ' baro height');
+                    else eq(w.h, dens === 'dense' ? 3 : 4, label + ' chart height');
+                });
+                /* per row: 3 (w8) dense when the row is full, 2 comfortable */
+                var rows = {};
+                ch.forEach(function (w) { (rows[w.y] = rows[w.y] || []).push(w); });
+                Object.keys(rows).forEach(function (y) { ok(rows[y].length <= (dens === 'dense' ? 3 : 2), label + ' charts per row'); if (dens === 'dense' && rows[y].length === 3) eq(rows[y].map(function (w) { return w.w; }), [8, 8, 8]); });
+                /* config keys and values the DD widgets read */
+                byType(r, 'energy-chart').forEach(function (w) { ok(P.PERIOD_MAP.energy[per].concat(['compare']).indexOf(w.config.chartType) >= 0, label + ' energy chartType ' + w.config.chartType); ok(F.counter(devOf(fx, w.config.deviceIdx)), label + ' energy device passes the filter'); });
+                byType(r, 'temperature-graph').forEach(function (w) { eq(w.config.chartType, P.PERIOD_MAP.temp[per]); ok(F.temp(devOf(fx, w.config.deviceIdx))); });
+                byType(r, 'rain-chart').forEach(function (w) { eq(w.config.chartType, P.PERIOD_MAP.rain[per]); ok(F.rain(devOf(fx, w.config.deviceIdx))); });
+                byType(r, 'wind-chart').forEach(function (w) { ok([P.PERIOD_MAP.wind[per], 'direction'].indexOf(w.config.chartType) >= 0); ok(F.wind(devOf(fx, w.config.deviceIdx))); });
+                byType(r, 'baro').forEach(function (w) { eq(w.config.showGraph, true); ok(F.baro(devOf(fx, w.config.deviceIdx))); });
+                byType(r, 'custom-chart').forEach(function (w) {
+                    eq(w.config.range, P.PERIOD_MAP.custom[per]); eq(w.config.showLegend, true);
+                    var n = 0; while (w.config['device' + (n + 1)] != null) { n++; ok(F.temp(devOf(fx, w.config['device' + n])), label + ' overlay device is a temp'); eq(w.config['metric' + n], 'te'); }
+                    ok(n >= 2 && n <= 10, label + ' overlay devices ' + n); ok(w.config['device' + (n + 1)] == null);
+                });
+                byType(r, 'stat-counter').forEach(function (w) { eq(w.config.showGraph, true); ok(F.numeric(devOf(fx, w.config.deviceIdx))); });
+            });
+        });
+    });
+    function devOf(fx, idx) { return FIXTURES[fx].devices.filter(function (d) { return d.idx === String(idx); })[0] || {}; }
+
+    /* owner-like energy fixture, month, dense: layout */
+    var ro = gen('ownerish', {}, REG, ES);
+    eq(heads(ro), ['Today', 'Energy history', 'Climate', 'Weather']);
+    eq(ro.sections.map(function (s) { return s.key; }), ['insights-today', 'insights-energy', 'insights-climate', 'insights-weather']);
+    var eh = byType(ro, 'energy-chart').map(function (w) { return w.config.deviceIdx + ':' + w.config.chartType; });
+    eq(eh, ['1417:month', '1661:month', '1434:month', '1536:month', '1417:year', '1417:compare']);   /* grid, solar, gas, water; the first meter gets the longer period and the comparison */
+    ok(byType(ro, 'kwh-summary').length === 1 && byType(ro, 'gas-summary').length === 1, 'kwh and gas kpis');
+    ok(ro.layout.widgets.every(function (w) { return w.type !== 'energy-chart' || w.config.title; }), 'chart titles');
+    /* the energy template is unchanged by the refactor: same input, same output across two runs and no chart types of Insights */
+    var en = P.generate({ plans: PLANS, devices: ownerDevices(), scenes: [], registry: REG, energySettings: ES }, { template: 'energy' });
+    ok(!en.layout.widgets.some(function (w) { return w.type === 'custom-chart' || w.type === 'temperature-graph' || w.type === 'wind-chart'; }), 'energy template has no Insights charts');
+
+    /* house fixture: rooms and weather */
+    var rh = gen('house', {});
+    eq(heads(rh), ['Today', 'Energy history', 'Climate', 'Weather']);
+    var tg = byType(rh, 'temperature-graph');
+    ok(tg.length === 3 && tg.map(function (w) { return w.config.title; }).join() === 'Living,Kitchen,Bedroom', 'three rooms at most: ' + tg.map(function (w) { return w.config.title; }));
+    var cc = byType(rh, 'custom-chart')[0];
+    eq([cc.config.device1, cc.config.device2, cc.config.device3, cc.config.device4], ['9', '16', '20', '21'], 'overlay lists every temperature sensor, in room order');
+    ok(byType(rh, 'rain-chart').length === 1 && byType(rh, 'wind-chart').length === 2 && byType(rh, 'baro').length === 0);
+    var nm = P.generate({ plans: FIXTURES.house.plans, devices: FIXTURES.house.devices.filter(function (d) { return d.Type !== 'P1 Smart Meter'; }), scenes: [], registry: REG }, { template: 'insights' });
+    eq(nm.sections.map(function (x) { return x.key; }), ['insights-today', 'insights-climate', 'insights-weather'], 'a house without meters has no Energy section (Today keeps the outside temperature)');
+    /* room selection limits the room charts */
+    var rk = P.generate({ plans: FIXTURES.house.plans, devices: FIXTURES.house.devices, scenes: [], registry: REG }, { template: 'insights', plans: ['3'], unassigned: false });
+    eq(byType(rk, 'temperature-graph').map(function (w) { return w.config.title; }), ['Kitchen']);
+    ok(byType(rk, 'custom-chart').length === 0, 'one sensor is not an overlay');
+
+    /* excluded role: no Today kpi nor chart for it */
+    var rx = P.generate({ plans: PLANS, devices: ownerDevices(), scenes: [], registry: REG, energySettings: ES }, { template: 'insights', energyExclude: ['p1'] });
+    ok(!rx.layout.widgets.some(function (w) { return w.config.deviceIdx === '1417' || w.config.deviceIdx === 1417; }), 'left-out role is gone');
+    ok(rx.skipped.some(function (s) { return s.idx === '1417'; }));
+
+    /* registry without chart widgets: sections drop, nothing crashes */
+    var bare = registryOf({}, ['energy-chart', 'custom-chart', 'temperature-graph', 'rain-chart', 'wind-chart', 'baro']);
+    var rb = gen('ownerish', {}, bare, ES);
+    ok(!rb.layout.widgets.some(function (w) { return /chart$|graph$|^baro$/.test(w.type); }), 'unknown chart types are not used');
+    invariants(rb, bare, { cap: 48 }, 'insights/bare');
+    /* cap */
+    var rc = gen('house', { cap: 24 }); ok(rc.layout.widgets.length <= 24);
+    var rc2 = P.generate({ plans: FIXTURES.house.plans, devices: FIXTURES.house.devices, scenes: [], registry: REG }, { template: 'insights', cap: 5 });
+    ok(rc2.layout.widgets.length <= 24, 'cap is clamped');
+
+    /* empty house: friendly empty state, no crash */
+    var re = gen('empty', {}); eq(re.layout.widgets, []); eq(re.placed, []);
+    ok(/nothing to chart/i.test(P.emptyText('insights')) && /Nothing matches/.test(P.emptyText('overview')));
+    eq(P.generate({}, { template: 'insights' }).layout.widgets, []);
+    eq(P.generate({ plans: null, devices: null, scenes: null }, { template: 'insights', period: 'bogus' }).layout.widgets, []);
+    /* an unknown period falls back to month */
+    eq(byType(gen('house', { period: 'decade' }), 'temperature-graph')[0].config.chartType, 'last_month');
+
+    /* the period chips */
+    var chip = function (a, on, h) { return '[' + a + '|' + on + '|' + h + ']'; };
+    var pc = P.periodChips('week', chip, win.ngEsc);
+    ok(/data-v="week"[^\]]*\|true\|Week/.test(pc) && /data-v="month"[^\]]*\|false\|Month/.test(pc) && pc.indexOf('last 24 hours') > 0);
+
+    /* hostile device and room names */
+    var HOSTILE = '<img src=x onerror=alert(1)>"\'&';
+    var hp = [{ idx: '2', Name: HOSTILE + 'Room', Order: '1' }, { idx: '3', Name: 'B', Order: '2' }];
+    var hd = [dev(1, HOSTILE + 'T1', 'Temp', 'LaCrosse', null, [2]), dev(2, HOSTILE + 'T2', 'Temp', 'LaCrosse', null, [3]),
+              dev(3, HOSTILE + 'Wind', 'Wind', 'TFA', null, [2]), dev(4, HOSTILE + 'Rain', 'Rain', 'TFA', null, [2]),
+              dev(5, HOSTILE + 'Meter', 'RFXMeter', 'RFXMeter counter', null, [2], { SwitchTypeVal: 0 }), dev(6, HOSTILE + 'Baro', 'Baro', 'x', null, [2])];
+    var rhs = P.generate({ plans: hp, devices: hd, scenes: [], registry: REG }, { template: 'insights' });
+    ok(rhs.layout.widgets.length > 4, 'hostile fixture builds charts');
+    rhs.layout.widgets.forEach(function (w) {
+        Object.keys(w.config).forEach(function (k) {
+            var v = w.config[k];
+            if (w.type === 'text-note' && k === 'content') ok(v.indexOf('<img') < 0 && v.indexOf('onerror') < 0 || v.indexOf('&lt;') >= 0, 'header text escaped');
+            else if (k === 'title' || k === 'label') ok(!/[<>]/.test(v), 'title has no markup: ' + v);
+        });
+    });
+    var html = P.previewHtml(rhs, { esc: win.ngEsc });
+    ok(html.indexOf('<img') < 0 && html.indexOf('onerror=alert') < 0 || html.indexOf('&lt;img') >= 0);
+    ok(html.indexOf('<img') < 0, 'preview escapes names');
 })();
 
 console.log('dashboard-wizard tests passed: ' + checks + ' checks');

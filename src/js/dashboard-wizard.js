@@ -30,8 +30,28 @@
         { id: 'energy', label: 'Energy', icon: 'fa-bolt',
           desc: 'Power, gas and kWh meters, plus the energy dashboard.' },
         { id: 'climate', label: 'Climate', icon: 'fa-temperature-half',
-          desc: 'Thermostats, temperature and weather sensors by room.' }
+          desc: 'Thermostats, temperature and weather sensors by room.' },
+        { id: 'insights', label: 'Insights', icon: 'fa-chart-line',
+          desc: 'Charts to analyse: energy history, room temperatures and weather, over a period you pick.' }
     ];
+    var TEMPLATES = ['overview', 'lights', 'energy', 'climate', 'insights'];
+    var PERIODS = ['day', 'week', 'month', 'year'], DEFAULT_PERIOD = 'month';
+    /* The period the user picks, as each chart widget names it (verified against the DD widget sources:
+       energy-chart chartType shortlog|day|week|month|year|compare, custom-chart range day|week|month|year,
+       temperature-graph chartType last24h|last7days|last_month|last_year|..., rain-chart chartType day|week|month|year,
+       wind-chart chartType shortlog|week|direction|frequency|month|year). energy lists the chart types to show,
+       the first one for every meter, the others for the main meter only. */
+    var PERIOD_MAP = {
+        energy: { day: ['day', 'week'], week: ['week', 'month'], month: ['month', 'year'], year: ['year'] },
+        custom: { day: 'day', week: 'week', month: 'month', year: 'year' },
+        temp:   { day: 'last24h', week: 'last7days', month: 'last_month', year: 'last_year' },
+        rain:   { day: 'day', week: 'week', month: 'month', year: 'year' },
+        wind:   { day: 'shortlog', week: 'week', month: 'month', year: 'year' },
+        energyCompare: 'compare',
+        windDirection: 'direction'
+    };
+    var ENERGY_TYPE_LABEL = { day: 'today', week: 'last 7 days', month: 'last month', year: 'last year', compare: 'year on year' };
+    var INSIGHTS_METERS = 6, INSIGHTS_ROOMS = 3, INSIGHTS_OVERLAY = 10;
 
     /* Registry units (12 columns), the same numbers the widget descriptors use. */
     var FALLBACK_LIMITS = {
@@ -53,6 +73,10 @@
         'stat-counter':     { minW: 2, maxW: 4, minH: 1, maxH: 3 },
         'text-sensor':      { minW: 2, maxW: 12, minH: 1, maxH: 11 },
         'energy-chart':     { minW: 3, maxW: 12, minH: 2, maxH: 8 },
+        'custom-chart':     { minW: 3, maxW: 12, minH: 2, maxH: 8 },
+        'temperature-graph': { minW: 3, maxW: 12, minH: 2, maxH: 8 },
+        'rain-chart':       { minW: 3, maxW: 12, minH: 2, maxH: 8 },
+        'wind-chart':       { minW: 3, maxW: 12, minH: 2, maxH: 8 },
         'energy-weather':   { minW: 2, maxW: 4, minH: 2, maxH: 3 }
     };
 
@@ -144,7 +168,8 @@
     /* The device lists the Dynamic Dashboard pickers offer per widget (ddWidgetSettings.controller,
        field.deviceFilter), verified against Domoticz's own sources. A widget configured with a device
        its picker would reject shows nothing useful, so the energy template checks these first.
-       gauge and stat-counter have no deviceFilter: any device. */
+       gauge and stat-counter have no deviceFilter: any device. temp, wind, rain, baro, numeric and water mirror the
+       same switch in ddWidgetSettings.controller (the Insights charts use them). */
     var DD_FILTER = {
         kwh: function (d) {
             var t = String(d.Type || ''), st = String(d.SubType || '');
@@ -153,6 +178,22 @@
         gas: function (d) { return String(d.Type || '').indexOf('Meter') >= 0 && d.SwitchTypeVal === 1; },
         p1: function (d) { return d.Type === 'P1 Smart Meter'; },
         text: function (d) { return String(d.SubType || '') === 'Text'; },
+        temp: function (d) { return String(d.Type || '').indexOf('Temp') >= 0; },
+        wind: function (d) { return d.Type === 'Wind'; },
+        rain: function (d) { return d.Type === 'Rain'; },
+        baro: function (d) {
+            var t = String(d.Type || ''), st = String(d.SubType || '');
+            return typeof d.Barometer !== 'undefined' || t.indexOf('Baro') >= 0 || t === 'Barometer' || st.indexOf('Baro') >= 0;
+        },
+        numeric: function (d) {
+            if (d.SwitchType && d.SwitchType !== '') return false;   /* switches and lights carry a SwitchType string */
+            var t = String(d.Type || '');
+            return t.indexOf('Lighting') < 0 && !/^(Light\/Switch|Color Switch|Blinds|RFY|Security)$/.test(t);
+        },
+        water: function (d) {
+            var t = String(d.Type || ''), st = String(d.SubType || '');
+            return d.SwitchTypeVal === 2 && (t.indexOf('Meter') >= 0 || (t === 'General' && (st === 'Counter Incremental' || st === 'Managed Counter')));
+        },
         counter: function (d) {
             var t = String(d.Type || ''), st = String(d.SubType || '');
             return t.indexOf('Meter') >= 0 || t === 'Cube Electric' ||
@@ -227,7 +268,8 @@
         var cap = parseInt(opts.cap, 10);
         if (!isFinite(cap)) cap = DEFAULT_CAP;
         return {
-            template: ['overview', 'lights', 'energy', 'climate'].indexOf(opts.template) >= 0 ? opts.template : 'overview',
+            template: TEMPLATES.indexOf(opts.template) >= 0 ? opts.template : 'overview',
+            period: PERIODS.indexOf(opts.period) >= 0 ? opts.period : DEFAULT_PERIOD,
             density: opts.density === 'comfortable' ? 'comfortable' : 'dense',
             compact: opts.compact !== false,
             headers: opts.headers !== false,
@@ -777,14 +819,16 @@
         return resolveEnergyRoles(devs, data.energySettings, o.energyExclude);
     }
 
-    /* Energy template: sections of bands, built from the resolved roles. Returns
-       [{ key, title, items, bands }]; bands are { band, items } in section order (pairs: summary, chart). */
-    function buildEnergy(pool, o, registry, esettings, skipped) {
+    /* The energy roles of the eligible devices plus the widget factories both energy-based templates use
+       (energy and insights). pool: prepared items; esettings: ESettings or null. Pushes the left-out roles to
+       `skipped`. Returns { devItems, itemOf, res, by, placed, live, fromSettings, has, mk, pick, tile, statOr,
+       compactTile, summary(key), chart(key, chartType, title) }. A role's device is in `placed` from the start. */
+    function energyKit(pool, o, registry, esettings, skipped) {
         var devItems = pool.filter(function (it) { return it.kind === 'device'; });
         var itemOf = {};
         devItems.forEach(function (it) { itemOf[it.idx] = it; });
         var res = resolveEnergyRoles(devItems.map(function (it) { return it.dev; }), esettings, o.energyExclude);
-        var by = res.by, placed = {}, rank = 0, secs = [];
+        var by = res.by, placed = {}, rank = 0;
         res.list.forEach(function (r) {
             placed[r.idx] = 1;   /* a role's device is never offered again, also when the role is left out */
             if (r.excluded) skipped.push({ idx: r.idx, name: r.name, reason: 'Left out (' + r.label + ')' });
@@ -792,7 +836,6 @@
         function live(key) { return by[key] && !by[key].excluded ? by[key] : null; }
         function fromSettings(key) { var r = live(key); return r && r.source === 'settings' ? r : null; }
         function has(t) { return hasType(t, registry); }
-
         function mk(widget, role, r, config, extra) {
             var base = r ? itemOf[r.idx] : null;
             var it = { kind: base ? 'device' : 'synthetic', idx: base ? base.idx : '', name: base ? base.name : (extra && extra.name) || widget,
@@ -816,6 +859,40 @@
                 return t === 'stat-counter' ? { deviceIdx: r.idx, label: label, showGraph: !!graph } : { deviceIdx: r.idx };
             });
         }
+        /* the summary widget of a meter role (p1, solar, gas, water); null when the role is absent or left out */
+        function summary(key) {
+            var r = live(key);
+            if (!r) return null;
+            if (key === 'p1') {
+                if (isP1Energy(r.dev) && DD_FILTER.p1(r.dev) && has('p1-electricity')) return mk('p1-electricity', 'p1', r, { deviceIdx: r.idx, showPrice: true });
+                if (isKwhMeter(r.dev) && DD_FILTER.kwh(r.dev) && has('kwh-summary')) return mk('kwh-summary', 'p1', r, { deviceIdx: r.idx, colorToken: energyKwhToken(r.name) });
+                return statOr('p1', r, 'Grid', false);
+            }
+            if (key === 'solar') {
+                return DD_FILTER.kwh(r.dev) && has('kwh-summary') ? mk('kwh-summary', 'solar', r, { deviceIdx: r.idx, colorToken: 'solar' }) : statOr('solar', r, 'Solar', false);
+            }
+            if (key === 'gas') {
+                return DD_FILTER.gas(r.dev) && has('gas-summary') ? mk('gas-summary', 'gas', r, { deviceIdx: r.idx }) : statOr('gas', r, 'Gas', false);
+            }
+            return statOr('water', r, 'Water', false);
+        }
+        /* an energy-chart of a role's device; the chart's picker only lists counters */
+        function chart(key, chartType, title) {
+            var r = live(key);
+            if (!r || !has('energy-chart') || !DD_FILTER.counter(r.dev)) return null;
+            return mk('energy-chart', 'chart', r, { deviceIdx: r.idx, chartType: chartType, title: title });
+        }
+        return { devItems: devItems, itemOf: itemOf, res: res, by: by, placed: placed, live: live, fromSettings: fromSettings, has: has,
+                 mk: mk, pick: pick, tile: tile, statOr: statOr, compactTile: compactTile, summary: summary, chart: chart };
+    }
+
+    /* Energy template: sections of bands, built from the resolved roles. Returns
+       [{ key, title, items, bands }]; bands are { band, items } in section order (pairs: summary, chart). */
+    function buildEnergy(pool, o, registry, esettings, skipped) {
+        var K = energyKit(pool, o, registry, esettings, skipped);
+        var devItems = K.devItems, res = K.res, by = K.by, placed = K.placed, secs = [];
+        var live = K.live, fromSettings = K.fromSettings, has = K.has, mk = K.mk, pick = K.pick, tile = K.tile;
+        var statOr = K.statOr, compactTile = K.compactTile;
         /* items into bands by their widget, in the order given */
         function grouped(items) { return assignBands(items.filter(Boolean), 'energy', o, true); }
         function section(key, title, bands, headerless) {
@@ -870,31 +947,16 @@
 
         /* Now: one pair per meter (summary 8 + chart 16); a meter without a chart puts its summary in the kpi / tile band */
         var now = [], pairs = [], p1 = live('p1'), solar = live('solar'), gas = live('gas'), water = live('water');
-        function meter(r, summary, chartType, title) {
-            var ch = null;
-            if (r && has('energy-chart') && DD_FILTER.counter(r.dev)) {   /* the chart's picker only lists counters */
-                ch = mk('energy-chart', 'chart', r, { deviceIdx: r.idx, chartType: chartType, title: title });
-            }
+        function meter(key, chartType, title) {
+            var summary = K.summary(key), ch = K.chart(key, chartType, title);
             if (summary && ch) pairs.push({ band: 'pair', items: [summary, ch] });
             else if (summary) now.push(summary);
             else if (ch) now.push(ch);
         }
-        if (p1) {
-            var it1 = null;
-            if (isP1Energy(p1.dev) && DD_FILTER.p1(p1.dev) && has('p1-electricity')) it1 = mk('p1-electricity', 'p1', p1, { deviceIdx: p1.idx, showPrice: true });
-            else if (isKwhMeter(p1.dev) && DD_FILTER.kwh(p1.dev) && has('kwh-summary')) it1 = mk('kwh-summary', 'p1', p1, { deviceIdx: p1.idx, colorToken: energyKwhToken(p1.name) });
-            else it1 = statOr('p1', p1, 'Grid', false);
-            meter(p1, it1, 'day', 'Grid, today');
-        }
-        if (solar) {
-            meter(solar, DD_FILTER.kwh(solar.dev) && has('kwh-summary') ? mk('kwh-summary', 'solar', solar, { deviceIdx: solar.idx, colorToken: 'solar' }) : statOr('solar', solar, 'Solar', false),
-                  'day', 'Solar, today');
-        }
-        if (gas) {
-            meter(gas, DD_FILTER.gas(gas.dev) && has('gas-summary') ? mk('gas-summary', 'gas', gas, { deviceIdx: gas.idx }) : statOr('gas', gas, 'Gas', false),
-                  'week', 'Gas, last 7 days');
-        }
-        if (water) meter(water, statOr('water', water, 'Water', false), 'week', 'Water, last 7 days');
+        meter('p1', 'day', 'Grid, today');
+        meter('solar', 'day', 'Solar, today');
+        meter('gas', 'week', 'Gas, last 7 days');
+        meter('water', 'week', 'Water, last 7 days');
         [p1, solar, gas, water].forEach(function (r) { if (r) placed[r.idx] = 1; });
         section('energy-now', 'Now', grouped(now).concat(pairs));
 
@@ -939,6 +1001,102 @@
         }).sort(cmpItems).forEach(function (it) { more.push(compactTile(tile('meter', { idx: it.idx }))); });
         section('energy-more', 'Other energy devices', grouped(more), true);   /* small compact tiles: they follow Consumers without a header of their own */
 
+        return secs;
+    }
+
+    /* Insights template: charts to analyse, over the period the user picked (o.period). Sections of bands as
+       buildEnergy returns them: Today (kpi), Energy history, Climate, Weather (chart bands). A chart is only
+       built for a device the widget's own picker would list (DD_FILTER); empty sections are dropped. */
+    function buildInsights(pool, o, registry, esettings, skipped, plans) {
+        var K = energyKit(pool, o, registry, esettings, skipped);
+        var has = K.has, mk = K.mk, secs = [], period = PERIODS.indexOf(o.period) >= 0 ? o.period : DEFAULT_PERIOD;
+        function section(key, title, bands) {
+            var items = [];
+            bands.forEach(function (b) { b.items.forEach(function (it) { it.section = key; items.push(it); }); });
+            if (items.length) secs.push({ key: key, title: title, items: items, bands: bands });
+        }
+        function charts(items) { items = items.filter(Boolean); return items.length ? [{ band: 'chart', items: items }] : []; }
+        function dev(it, widget, filter, config) {
+            return it && filter(it.dev) && has(widget) ? mk(widget, 'chart', { idx: it.idx }, config) : null;
+        }
+        var devItems = K.devItems.slice().sort(cmpItems);
+
+        /* the meters: energy roles in a fixed order, then the other counters nobody took */
+        var meters = [];
+        ['p1', 'solar', 'gas', 'water'].forEach(function (k) { if (K.live(k)) meters.push({ r: K.live(k), label: K.live(k).label }); });
+        K.res.extras.forEach(function (r) { if (!r.excluded) meters.push({ r: r, label: r.label === 'Other' ? headerText(r.name, 'Meter') : r.label }); });
+        devItems.forEach(function (it) {
+            if (K.placed[it.idx] || !/^(p1|gas|kwh|meter)$/.test(it.role)) return;
+            K.placed[it.idx] = 1;
+            meters.push({ r: { idx: it.idx, dev: it.dev, name: it.name }, label: headerText(it.name, 'Meter') });
+        });
+        meters = meters.slice(0, INSIGHTS_METERS);   /* a meter the chart picker would not list still gets its Today kpi */
+
+        /* Today: a kpi per meter and the outside temperature */
+        var today = meters.map(function (m) {
+            var r = m.r;
+            if (isKwhMeter(r.dev) && DD_FILTER.kwh(r.dev) && has('kwh-summary')) return mk('kwh-summary', 'kwh', r, { deviceIdx: r.idx, colorToken: energyKwhToken(r.name) });
+            if (DD_FILTER.gas(r.dev) && has('gas-summary')) return mk('gas-summary', 'gas', r, { deviceIdx: r.idx });
+            return DD_FILTER.numeric(r.dev) && has('stat-counter') ? mk('stat-counter', 'meter', r, { deviceIdx: r.idx, label: m.label, showGraph: true }) : null;
+        });
+        var outside = K.live('outside');
+        if (outside && DD_FILTER.temp(outside.dev) && DD_FILTER.numeric(outside.dev) && has('stat-counter')) {
+            today.push(mk('stat-counter', 'temp', outside, { deviceIdx: outside.idx, label: 'Outside', showGraph: true }));
+        }
+        section('insights-today', 'Today', assignBands(today.filter(Boolean), 'insights', o, true));
+
+        /* Energy history: the picked period for every meter, the next longer one and the year comparison for the first */
+        var types = PERIOD_MAP.energy[period], hist = [], longer = [];
+        function energyChart(m, type) {
+            var r = m.r;
+            return has('energy-chart') && DD_FILTER.counter(r.dev)
+                ? mk('energy-chart', 'chart', r, { deviceIdx: r.idx, chartType: type, title: m.label + ', ' + ENERGY_TYPE_LABEL[type] }) : null;
+        }
+        var main = meters.filter(function (m) { return DD_FILTER.counter(m.r.dev); })[0];
+        meters.forEach(function (m) {
+            hist.push(energyChart(m, types[0]));
+            if (m === main) {
+                types.slice(1).forEach(function (t) { longer.push(energyChart(m, t)); });
+                longer.push(energyChart(m, PERIOD_MAP.energyCompare));
+            }
+        });
+        section('insights-energy', 'Energy history', charts(hist.concat(longer)));
+
+        /* Climate: one temperature graph for each of the first rooms that has a temperature sensor, then one chart over the sensors */
+        var inRoom = {}, rooms = [], temps = [];
+        devItems.forEach(function (it) {
+            if (!DD_FILTER.temp(it.dev)) return;
+            var sec = sectionOf(it, o);
+            if (sec === null) return;
+            (inRoom[sec] = inRoom[sec] || []).push(it);
+        });
+        (plans || []).forEach(function (p) {
+            var list = inRoom[p.idx];
+            if (!list) return;
+            list.forEach(function (it) { temps.push(it); });
+            if (rooms.length < INSIGHTS_ROOMS) rooms.push({ plan: p, it: list[0] });
+        });
+        (inRoom.unassigned || []).forEach(function (it) { temps.push(it); });
+        var climate = rooms.map(function (rm) {
+            return dev(rm.it, 'temperature-graph', DD_FILTER.temp,
+                       { deviceIdx: rm.it.idx, chartType: PERIOD_MAP.temp[period], title: headerText(rm.plan.name, 'Room') });
+        });
+        temps = temps.slice(0, INSIGHTS_OVERLAY);
+        if (temps.length >= 2 && has('custom-chart')) {
+            var cc = { range: PERIOD_MAP.custom[period], title: 'Temperatures', showLegend: true };
+            temps.forEach(function (it, i) { cc['device' + (i + 1)] = String(it.idx); cc['metric' + (i + 1)] = 'te'; });
+            climate.push(mk('custom-chart', 'chart', null, cc, { name: 'Temperatures' }));
+        }
+        section('insights-climate', 'Climate', charts(climate));
+
+        /* Weather: rain, wind (and its direction), barometer with its 24 hour graph */
+        function first(filter) { return devItems.filter(function (it) { return filter(it.dev); })[0] || null; }
+        var rain = first(DD_FILTER.rain), wind = first(DD_FILTER.wind), baro = first(DD_FILTER.baro), weather = [];
+        weather.push(dev(rain, 'rain-chart', DD_FILTER.rain, rain && { deviceIdx: rain.idx, chartType: PERIOD_MAP.rain[period], title: 'Rain' }));
+        weather.push(dev(wind, 'wind-chart', DD_FILTER.wind, wind && { deviceIdx: wind.idx, chartType: PERIOD_MAP.wind[period], title: 'Wind' }));
+        weather.push(dev(wind, 'wind-chart', DD_FILTER.wind, wind && { deviceIdx: wind.idx, chartType: PERIOD_MAP.windDirection, title: 'Wind direction' }));
+        weather.push(dev(baro, 'baro', DD_FILTER.baro, baro && { deviceIdx: baro.idx, showGraph: true }));
+        section('insights-weather', 'Weather', charts(weather));
         return secs;
     }
 
@@ -1039,17 +1197,17 @@
         var planById = prep.planById;
         var skipped = prep.skipped.slice();
         var pool = prep.items.filter(function (it) { return !o.favoritesOnly || it.fav; });
-        var energy = o.template === 'energy';
+        var energy = o.template === 'energy', insights = o.template === 'insights', built = energy || insights;
         var energySecs = null;
 
-        if (!energy) {
+        if (!built) {
             pool = pool.filter(function (it) { it.section = sectionOf(it, o); return it.section !== null; });
         } else {
             pool.forEach(function (it) { it.section = 'energy'; });
         }
 
         /* combo-thermostat: a setpoint with exactly one plain Temp sensor in a shared room */
-        if (!energy && o.template !== 'lights' && hasType('combo-thermostat', registry)) {
+        if (!built && o.template !== 'lights' && hasType('combo-thermostat', registry)) {
             var temps = pool.filter(function (it) { return it.kind === 'device' && String(it.dev.Type) === 'Temp'; });
             var claims = {}, cand = {};
             pool.filter(function (it) { return it.role === 'setpoint'; }).forEach(function (sp) {
@@ -1101,8 +1259,9 @@
             climate: { setpoint: 1, combo: 1, temp: 1, weather: 1, baro: 1 }
         }[o.template];
         if (ROLES) pool = pool.filter(function (it) { return ROLES[it.role]; });
-        if (energy) {
-            energySecs = buildEnergy(pool, o, registry, data.energySettings, skipped);
+        if (built) {
+            energySecs = energy ? buildEnergy(pool, o, registry, data.energySettings, skipped)
+                                : buildInsights(pool, o, registry, data.energySettings, skipped, prep.plans);
             pool = [];
             energySecs.forEach(function (s) { s.items.forEach(function (it) { pool.push(it); }); });
         }
@@ -1123,7 +1282,7 @@
         pool.forEach(function (it) {
             (bySec[it.section] = bySec[it.section] || []).push(it);
         });
-        if (energy) {
+        if (built) {
             energySecs.forEach(function (s) {
                 var keep = s.items.filter(function (it) { return pool.indexOf(it) >= 0; });
                 if (keep.length) sections.push({ key: s.key, title: s.title, items: keep, bands: s.bands, energy: true, headerless: s.headerless });
@@ -1330,6 +1489,20 @@
     /* False while a save is running: the wizard must not close then */
     function mayClose(st) { return !(st && st.busy); }
 
+    var PERIOD_NOTE = 'Small counter graphs and the barometer always show the last 24 hours.';
+    var PERIOD_LABEL = { day: 'Day', week: 'Week', month: 'Month', year: 'Year' };
+    /* the Insights period chips (pure markup; chip is the UI's chip builder) */
+    function periodChips(period, chip, esc) {
+        return '<div class="dzw-field"><span class="dzw-label" id="dzw-period">Period</span><div class="dzw-chips" role="group" aria-labelledby="dzw-period">' +
+            PERIODS.map(function (p) {
+                return chip('data-act="period" data-v="' + esc(p) + '" data-k="period-' + esc(p) + '"', p === period, esc(PERIOD_LABEL[p]));
+            }).join('') + '</div><span class="dzw-hint">' + esc(PERIOD_NOTE) + '</span></div>';
+    }
+    function emptyText(goal) {
+        return goal === 'insights'
+            ? 'There is nothing to chart yet. Insights needs energy meters, temperature sensors or weather sensors (rain, wind, barometer). Go back and pick more rooms or another goal.'
+            : 'Nothing matches these choices. Go back and pick more rooms or another goal.';
+    }
     var P = {
         BAND_SPEC: BAND_SPEC, SPLITS: SPLITS, rowCounts: rowCounts, fitRow: fitRow, packBands: packBands, bandOf: bandOf,
         assignBands: assignBands, layoutSections: layoutSections, COLS: COLS, MIN_CAP: MIN_CAP, MAX_CAP: MAX_CAP, ROW_HEIGHT: ROW_HEIGHT, ROOM_CAP: ROOM_CAP, GOALS: GOALS, FALLBACK_LIMITS: FALLBACK_LIMITS,
@@ -1338,7 +1511,9 @@
         uniqueName: uniqueName, defaultName: defaultName, headerText: headerText, makeId: makeId, fnv1a: fnv1a,
         buildExport: buildExport, previewHtml: previewHtml, saveFlow: saveFlow, classifyError: classifyError,
         guessKwhToken: guessKwhToken, energyKwhToken: energyKwhToken, DD_FILTER: DD_FILTER, energyLoadState: energyLoadState, pruneExclude: pruneExclude, energyRolesMarkup: energyRolesMarkup, failureText: failureText, revisionFrom: revisionFrom, mayClose: mayClose,
-        reasonOf: reasonOf
+        reasonOf: reasonOf,
+        PERIOD_MAP: PERIOD_MAP, PERIODS: PERIODS, DEFAULT_PERIOD: DEFAULT_PERIOD, TEMPLATES: TEMPLATES, energyKit: energyKit, buildInsights: buildInsights,
+        PERIOD_NOTE: PERIOD_NOTE, emptyText: emptyText, periodChips: periodChips
     };
     window._ngDashWizardPure = P;
     /* browser-side pieces, exposed so tests can drive them with a stubbed fetch / ngApiMutate */
@@ -1456,11 +1631,11 @@
     function freshState() {
         return { step: 0, reached: 0, load: 'loading', data: null, registry: null, summary: null,
                  goal: 'overview', plans: null, unassigned: true, favoritesOnly: false,
-                 density: 'dense', compact: true, headers: true, hero: true, cap: 48, energySettings: null, exclude: [],
+                 period: DEFAULT_PERIOD, density: 'dense', compact: true, headers: true, hero: true, cap: 48, energySettings: null, exclude: [],
                  result: null, name: '', nameTouched: false, existing: [], busy: false, msg: null };
     }
     function genOpts() {
-        return { template: S.goal, density: S.density, compact: S.compact, headers: S.headers, hero: S.hero,
+        return { template: S.goal, period: S.period, density: S.density, compact: S.compact, headers: S.headers, hero: S.hero,
                  cap: S.cap, plans: S.plans, unassigned: S.unassigned, favoritesOnly: S.favoritesOnly,
                  energyExclude: S.exclude };
     }
@@ -1517,7 +1692,8 @@
         var sm = S.summary, h = '';
         h += '<p class="dzw-lead">' + (S.goal === 'energy'
             ? 'The energy dashboard uses all your meters, whatever room they are in.'
-            : 'Pick the rooms (plans) to include. Devices are grouped by their first selected room.') + '</p>';
+            : (S.goal === 'insights' ? 'Pick the rooms (plans) to chart temperatures for. Energy and weather charts use all your sensors.'
+                : 'Pick the rooms (plans) to include. Devices are grouped by their first selected room.')) + '</p>';
         if (S.goal !== 'energy') {
             h += '<div class="dzw-chips" role="group" aria-label="Rooms">' + sm.plans.map(function (p) {
                 return chip('data-act="plan" data-v="' + escUi(p.idx) + '" data-k="plan-' + escUi(p.idx) + '"', planOn(p.idx),
@@ -1573,7 +1749,8 @@
             '<div class="dzw-field"><label class="dzw-label" for="dzw-cap">Widget limit (24 to 48)</label>' +
             '<input type="number" id="dzw-cap" class="dzw-input dzw-input--num" min="' + P.MIN_CAP + '" max="' + P.MAX_CAP + '" step="1" value="' + (+S.cap | 0) + '" data-opt="cap" data-k="opt-cap">' +
             '<span class="dzw-hint">A dashboard never has more than ' + P.MAX_CAP + ' widgets and a section never more than ' + P.ROOM_CAP + '. A room over that becomes one room widget; anything else over a limit is listed as not placed.</span></div>';
-        if (S.goal === 'energy') h += energyRolesHtml();
+        if (S.goal === 'insights') h = periodChips(S.period, chip, escUi) + h;
+        if (S.goal === 'energy' || S.goal === 'insights') h += energyRolesHtml();
         return h;
     }
 
@@ -1595,7 +1772,7 @@
         var h = '<p class="dzw-lead">' + n + ' widget' + (n === 1 ? '' : 's') + ' on a 24 column grid' +
             (ir.length ? ', ' + ir.length + ' shown inside room widgets' : '') +
             (sk.length ? ', ' + sk.length + ' not placed' : '') + '. This is a scaled preview.</p>';
-        if (!n) return h + '<p class="dzw-note">Nothing matches these choices. Go back and pick more rooms or another goal.</p>';
+        if (!n) return h + '<p class="dzw-note">' + escUi(P.emptyText(S.goal)) + '</p>';
         h += '<div class="dzw-preview" role="group" aria-label="Dashboard preview">' + P.previewHtml(r, { esc: escUi, icon: iconFor }) + '</div>';
         function list(title, items, note) {
             return '<details class="dzw-skipped"><summary>' + title + ' (' + items.length + ')</summary><ul>' + items.slice(0, 60).map(function (s) {
@@ -1794,6 +1971,7 @@
         }
         else if (act === 'unassigned') { S.unassigned = !S.unassigned; render(); }
         else if (act === 'fav') { S.favoritesOnly = !S.favoritesOnly; refreshSummary(); render(); }
+        else if (act === 'period') { S.period = PERIODS.indexOf(v) >= 0 ? v : DEFAULT_PERIOD; render(); }
         else if (act === 'density') { S.density = v === 'dense' ? 'dense' : 'comfortable'; render(); }
         else if (act === 'save') doSave();
         else if (act === 'download') doDownload();
