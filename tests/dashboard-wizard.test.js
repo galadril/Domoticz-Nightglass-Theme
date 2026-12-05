@@ -2257,7 +2257,7 @@ eq(P.pruneExclude(null, ['p1']), []);
 
     /* hints */
     var HR = function (w, extra) { return Object.assign({ warnings: w || [], panel: null, layout: { widgets: [] } }, extra || {}); };
-    eq(P.panelHintText(HR([{ panel: true, overflow: 3 }], { panel: {} }), { roomPanel: 'auto' }), 'The room panel is 3 rows taller than the rest of the page. Try \'Large rooms as side panel\' or fewer rooms.');
+    eq(P.panelHintText(HR([{ panel: true, overflow: 3 }], { panel: {} }), { roomPanel: 'auto' }), 'The room panel is 3 rows taller than the rest of the page. Try the \'Room panel\' option or fewer rooms.');
     eq(P.panelHintText(HR([{ panel: true, overflow: 2 }], { panel: {} }), { roomPanel: 'all' }), null, 'two rows over is fine');
     eq(P.panelHintText(HR(), { roomPanel: 'auto' }), 'No room needed the side panel.');
     eq(P.panelHintText(HR([], { layout: { widgets: [{ type: 'dz-room' }] } }), { roomPanel: 'auto' }), 'No room fitted the side panel without making the page taller.');
