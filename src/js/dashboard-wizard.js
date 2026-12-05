@@ -20,7 +20,7 @@
     var ROW_HEIGHT = 60;
     var HIDDEN_PLAN = '$Hidden Devices';
     var ROOM_CAP = 12;
-    var DEFAULT_CAP = 48, MIN_CAP = 24, MAX_CAP = 96;
+    var DEFAULT_CAP = 48, MIN_CAP = 24, MAX_CAP = 48;   /* MAX_CAP is a hard maximum for the whole dashboard */
     var KWH_TOKENS = ['solar', 'import', 'export', 'gas'];
 
     var GOALS = [
@@ -52,7 +52,7 @@
 
     var RANK = { dimmer: 10, color: 10, selector: 11, blinds: 11, scene: 12, light: 15, trigger: 16,
                  combo: 20, setpoint: 21, temp: 22, baro: 23, weather: 24,
-                 p1: 30, gas: 31, dash: 32, kwh: 33, other: 40, room: 45 };
+                 p1: 30, gas: 31, dash: 32, kwh: 33, meter: 34, other: 40, room: 45 };
     var RANK_COMPACT = 50, RANK_WIDE = 60;
 
     /* ── small helpers ─────────────────────────────────────────────── */
@@ -139,9 +139,13 @@
             out.widget = 'p1-electricity'; out.role = 'p1';
         } else if (type === 'P1 Smart Meter' && sub === 'Gas') {
             out.widget = 'gas-summary'; out.role = 'gas';
-        } else if (type === 'Usage' || (type === 'General' && sub === 'kWh')) {
+        } else if (type === 'Energy' || (type === 'General' && sub === 'kWh')) {
+            /* kwh-summary reads Usage (Watt) and CounterToday (kWh); these two types carry both */
             out.widget = 'kwh-summary'; out.role = 'kwh';
             out.config = { deviceIdx: idx, colorToken: guessKwhToken(d.Name) };
+        } else if (/^(Usage|RFXMeter|Current\/Energy|Current|Gas)$/.test(type)) {
+            /* Usage (Watt only, no Usage/CounterToday fields), RFXMeter (counter) and the like: a normal device tile */
+            out.role = 'meter';
         } else if (type === 'Setpoint' || sub === 'SetPoint') {
             out.widget = 'setpoint'; out.role = 'setpoint';
         } else if (type === 'Baro' || sub === 'Barometer') {
@@ -440,7 +444,7 @@
         var ROLES = {
             lights: { light: 1, dimmer: 1, color: 1, scene: 1 },
             climate: { setpoint: 1, combo: 1, temp: 1, weather: 1, baro: 1 },
-            energy: { p1: 1, gas: 1, kwh: 1 }
+            energy: { p1: 1, gas: 1, kwh: 1, meter: 1 }
         }[o.template];
         if (ROLES) pool = pool.filter(function (it) { return ROLES[it.role]; });
 
@@ -474,21 +478,25 @@
             });
             if (bySec.unassigned) sections.push({ key: 'unassigned', title: 'Unassigned', items: bySec.unassigned });
         }
+        /* Every section holds at most ROOM_CAP items. A room over the cap collapses into one
+           dz-room widget (its items go to inRoomWidget: they are still shown); any other
+           section (Unassigned, Energy, or a room when dz-room is unknown) is trimmed and the
+           rest is reported as not placed. */
+        var inRoom = [];
         sections.forEach(function (s) {
             s.items.sort(cmpItems);
-            if (s.key !== 'unassigned' && s.key !== 'energy' && s.items.length > ROOM_CAP) {
-                if (hasType('dz-room', registry)) {
-                    s.items.forEach(function (it) {
-                        skipped.push({ idx: it.idx, name: it.name, reason: 'Shown inside the room widget' });
-                    });
-                    s.items = [{ kind: 'synthetic', idx: s.key, name: s.planName || s.title, widget: 'dz-room', role: 'room',
-                                 config: { planIdx: s.key }, rank: RANK.room, section: s.key }];
-                } else {
-                    s.items.slice(ROOM_CAP).forEach(function (it) {
-                        skipped.push({ idx: it.idx, name: it.name, reason: 'More than ' + ROOM_CAP + ' items in one room' });
-                    });
-                    s.items = s.items.slice(0, ROOM_CAP);
-                }
+            if (s.items.length <= ROOM_CAP) return;
+            if (s.key !== 'unassigned' && s.key !== 'energy' && hasType('dz-room', registry)) {
+                s.items.forEach(function (it) {
+                    inRoom.push({ idx: it.idx, name: it.name, kind: it.kind, section: s.key, room: s.planName || s.title });
+                });
+                s.items = [{ kind: 'synthetic', idx: s.key, name: s.planName || s.title, widget: 'dz-room', role: 'room',
+                             config: { planIdx: s.key }, rank: RANK.room, section: s.key }];
+            } else {
+                s.items.slice(ROOM_CAP).forEach(function (it) {
+                    skipped.push({ idx: it.idx, name: it.name, reason: 'Over the section limit (' + ROOM_CAP + ')' });
+                });
+                s.items = s.items.slice(0, ROOM_CAP);
             }
         });
 
@@ -500,12 +508,23 @@
 
         /* widget cap */
         var budget = o.cap;
+        hero.slice(budget).forEach(function (it) {
+            skipped.push({ idx: it.idx, name: it.name, reason: 'Over the widget limit (' + o.cap + ')' });
+        });
         hero = hero.slice(0, budget); budget -= hero.length;
         sections.forEach(function (s) {
             var keep = [];
             s.items.forEach(function (it) {
                 var need = (!keep.length && headerOk) ? 2 : 1;
                 if (budget >= need) { keep.push(it); budget -= need; }
+                else if (it.widget === 'dz-room') {
+                    /* the room widget did not fit: what it would have shown is not placed after all */
+                    inRoom = inRoom.filter(function (e) {
+                        if (e.section !== it.section) return true;
+                        skipped.push({ idx: e.idx, name: e.name, reason: 'Over the widget limit (' + o.cap + ')' });
+                        return false;
+                    });
+                }
                 else skipped.push({ idx: it.idx, name: it.name, reason: 'Over the widget limit (' + o.cap + ')' });
             });
             s.items = keep;
@@ -565,10 +584,11 @@
             });
         });
 
-        skipped.sort(function (a, b) { return String(a.name).localeCompare(String(b.name)) || cmpIdx(a.idx, b.idx); });
+        function byName(a, b) { return String(a.name).localeCompare(String(b.name)) || cmpIdx(a.idx, b.idx); }
+        skipped.sort(byName); inRoom.sort(byName);
         return {
             layout: { version: 2, columns: COLS, rowHeight: ROW_HEIGHT, margin: 8, animate: true, widgets: widgets },
-            placed: placed, skipped: skipped, labels: labels,
+            placed: placed, skipped: skipped, inRoomWidget: inRoom, labels: labels,
             sections: sections.map(function (s) { return { key: s.key, title: s.title, count: s.items.length }; })
         };
     }
@@ -612,6 +632,7 @@
         if (e == null) return { type: 'refused', message: '' };
         if (typeof e === 'string') return { type: 'refused', message: e };
         var st = e.httpStatus != null ? e.httpStatus : (typeof e.status === 'number' ? e.status : null);
+        if (e.error === 'no_helper') return { type: 'nohelper', message: '' };
         if (e.error === 'no_identity' || st === 401 || st === 403) return { type: 'auth', message: '' };
         if (st === 0 || st === -1 || e.name === 'TypeError' || e.error === 'network') return { type: 'network', message: '' };
         var msg = e.message || e.error || '';
@@ -634,6 +655,10 @@
         return r;
     }
 
+    function reasonOf(err, other) {
+        return err.type === 'auth' ? 'no_identity' : (err.type === 'network' ? 'network' : (err.type === 'nohelper' ? 'no_helper' : other));
+    }
+
     /* env: { listLayouts(), saveLayout(meta, layout), readBack(id), newId() }.
        One create only: no delete, no copy, no overwrite, no retry. */
     function saveFlow(env, name, layout) {
@@ -641,7 +666,7 @@
         if (!nm) return Promise.resolve(fail('noname'));
         var count = layout.widgets.length;
         return attempt(function () { return env.listLayouts(); }).then(function (r) {
-            if (!r.ok) return fail(r.err.type === 'auth' ? 'no_identity' : (r.err.type === 'network' ? 'network' : 'precheck'), { detail: r.err.message });
+            if (!r.ok) return fail(reasonOf(r.err, 'precheck'), { detail: r.err.message });
             var list = Array.isArray(r.value) ? r.value : [];
             var names = list.map(function (l) { return l && l.name; });
             if (names.some(function (n) { return String(n).toLowerCase() === nm.toLowerCase(); })) {
@@ -653,7 +678,7 @@
             if (ids.indexOf(id) >= 0) return fail('id_clash');
             var meta = { id: id, name: nm, isDefault: false };
             return attempt(function () { return env.saveLayout(meta, layout); }).then(function (s) {
-                if (!s.ok) return fail(s.err.type === 'auth' ? 'no_identity' : (s.err.type === 'network' ? 'network' : 'refused'), { detail: s.err.message });
+                if (!s.ok) return fail(reasonOf(s.err, 'refused'), { detail: s.err.message });
                 return attempt(function () { return env.readBack(id); }).then(function (b) {
                     if (!b.ok) return fail('readback_failed', { saved: true, id: id, detail: b.err.message });
                     var got = widgetCount(b.value);
@@ -671,21 +696,55 @@
         network: 'Could not reach Domoticz. Nothing was saved. Check the connection and try again, or download the JSON.',
         precheck: 'Domoticz did not return the dashboard list, so nothing was saved. You can still download the JSON.',
         refused: 'Domoticz refused to save the dashboard. Nothing was saved.',
+        no_helper: 'The theme write helper (ngApiMutate) is not available, so nothing was saved. Reload the page, or download the JSON.',
         name_taken: 'A dashboard with this name already exists. The name was changed; check it and save again.',
         id_clash: 'Could not get a free dashboard id. Nothing was saved. Try again.',
         mismatch: 'The dashboard was saved, but Domoticz stored a different number of widgets than expected. Open it from the dashboard list and check it.',
         readback_failed: 'The dashboard was saved, but it could not be read back to verify it. Open it from the dashboard list and check it.'
     };
 
+    /* Text for a failed save. When the dashboard was already created (read-back failed
+       or did not match) it names the new dashboard, so a retry does not create a duplicate. */
+    function failureText(r, name) {
+        var t = MESSAGES[r.reason] || 'Saving failed.';
+        if (r.reason === 'refused' && r.detail) t += ' (' + r.detail + ')';
+        if (r.saved) {
+            t += ' It was created as "' + String(name == null ? '' : name) + '" (id ' + r.id + '). Do not save again: that would create a second copy.';
+        }
+        return t;
+    }
+
+    /* getversion carries the build as Revision (number) and inside version ("2026.4 (build 18714)") */
+    function revisionFrom(d) {
+        if (!d || typeof d !== 'object') return 0;
+        var keys = Object.keys(d), i, n, m;
+        for (i = 0; i < keys.length; i++) {
+            if (String(keys[i]).toLowerCase() === 'revision') { n = parseInt(d[keys[i]], 10); if (isFinite(n) && n > 0) return n; }
+        }
+        for (i = 0; i < keys.length; i++) {
+            if (String(keys[i]).toLowerCase() === 'version') {
+                m = /build\s*(\d+)/i.exec(String(d[keys[i]]));
+                if (m) return parseInt(m[1], 10);
+            }
+        }
+        return 0;
+    }
+
+    /* False while a save is running: the wizard must not close then */
+    function mayClose(st) { return !(st && st.busy); }
+
     var P = {
-        COLS: COLS, ROW_HEIGHT: ROW_HEIGHT, ROOM_CAP: ROOM_CAP, GOALS: GOALS, FALLBACK_LIMITS: FALLBACK_LIMITS,
+        COLS: COLS, MIN_CAP: MIN_CAP, MAX_CAP: MAX_CAP, ROW_HEIGHT: ROW_HEIGHT, ROOM_CAP: ROOM_CAP, GOALS: GOALS, FALLBACK_LIMITS: FALLBACK_LIMITS,
         KWH_TOKENS: KWH_TOKENS, MESSAGES: MESSAGES,
         classify: classify, generate: generate, summarize: summarize, limitsFor: limitsFor, scaleW: scaleW,
         uniqueName: uniqueName, defaultName: defaultName, headerText: headerText, makeId: makeId, fnv1a: fnv1a,
         buildExport: buildExport, previewHtml: previewHtml, saveFlow: saveFlow, classifyError: classifyError,
-        guessKwhToken: guessKwhToken
+        guessKwhToken: guessKwhToken, failureText: failureText, revisionFrom: revisionFrom, mayClose: mayClose,
+        reasonOf: reasonOf
     };
     window._ngDashWizardPure = P;
+    /* browser-side pieces, exposed so tests can drive them with a stubbed fetch / ngApiMutate */
+    P.io = { getResult: getResult, getJson: getJson, makeEnv: makeEnv, getRevision: getRevision };
 
     /* ══ UI (browser only) ═════════════════════════════════════════════ */
 
@@ -719,16 +778,28 @@
 
     /* ── Domoticz access ───────────────────────────────────────────── */
 
+    /* Resolves the parsed reply; a non-JSON or non-2xx reply becomes { status: 'ERR', error, httpStatus }
+       so a 403 (no identity) can be told from a network failure (the fetch itself rejects). */
     function getJson(query) {
         return fetch(window.ngApiUrl ? window.ngApiUrl(query) : 'json.htm?' + query,
                      { credentials: 'same-origin', cache: 'no-store', headers: { 'X-Requested-With': 'XMLHttpRequest' } })
-            .then(function (r) { return r.json(); });
+            .then(function (r) {
+                return r.text().then(function (t) {
+                    var d = null;
+                    try { d = JSON.parse(t); } catch (e) { d = null; }
+                    if (!d || typeof d !== 'object') d = { status: 'ERR', error: (r.status === 401 || r.status === 403) ? 'no_identity' : 'http_error' };
+                    if (!r.ok && d.httpStatus == null) d.httpStatus = r.status;
+                    return d;
+                });
+            });
     }
+    /* result array of an OK reply; an ERR reply is an error, never an empty list */
     function getResult(query) {
         return getJson(query).then(function (d) {
             if (d && d.status === 'OK') return d.result || [];
-            if (d && d.status === 'ERR') return [];
-            throw new Error('bad reply');
+            var e = new Error('could not read devices');
+            e.reply = d; e.httpStatus = d && d.httpStatus; e.error = d && d.error;
+            throw e;
         });
     }
     function injector() {
@@ -752,20 +823,23 @@
             var r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3 | 8)).toString(16);
         });
     }
+    function listExisting() {
+        return getJson('type=command&param=getdashboardlayouts').then(function (d) {
+            if (d && d.status === 'OK') return d.result || [];
+            throw d || {};
+        });
+    }
+    /* The only write: savedashboardlayout, a new id, isDefault 'false', through the theme's POST helper. */
     function makeEnv() {
-        var svc = getService('dashboardDynamicService');
         return {
-            listLayouts: function () {
-                return getJson('type=command&param=getdashboardlayouts').then(function (d) {
-                    if (d && d.status === 'OK') return d.result || [];
-                    throw d || {};
-                });
-            },
+            listLayouts: listExisting,
             newId: newId,
             saveLayout: function (meta, layout) {
-                if (svc && typeof svc.saveLayout === 'function') return svc.saveLayout(meta, layout);
-                return window.ngApiMutate({ type: 'command', param: 'savedashboardlayout', id: meta.id, name: meta.name,
-                                            isDefault: 'false', layout: JSON.stringify(layout) })
+                if (typeof window.ngApiMutate !== 'function') {
+                    return Promise.reject({ error: 'no_helper', message: 'ngApiMutate is not available' });
+                }
+                return Promise.resolve(window.ngApiMutate({ type: 'command', param: 'savedashboardlayout', id: meta.id, name: meta.name,
+                                                            isDefault: 'false', layout: JSON.stringify(layout) }))
                     .then(function (d) { if (d && d.status === 'OK') return d; throw d || {}; });
             },
             readBack: function (id) {
@@ -777,8 +851,7 @@
         };
     }
     function getRevision() {
-        return getJson('type=command&param=getversion').then(function (d) { return (d && d.Revision) || 0; },
-                                                              function () { return 0; });
+        return getJson('type=command&param=getversion').then(revisionFrom, function () { return 0; });
     }
 
     /* ── state ─────────────────────────────────────────────────────── */
@@ -814,7 +887,7 @@
             refreshSummary();
             S.load = 'ready';
             render();
-        }, function () { if (S) { S.load = 'error'; render(); } });
+        }, function (e) { if (S) { S.load = 'error'; S.loadErr = P.classifyError(e).type; render(); } });
     }
 
     /* ── step markup ───────────────────────────────────────────────── */
@@ -826,9 +899,9 @@
 
     function stepGoal() {
         return '<p class="dzw-lead">What should the new dashboard be for? Nothing is saved until the last step, and an existing dashboard is never changed.</p>' +
-            '<div class="dzw-goals" role="radiogroup" aria-label="Goal">' + P.GOALS.map(function (g) {
+            '<div class="dzw-goals" role="group" aria-label="Goal">' + P.GOALS.map(function (g) {
                 var on = g.id === S.goal;
-                return '<button type="button" role="radio" aria-checked="' + on + '" class="dzw-goal' + (on ? ' dzw-goal--on' : '') +
+                return '<button type="button" aria-pressed="' + on + '" class="dzw-goal' + (on ? ' dzw-goal--on' : '') +
                        '" data-act="goal" data-v="' + escUi(g.id) + '" data-k="goal-' + escUi(g.id) + '"><i class="fa-solid ' + g.icon + '" aria-hidden="true"></i>' +
                        '<span class="dzw-goal-name">' + escUi(g.label) + '</span><span class="dzw-goal-desc">' + escUi(g.desc) + '</span></button>';
             }).join('') + '</div>';
@@ -864,9 +937,9 @@
             check('headers', 'Section headers (room names)', S.headers) +
             check('hero', 'Hero row (clock, outdoor temperature, power, thermostat; Overview only)', S.hero, S.goal !== 'overview') +
             '</div>' +
-            '<div class="dzw-field"><label class="dzw-label" for="dzw-cap">Widget limit (24 to 96)</label>' +
-            '<input type="number" id="dzw-cap" class="dzw-input dzw-input--num" min="24" max="96" step="1" value="' + (+S.cap | 0) + '" data-opt="cap" data-k="opt-cap">' +
-            '<span class="dzw-hint">A room with more than ' + P.ROOM_CAP + ' items becomes one room widget; items over the limit are listed as not placed.</span></div>';
+            '<div class="dzw-field"><label class="dzw-label" for="dzw-cap">Widget limit (24 to 48)</label>' +
+            '<input type="number" id="dzw-cap" class="dzw-input dzw-input--num" min="' + P.MIN_CAP + '" max="' + P.MAX_CAP + '" step="1" value="' + (+S.cap | 0) + '" data-opt="cap" data-k="opt-cap">' +
+            '<span class="dzw-hint">A dashboard never has more than ' + P.MAX_CAP + ' widgets and a section never more than ' + P.ROOM_CAP + '. A room over that becomes one room widget; anything else over a limit is listed as not placed.</span></div>';
         if (S.summary.kwh.length && (S.goal === 'overview' || S.goal === 'energy')) {
             h += '<div class="dzw-field"><span class="dzw-label">kWh meter colours</span>' + S.summary.kwh.map(function (k, i) {
                 return '<label class="dzw-kwh"><span class="dzw-kwh-name">' + escUi(k.name) + '</span><select class="dzw-input" data-kwh="' + escUi(k.idx) + '" data-k="kwh-' + i + '">' +
@@ -879,6 +952,7 @@
     }
 
     function iconFor(p) {
+        if (p.kind === 'synthetic' || p.type === 'dz-room') return null;   /* synthetic idx is a plan idx or empty: role icon */
         var dev = null, i, list = S && S.data ? (p.kind === 'scene' ? S.data.scenes : S.data.devices) : [];
         for (i = 0; i < list.length; i++) { if (String(list[i].idx) === String(p.idx)) { dev = list[i]; break; } }
         try {
@@ -891,16 +965,19 @@
     }
 
     function stepPreview() {
-        var r = S.result, n = r.layout.widgets.length, sk = r.skipped;
+        var r = S.result, n = r.layout.widgets.length, sk = r.skipped, ir = r.inRoomWidget || [];
         var h = '<p class="dzw-lead">' + n + ' widget' + (n === 1 ? '' : 's') + ' on a 24 column grid' +
+            (ir.length ? ', ' + ir.length + ' shown inside room widgets' : '') +
             (sk.length ? ', ' + sk.length + ' not placed' : '') + '. This is a scaled preview.</p>';
         if (!n) return h + '<p class="dzw-note">Nothing matches these choices. Go back and pick more rooms or another goal.</p>';
-        h += '<div class="dzw-preview" aria-label="Dashboard preview">' + P.previewHtml(r, { esc: escUi, icon: iconFor }) + '</div>';
-        if (sk.length) {
-            h += '<details class="dzw-skipped"><summary>Not placed (' + sk.length + ')</summary><ul>' + sk.slice(0, 60).map(function (s) {
-                return '<li><span>' + escUi(s.name) + '</span> <span class="dzw-hint">' + escUi(s.reason) + '</span></li>';
-            }).join('') + (sk.length > 60 ? '<li class="dzw-hint">and ' + (sk.length - 60) + ' more</li>' : '') + '</ul></details>';
+        h += '<div class="dzw-preview" role="group" aria-label="Dashboard preview">' + P.previewHtml(r, { esc: escUi, icon: iconFor }) + '</div>';
+        function list(title, items, note) {
+            return '<details class="dzw-skipped"><summary>' + title + ' (' + items.length + ')</summary><ul>' + items.slice(0, 60).map(function (s) {
+                return '<li><span>' + escUi(s.name) + '</span> <span class="dzw-hint">' + escUi(note(s)) + '</span></li>';
+            }).join('') + (items.length > 60 ? '<li class="dzw-hint">and ' + (items.length - 60) + ' more</li>' : '') + '</ul></details>';
         }
+        if (ir.length) h += list('Shown inside room widgets', ir, function (s) { return s.room || ''; });
+        if (sk.length) h += list('Not placed', sk, function (s) { return s.reason; });
         return h;
     }
 
@@ -911,21 +988,38 @@
             '<div class="dzw-actions"><button type="button" class="dzw-btn" data-act="save" data-k="save">' +
             '<i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> Save as new dashboard</button>' +
             '<button type="button" class="dzw-btn dzw-btn--quiet" data-act="download" data-k="download">' +
-            '<i class="fa-solid fa-download" aria-hidden="true"></i> Download JSON</button></div>' +
-            '<div class="dzw-status" role="status" aria-live="polite"></div>';
+            '<i class="fa-solid fa-download" aria-hidden="true"></i> Download JSON</button></div>';
     }
 
     var RENDER = [stepGoal, stepRooms, stepOptions, stepPreview, stepSave];
 
     /* ── shell ─────────────────────────────────────────────────────── */
 
+    /* The live region lives in the shell (not in a step), so it survives render(); only its text changes. */
     function renderStatus() {
         var st = root && root.querySelector('.dzw-status');
         if (!st) return;
-        var m = S.msg;
+        var m = S.msg, txt = st.querySelector('.dzw-status-text'), ic = st.querySelector('.dzw-status-icon');
         st.className = 'dzw-status' + (m ? ' dzw-status--' + m.kind : '');
-        st.innerHTML = m ? (m.kind === 'error' ? '<i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> ' : '') + escUi(m.text) : '';
-        Array.prototype.forEach.call(root.querySelectorAll('[data-act="save"],[data-act="download"]'), function (b) { b.disabled = S.busy; });
+        if (ic) ic.hidden = !(m && m.kind === 'error');
+        if (txt && txt.textContent !== (m ? m.text : '')) txt.textContent = m ? m.text : '';
+        applyNav();
+    }
+
+    /* Disabled state of everything that navigates or closes: all of it is off while a save runs. */
+    function applyNav() {
+        if (!root || !S) return;
+        var ready = S.load === 'ready', busy = !!S.busy;
+        Array.prototype.forEach.call(root.querySelectorAll('.dzw-stop'), function (b, i) {
+            b.disabled = busy || i > S.reached || !ready;
+        });
+        var back = root.querySelector('.dzw-back'), next = root.querySelector('.dzw-next'), x = root.querySelector('.dzw-x');
+        back.disabled = busy || S.step === 0;
+        next.hidden = S.step === STEPS.length - 1;
+        next.disabled = busy || !ready || (S.step === 3 && !S.result.layout.widgets.length) ||
+                        (S.step === 1 && S.goal !== 'energy' && !S.summary.plans.some(function (p) { return planOn(p.idx); }) && !S.unassigned);
+        if (x) x.disabled = busy;
+        Array.prototype.forEach.call(root.querySelectorAll('[data-act="save"],[data-act="download"],#dzw-name'), function (b) { b.disabled = busy; });
     }
 
     function render() {
@@ -937,26 +1031,23 @@
         Array.prototype.forEach.call(root.querySelectorAll('.dzw-stop'), function (b, i) {
             b.classList.toggle('dzw-stop--here', i === S.step);
             b.classList.toggle('dzw-stop--lit', i <= S.reached);
-            b.disabled = i > S.reached || S.load !== 'ready';
             if (i === S.step) b.setAttribute('aria-current', 'step'); else b.removeAttribute('aria-current');
         });
         if (S.load === 'loading') body.innerHTML = '<p class="dzw-lead">Loading your devices...</p>';
         else if (S.load === 'error') {
-            body.innerHTML = '<p class="dzw-lead">Could not read your devices from Domoticz.</p><div class="dzw-actions"><button type="button" class="dzw-btn" data-act="retry" data-k="retry">Try again</button></div>';
+            body.innerHTML = '<p class="dzw-lead">' + (S.loadErr === 'auth' ? 'Could not read your devices: sign in with a user account first.'
+                : (S.loadErr === 'network' ? 'Could not read your devices: Domoticz could not be reached.' : 'Could not read your devices from Domoticz.')) + '</p><div class="dzw-actions"><button type="button" class="dzw-btn" data-act="retry" data-k="retry">Try again</button></div>';
         } else body.innerHTML = RENDER[S.step]();
-        var back = root.querySelector('.dzw-back'), next = root.querySelector('.dzw-next');
-        back.disabled = S.step === 0 || S.busy;
-        next.hidden = S.step === STEPS.length - 1;
-        next.disabled = S.load !== 'ready' || (S.step === 3 && !S.result.layout.widgets.length) ||
-                        (S.step === 1 && S.goal !== 'energy' && !S.summary.plans.some(function (p) { return planOn(p.idx); }) && !S.unassigned);
         renderStatus();
-        var target = key && root.querySelector('[data-k="' + key + '"]');
-        if (!target || target.disabled) target = null;
-        if (target) target.focus();
+        var target = null;
+        if (key) {
+            Array.prototype.forEach.call(root.querySelectorAll('[data-k]'), function (n) { if (!target && n.getAttribute('data-k') === key) target = n; });
+        }
+        if (target && !target.disabled) target.focus();
     }
 
     function go(n) {
-        if (!S || S.load !== 'ready') return;
+        if (!S || S.load !== 'ready' || S.busy) return;
         n = clamp(n, 0, STEPS.length - 1);
         if (n > S.step + 1) n = S.step + 1;
         if (n === 3 || n === 4) {
@@ -967,20 +1058,23 @@
         S.msg = null;
         if (n === 4) {
             if (!S.nameTouched) S.name = P.defaultName(S.goal, S.existing);
-            getJson('type=command&param=getdashboardlayouts').then(function (d) {
+            listExisting().then(function (list) {
                 if (!S || S.step !== 4) return;
-                if (d && d.status === 'OK') {
-                    S.existing = (d.result || []).map(function (l) { return l.name; });
-                    if (!S.nameTouched) {
-                        var inp = root.querySelector('#dzw-name');
-                        S.name = P.defaultName(S.goal, S.existing);
-                        if (inp) inp.value = S.name;
-                    }
-                } else {
-                    S.msg = { kind: 'info', text: P.MESSAGES.no_identity };
-                    renderStatus();
+                S.existing = list.map(function (l) { return l && l.name; });
+                if (!S.nameTouched) {
+                    var inp = root.querySelector('#dzw-name');
+                    S.name = P.defaultName(S.goal, S.existing);
+                    if (inp) inp.value = S.name;
                 }
-            }, function () { });
+            }, function (e) {
+                if (!S || S.step !== 4) return;
+                var c = P.classifyError(e);   /* no identity (403), an ERR reply and a rejected request read differently */
+                if (c.type === 'auth') S.msg = { kind: 'info', text: P.MESSAGES.no_identity };
+                else if (c.type === 'network') S.msg = { kind: 'error', text: P.MESSAGES.network };
+                else S.msg = { kind: 'error', text: P.MESSAGES.precheck };
+                try { console.warn('[Nightglass] dashboard wizard: could not list dashboards', e); } catch (_) { /* no console */ }
+                renderStatus();
+            });
         }
         render();
         var h = root.querySelector('.dzw-title');
@@ -998,24 +1092,47 @@
                 S.name = r.suggest; S.nameTouched = true;
                 var inp = root.querySelector('#dzw-name'); if (inp) inp.value = S.name;
             }
-            S.msg = { kind: 'error', text: (P.MESSAGES[r.reason] || 'Saving failed.') + (r.reason === 'refused' && r.detail ? ' (' + r.detail + ')' : '') };
+            S.msg = { kind: 'error', text: P.failureText(r, S.name) };
             renderStatus();
         });
     }
 
-    function finishSaved(r) {
-        var sc = ddScope(), switched = false;
-        close();
+    /* Same shape as an entry of getdashboardlayouts (id, name, isDefault, updated), or nothing is added. */
+    function entryShapeOk(list) {
+        if (!list.length) return true;
+        var e = list[0];
+        return !!e && typeof e === 'object' && typeof e.id === 'string' && typeof e.name === 'string' && typeof e.isDefault === 'boolean';
+    }
+    function digest(fn) {
+        var inj = injector(), rs = inj && inj.get('$rootScope');
+        if (rs && rs.$$phase) fn(); else if (rs) rs.$apply(fn); else fn();
+    }
+    /* Show the new dashboard: DD's own switchLayout when its scope is reachable, else a route change to
+       #/Dashboard?id=<id> (the DD controller opens ?id on init and the route reloads on a search change). */
+    function switchToNew(r) {
+        var sc = ddScope();
         if (sc) {
             try {
-                var run = function () {
-                    if (!sc.layouts.some(function (l) { return l && l.id === r.id; })) sc.layouts.push(r.meta);
+                digest(function () {
+                    if (!sc.layouts.some(function (l) { return l && l.id === r.id; }) && entryShapeOk(sc.layouts)) sc.layouts.push(r.meta);
                     sc.switchLayout(r.id);
-                };
-                if (sc.$root && sc.$root.$$phase) run(); else sc.$apply(run);
-                switched = true;
-            } catch (e) { switched = false; }
+                });
+                return true;
+            } catch (e) { /* try the route */ }
         }
+        try {
+            var inj = injector(), loc = inj && inj.get('$location');
+            if (loc && document.querySelector('.dd-page')) {
+                digest(function () { loc.path('/Dashboard'); loc.search({ id: r.id }); });
+                return true;
+            }
+        } catch (e2) { /* reload toast */ }
+        return false;
+    }
+
+    function finishSaved(r) {
+        close();
+        var switched = switchToNew(r);
         if (switched) toast('device', 'fa-wand-magic-sparkles', 'Dashboard created', r.name + ' (' + r.count + ' widgets)');
         else toast('device', 'fa-wand-magic-sparkles', 'Dashboard saved', r.name + ' was saved. Reload the page to open it.');
     }
@@ -1036,10 +1153,10 @@
 
     function onClick(e) {
         var t = e.target.closest ? e.target.closest('[data-act],[data-step]') : null;
-        if (!t || !S) return;
+        if (!t || !S || S.busy) return;   /* nothing but the running save reacts while a save is in progress */
         if (t.getAttribute('data-step') != null) { go(+t.getAttribute('data-step')); return; }
         var act = t.getAttribute('data-act'), v = t.getAttribute('data-v');
-        if (act === 'close') close();
+        if (act === 'close') { if (P.mayClose(S)) close(); }
         else if (act === 'back') go(S.step - 1);
         else if (act === 'next') go(S.step + 1);
         else if (act === 'retry') loadData();
@@ -1059,7 +1176,7 @@
         var t = e.target;
         if (!S || !t.getAttribute) return;
         var opt = t.getAttribute('data-opt');
-        if (opt === 'cap') { S.cap = clamp(parseInt(t.value, 10) || 48, 24, 96); render(); }
+        if (opt === 'cap') { S.cap = clamp(parseInt(t.value, 10) || P.MAX_CAP, P.MIN_CAP, P.MAX_CAP); render(); }
         else if (opt) { S[opt] = !!t.checked; render(); }
         else if (t.getAttribute('data-kwh')) {
             S.kwhTokens[t.getAttribute('data-kwh')] = t.value; refreshSummary(); render();
@@ -1071,14 +1188,21 @@
     function onKey(e) {
         if (!root) return;
         e.stopPropagation();
-        if (e.key === 'Escape') { e.preventDefault(); if (!S.busy) close(); return; }
+        if (e.key === 'Escape') { e.preventDefault(); if (P.mayClose(S)) close(); return; }
         if (e.key !== 'Tab') return;
         var stops = Array.prototype.filter.call(root.querySelectorAll('button, [href], input, select, textarea, summary, [tabindex]:not([tabindex="-1"])'),
             function (n) { return !n.disabled && !n.hidden; });
         if (!stops.length) return;
         var first = stops[0], last = stops[stops.length - 1];
-        if (e.shiftKey && (document.activeElement === first || !root.contains(document.activeElement))) { e.preventDefault(); last.focus(); }
+        var inside = root.contains(document.activeElement);
+        if (!inside) { e.preventDefault(); (e.shiftKey ? last : first).focus(); }   /* focus got out: pull it back in */
+        else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
         else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    }
+    function onFocusIn(e) {
+        if (!root || root.contains(e.target)) return;
+        var t = root.querySelector('.dzw-title');
+        if (t) t.focus();
     }
 
     function open() {
@@ -1098,16 +1222,18 @@
                          '<i class="fa-solid ' + s.icon + '" aria-hidden="true"></i><span class="dzw-stop-label">' + s.label + '</span></button></li>';
               }).join('') + '</ol>' +
               '<div class="dzw-body"></div>' +
+              '<div class="dzw-status" role="status" aria-live="polite"><i class="fa-solid fa-triangle-exclamation dzw-status-icon" aria-hidden="true" hidden></i> <span class="dzw-status-text"></span></div>' +
               '<div class="dzw-foot"><button type="button" class="dzw-btn dzw-btn--quiet dzw-back" data-act="back">Back</button>' +
               '<button type="button" class="dzw-btn dzw-next" data-act="next">Next</button></div>' +
             '</div>';
         root.addEventListener('click', onClick);
         root.addEventListener('change', onChange);
         root.addEventListener('input', onInput);
-        root.addEventListener('mousedown', function (e) { if (e.target === root && !S.busy) close(); });
+        root.addEventListener('mousedown', function (e) { if (e.target === root && P.mayClose(S)) close(); });
         document.body.appendChild(root);
         document.body.classList.add('dzw-open');
         document.addEventListener('keydown', onKey, true);
+        document.addEventListener('focusin', onFocusIn, true);
         render();
         loadData();
         var t = root.querySelector('.dzw-title'); if (t) t.focus();
@@ -1116,6 +1242,7 @@
     function close() {
         if (!root) return;
         document.removeEventListener('keydown', onKey, true);
+        document.removeEventListener('focusin', onFocusIn, true);
         document.body.classList.remove('dzw-open');
         if (root.parentNode) root.parentNode.removeChild(root);
         root = null; S = null;
@@ -1129,9 +1256,11 @@
         var s = window.dzNightglassSettings;
         return !s || s.get('dashboardWizard') !== false;
     }
-    var _obs = null;
+    var _obs = null, _hooked = false;
+    function stopWatch() { if (_obs) { _obs.disconnect(); _obs = null; } }
+    /* True when the button is in place (or intentionally absent because the setting is off). */
     function inject() {
-        var tb = document.querySelector('.dd-toolbar');
+        var tb = document.querySelector('.dd-page .dd-toolbar');
         if (!tb) return false;
         var have = tb.querySelector('.dzw-wand-btn');
         if (!enabled()) { if (have && have.parentNode) have.parentNode.removeChild(have); return true; }
@@ -1144,41 +1273,38 @@
         b.setAttribute('aria-label', 'Create a new dashboard with the wizard');
         b.addEventListener('click', open);
         host.insertBefore(b, host.firstChild);
-        if (window.MutationObserver && !_obs) {
-            _obs = new MutationObserver(function () {
-                var t2 = document.querySelector('.dd-toolbar');
-                if (t2 && !t2.querySelector('.dzw-wand-btn') && enabled()) inject();
-            });
-            _obs.observe(tb, { childList: true, subtree: true });
-        }
         return true;
     }
-    function onDD(fn) {
-        var tries = 0;
-        (function check() {
-            var page = document.querySelector('.dd-page');
-            if (page && window.angular && document.querySelector('.dd-toolbar')) {
-                try { if (window.angular.element(page).scope()) { fn(); return; } } catch (e) { /* retry */ }
-            }
-            if (++tries < 100) setTimeout(check, 200);
-        }());
+    /* The Dynamic Dashboard shares its route (#/Dashboard) with the classic dashboard, so the page is
+       recognised by .dd-page. Nothing runs on other pages; no timers. If the toolbar renders after the
+       page container, one observer scoped to that container waits for it and then disconnects. */
+    function sync() {
+        var page = document.querySelector('.dd-page');
+        if (!page) { stopWatch(); return; }
+        if (inject()) { stopWatch(); return; }
+        if (window.MutationObserver && !_obs) {
+            _obs = new MutationObserver(function () {
+                if (!document.querySelector('.dd-page')) { stopWatch(); return; }
+                if (inject()) stopWatch();
+            });
+            _obs.observe(page, { childList: true, subtree: true });
+        }
     }
     function init() {
-        onDD(function () { _obs = null; inject(); });
-    }
-    function watchRoutes() {
-        if (typeof window.ngWhenAngular !== 'function') return;
+        sync();
+        if (_hooked || typeof window.ngWhenAngular !== 'function') return;
         window.ngWhenAngular(function ($rootScope) {
-            $rootScope.$on('$routeChangeSuccess', function (e, route) {
-                var path = (route && route.$$route && route.$$route.originalPath) || '';
-                if (/dashboard/i.test(path)) setTimeout(init, 400);
-            });
-        }, { name: 'dashboard-wizard' });
+            if (_hooked) return;
+            _hooked = true;
+            $rootScope.$on('$routeChangeSuccess', sync);
+            $rootScope.$on('$viewContentLoaded', sync);
+            sync();
+        }, { name: 'dashboard-wizard', immediate: true });
     }
 
-    window.ngDashWizard = { open: open, close: close, refresh: function () { try { inject(); } catch (e) { /* not on DD */ } } };
+    window.ngDashWizard = { open: open, close: function () { if (P.mayClose(S)) close(); }, refresh: function () { try { sync(); } catch (e) { /* not on DD */ } } };
 
     if (typeof document !== 'undefined' && document.querySelector) {
-        try { init(); watchRoutes(); } catch (e) { /* no DOM */ }
+        try { init(); } catch (e) { /* no DOM */ }
     }
 }());

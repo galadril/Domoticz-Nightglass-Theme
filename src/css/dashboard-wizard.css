@@ -221,7 +221,9 @@ input.dzw-input[type="text"] { width: 100%; }
 .dzw-skipped li { padding: var(--dz-sp-1) 0; border-bottom: 1px solid var(--dz-border); }
 
 .dzw-actions { display: flex; flex-wrap: wrap; gap: var(--dz-sp-2); margin-bottom: var(--dz-sp-3); }
-.dzw-status { min-height: 1.5em; font-size: var(--dz-fs-sm); color: var(--dz-text-soft); }
+.dzw-status { flex: 0 0 auto; min-height: 1.5em; padding: 0 var(--dz-sp-4) var(--dz-sp-2); font-size: var(--dz-fs-sm); color: var(--dz-text-soft); }
+.dzw-status [hidden] { display: none; }
+.dzw-x[disabled] { opacity: 0.55; cursor: default; }
 .dzw-status--error { color: var(--dz-danger-text); }
 
 /* Toolbar button */

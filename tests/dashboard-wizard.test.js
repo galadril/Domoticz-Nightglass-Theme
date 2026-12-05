@@ -8,7 +8,8 @@ var path = require('path');
 var vm = require('vm');
 
 var win = { ngEsc: function (s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); } };
-var ctx = vm.createContext({ window: win, console: console, setTimeout: setTimeout, Promise: Promise, Date: Date, Math: Math, JSON: JSON, Object: Object, Array: Array, String: String, Number: Number, parseInt: parseInt, isFinite: isFinite });
+var fetchImpl = function () { return Promise.reject(new TypeError('no fetch stub')); };
+var ctx = vm.createContext({ window: win, fetch: function (u, o) { return fetchImpl(u, o); }, console: console, setTimeout: setTimeout, Promise: Promise, Date: Date, Math: Math, JSON: JSON, Object: Object, Array: Array, String: String, Number: Number, parseInt: parseInt, isFinite: isFinite });
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'src', 'js', 'dashboard-wizard.js'), 'utf8'), ctx, { filename: 'dashboard-wizard.js' });
 var P = win._ngDashWizardPure;
 assert.ok(P && win.ngDashWizard && typeof win.ngDashWizard.open === 'function');
@@ -18,7 +19,12 @@ function plain(v) { return v === undefined ? v : JSON.parse(JSON.stringify(v)); 
 function eq(a, b, m) { checks++; if (m === undefined) assert.deepStrictEqual(plain(a), plain(b)); else assert.deepStrictEqual(plain(a), plain(b), m); }
 function ok(c, m) { checks++; assert.ok(c, m); }
 var pending = [];
-function later(name, fn) { pending.push(fn().then(function () { }, function (e) { e.message = name + ': ' + e.message; throw e; })); }
+var chain = Promise.resolve();   /* async cases run one after the other: they share the stubbed fetch / ngApiMutate */
+function later(name, fn) {
+    var p = chain.then(fn).then(function () { }, function (e) { e.message = name + ': ' + e.message; throw e; });
+    chain = p.catch(function () { });
+    pending.push(p);
+}
 
 /* ── registry stub (12-column units, like the served descriptors) ── */
 function registryOf(extra, drop) {
@@ -97,8 +103,10 @@ var FIXTURES = {
     eq(w(['P1 Smart Meter', 'Gas']).widget, 'gas-summary');
     var k = w(['General', 'kWh']);
     eq([k.widget, k.config.colorToken], ['kwh-summary', 'import']);
-    eq(w(['Usage', 'Electric']).widget, 'kwh-summary');
-    eq(C(dev(1, 'Zonnepanelen', 'Usage', 'Electric')).config.colorToken, 'solar');
+    /* kwh-summary reads Usage + CounterToday: only Energy and General/kWh carry both. Usage (Watt only) is a plain tile. */
+    eq(w(['Energy', 'CM119 / CM160']).widget, 'kwh-summary');
+    var us = w(['Usage', 'Electric']); eq([us.widget, us.role, us.config], ['dz-device', 'meter', { deviceIdx: '1' }]);
+    eq(C(dev(1, 'Zonnepanelen', 'General', 'kWh')).config.colorToken, 'solar');
     eq(C(dev(1, 'PV total', 'General', 'kWh')).config.colorToken, 'solar');
     eq(C(dev(1, 'Grid', 'General', 'kWh')).config.colorToken, 'import');
     eq(w(['Setpoint', 'SetPoint']).widget, 'setpoint');
@@ -116,7 +124,7 @@ var FIXTURES = {
     ['Text', 'Alert'].forEach(function (s) { var r = w(['General', s]); eq([r.widget, r.wide, r.h], ['dz-device', true, 2], s); });
     eq(w(['Group', '']).widget, 'dz-scene');
     eq(w(['Scene', '']).config, { sceneIdx: '1' });
-    var o = w(['RFXMeter', 'counter']); eq([o.widget, o.compact, o.wide, o.h], ['dz-device', false, false, 3]);
+    var o = w(['RFXMeter', 'counter']); eq([o.widget, o.role, o.compact, o.wide, o.h], ['dz-device', 'meter', false, false, 3]);
 })();
 
 /* ── skips, compact, headers, cap, hero ── */
@@ -139,8 +147,9 @@ var FIXTURES = {
     /* kWh token override */
     var r2 = P.generate({ plans: PLANS, devices: small().devices, scenes: [], registry: REG }, { template: 'energy', kwhTokens: { '8': 'export', '7': 'bogus' } });
     var tok = {}; r2.layout.widgets.forEach(function (w) { if (w.type === 'kwh-summary') tok[w.config.deviceIdx] = w.config.colorToken; });
-    eq(tok, { '7': 'solar', '8': 'export' });
-    eq(r2.layout.widgets.map(function (w) { return w.type; }).slice(0, 5), ['text-note', 'p1-electricity', 'gas-summary', 'energy-dashboard', 'kwh-summary'].slice(0, 5).map(function (t, i) { return i < 1 ? t : r2.layout.widgets[i].type; }));
+    eq(tok, { '7': 'solar' }, 'only the kWh meter is a kwh-summary; a bogus token is ignored');
+    eq(r2.layout.widgets.map(function (w) { return w.type; }), ['text-note', 'p1-electricity', 'gas-summary', 'energy-dashboard', 'kwh-summary', 'dz-device']);
+    eq(r2.layout.widgets[5].config, { deviceIdx: '8' }, 'Usage meter is a normal device tile');
     var order = r2.placed.map(function (p) { return p.type; });
     ok(order.indexOf('p1-electricity') < order.indexOf('gas-summary') && order.indexOf('gas-summary') < order.indexOf('energy-dashboard') && order.indexOf('energy-dashboard') < order.indexOf('kwh-summary'), 'energy order');
     /* lights template: lights, dimmers, scenes only */
@@ -203,7 +212,7 @@ Object.keys(FIXTURES).forEach(function (fx) {
     ALL.forEach(function (tpl) {
         ['comfortable', 'dense'].forEach(function (dens) {
             [true, false].forEach(function (compact) {
-                [24, 48, 96].forEach(function (cap) {
+                [24, 48].forEach(function (cap) {
                     [REG, null].forEach(function (reg) {
                         var o = { template: tpl, density: dens, compact: compact, cap: cap };
                         var res = P.generate({ plans: FIXTURES[fx].plans, devices: FIXTURES[fx].devices, scenes: FIXTURES[fx].scenes, registry: reg }, o);
@@ -220,10 +229,88 @@ eq(P.generate({ plans: [], devices: [], scenes: [], registry: REG }, {}).layout.
     var r = P.generate({ plans: PLANS, devices: lights40(), scenes: [], registry: REG }, { template: 'lights' });
     eq(r.layout.widgets.map(function (w) { return w.type; }), ['text-note', 'dz-room']);
     eq(r.layout.widgets[1].config, { planIdx: '2' });
-    eq(r.skipped.length, 40);
-    var big = P.generate({ plans: PLANS, devices: many(200, ['0']), scenes: [], registry: REG }, { template: 'overview', cap: 30 });
-    ok(big.layout.widgets.length <= 30 && big.skipped.length > 100);
+    eq(r.skipped.length, 0, 'items inside a room widget are not "not placed"');
+    eq(r.inRoomWidget.length, 40);
+    ok(r.inRoomWidget.every(function (e) { return e.section === '2' && e.room === 'Living'; }));
+    var rooms = [], rd = [];
+    for (var ri = 1; ri <= 6; ri++) {
+        rooms.push({ idx: String(ri), Name: 'Room ' + ri, Order: String(ri) });
+        for (var rj = 0; rj < 10; rj++) rd.push(dev(1000 + ri * 100 + rj, 'R' + ri + ' light ' + rj, 'Light/Switch', 'Switch', 'Dimmer', [ri]));
+    }
+    var big = P.generate({ plans: rooms, devices: rd, scenes: [], registry: REG }, { template: 'lights', cap: 30 });
+    ok(big.layout.widgets.length <= 30 && big.skipped.length > 20, 'rooms of 10 under a 30 widget cap');
+    /* the cap is a hard 48 even when asked for more; the minimum is 24 */
+    eq(P.generate({ plans: PLANS, devices: many(200, ['0']), scenes: [], registry: REG }, { template: 'overview', cap: 96 }).layout.widgets.length <= 48, true);
+    eq([P.MIN_CAP, P.MAX_CAP], [24, 48]);
+    ok(P.generate({ plans: PLANS, devices: many(200, ['0']), scenes: [], registry: REG }, { template: 'overview', cap: 5 }).layout.widgets.length <= 24);
+    eq(P.generate({ plans: rooms, devices: rd, scenes: [], registry: REG }, { template: 'lights', cap: 96 }).layout.widgets.length <= 48, true);
     ok(big.skipped.some(function (s) { return /widget limit/.test(s.reason); }));
+})();
+
+/* ── every section is capped at 12, not only rooms ── */
+(function () {
+    function sectionCounts(res) {
+        var c = {}; res.placed.forEach(function (p) { c[p.section] = (c[p.section] || 0) + 1; }); return c;
+    }
+    var dimmers = []; for (var i = 0; i < 30; i++) dimmers.push(dev(500 + i, 'Dim ' + i, 'Light/Switch', 'Switch', 'Dimmer', [0]));
+    var u = P.generate({ plans: PLANS, devices: dimmers, scenes: [], registry: REG }, { template: 'lights' });
+    eq(sectionCounts(u), { unassigned: 12 });
+    eq(u.skipped.length, 18); ok(u.skipped.every(function (s) { return /^Over the section limit/.test(s.reason); }));
+    eq(u.inRoomWidget, []);
+    var kwh = []; for (var j = 0; j < 20; j++) kwh.push(dev(600 + j, 'Meter ' + j, 'General', 'kWh', null, [0]));
+    var e = P.generate({ plans: PLANS, devices: kwh, scenes: [], registry: REG }, { template: 'energy' });
+    eq(sectionCounts(e).energy, 12, 'energy section: 12 incl. the energy dashboard');
+    eq(e.skipped.length, 9); ok(e.skipped.every(function (s) { return /^Over the section limit/.test(s.reason); }));
+    ok(e.layout.widgets.length <= 13);
+    /* a real room still collapses into one room widget; without the widget type it is trimmed like the others */
+    var noRoom = registryOf({}, ['dz-room']);
+    var nr = P.generate({ plans: PLANS, devices: lights40(), scenes: [], registry: noRoom }, { template: 'lights' });
+    eq([nr.placed.length, nr.skipped.length, nr.inRoomWidget.length], [12, 28, 0]);
+})();
+
+/* ── room widget: what it shows is reported apart from real drops ── */
+(function () {
+    var devs = lights40().concat([dev(700, 'Lone', 'Light/Switch', 'Switch', 'Dimmer', [3])]);
+    var r = P.generate({ plans: PLANS, devices: devs, scenes: [], registry: REG }, { template: 'lights' });
+    eq(r.inRoomWidget.length, 40); eq(r.skipped, []);
+    eq(r.placed.filter(function (p) { return p.kind === 'synthetic'; }).length, 1);
+    /* when the room widget itself does not fit the cap, its items become real drops */
+    var tight = P.generate({ plans: PLANS, devices: devs, scenes: [], registry: REG }, { template: 'lights', cap: 24 });
+    eq(tight.inRoomWidget.length, 40);
+    var many2 = []; for (var i = 0; i < 12; i++) many2.push(dev(800 + i, 'F' + i, 'Light/Switch', 'Switch', 'Dimmer', [3]));
+    var squeeze = P.generate({ plans: [{ idx: '1', Name: 'A', Order: '1' }, { idx: '2', Name: 'B', Order: '2' }, { idx: '3', Name: 'C', Order: '3' }],
+        devices: many2.map(function (d) { d.PlanIDs = [1]; return d; }).concat(lights40().map(function (d, i) { d.idx = String(900 + i); d.PlanIDs = [2]; return d; })),
+        scenes: [], registry: REG }, { template: 'lights', cap: 24, density: 'dense' });
+    ok(squeeze.layout.widgets.length <= 24);
+    ok(squeeze.placed.filter(function (p) { return p.kind !== 'synthetic'; }).length + squeeze.skipped.length + squeeze.inRoomWidget.length === 52, 'every item is placed, in a room widget or reported');
+})();
+
+/* a room widget that does not fit the cap: its items are real drops, not "shown inside" */
+(function () {
+    var plans = [], devs = [];
+    for (var p = 1; p <= 13; p++) plans.push({ idx: String(p), Name: 'P' + p, Order: String(p) });
+    for (var p2 = 1; p2 <= 12; p2++) devs.push(dev(2000 + p2, 'One ' + p2, 'Light/Switch', 'Switch', 'Dimmer', [p2]));
+    for (var k = 0; k < 20; k++) devs.push(dev(2100 + k, 'Crowd ' + k, 'Light/Switch', 'Switch', 'Dimmer', [13]));
+    var r = P.generate({ plans: plans, devices: devs, scenes: [], registry: REG }, { template: 'lights', cap: 24 });
+    ok(r.layout.widgets.length <= 24);
+    eq(r.inRoomWidget, []); eq(r.skipped.length, 20);
+    ok(r.skipped.every(function (s) { return /widget limit/.test(s.reason) && /^Crowd/.test(s.name); }));
+})();
+
+/* ── energy meters reach the energy template ── */
+(function () {
+    var devs = [
+        dev(1, 'CM119', 'Energy', 'CM119 / CM160', null, [0]),
+        dev(2, 'Water', 'RFXMeter', 'RFXMeter counter', null, [0]),
+        dev(3, 'Solar', 'General', 'kWh', null, [0]),
+        dev(4, 'Heat pump', 'Usage', 'Electric', null, [0]),
+        dev(5, 'Lamp', 'Light/Switch', 'Switch', 'On/Off', [0])
+    ];
+    var r = P.generate({ plans: PLANS, devices: devs, scenes: [], registry: REG }, { template: 'energy' });
+    var by = {}; r.placed.forEach(function (p) { by[p.idx] = p.type + '/' + p.role; });
+    eq(by['1'], 'kwh-summary/kwh'); eq(by['2'], 'dz-device/meter'); eq(by['3'], 'kwh-summary/kwh'); eq(by['4'], 'dz-device/meter');
+    ok(!by['5'], 'a lamp is not an energy item');
+    eq(r.skipped, []);
 })();
 
 /* ── determinism ── */
@@ -285,6 +372,14 @@ eq(P.generate({ plans: [], devices: [], scenes: [], registry: REG }, {}).layout.
     ok(!/[<>]/.test(hdr.config.content), 'header text has no markup: ' + hdr.config.content);
     eq(P.headerText('<img src=x onerror=1>', 'Room'), 'Room');
     eq(P.headerText('A & B', 'Room'), 'A & B');
+    /* & and quotes: escaped once in the text-note content, and they decode back to the original text */
+    var nm = 'Tom & Jerry\'s "den"';
+    eq(P.headerText(nm, 'Room'), nm);
+    var r2 = P.generate({ plans: [{ idx: '2', Name: nm, Order: '1' }], devices: [dev(1, 'x', 'Temp', 'x', null, [2])], scenes: [], registry: REG }, {});
+    var h2 = r2.layout.widgets.filter(function (w) { return w.type === 'text-note'; })[0];
+    eq(h2.config.content, 'Tom &amp; Jerry&#39;s &quot;den&quot;');
+    eq(h2.config.content.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&'), nm);
+    ok(!/[<>]/.test(h2.config.content));
 })();
 
 /* ── export ── */
@@ -343,20 +438,144 @@ later('other errors', function () {
         P.saveFlow(makeEnv({ ids: ['a', 'a', 'a', 'a', 'a', 'a', 'a'], list: [{ id: 'a', name: 'z' }] }), 'B', LAY), P.saveFlow(makeEnv(), '  ', LAY)
     ]).then(function (r) { eq(r.map(function (x) { return x.reason; }), ['refused', 'network', 'id_clash', 'noname']); });
 });
-later('mutate fallback shape', function () {
-    /* the production env falls back to ngApiMutate with isDefault 'false'; check the message table covers every reason */
-    ['noname', 'no_identity', 'network', 'precheck', 'refused', 'name_taken', 'id_clash', 'mismatch', 'readback_failed'].forEach(function (k) { ok(P.MESSAGES[k], k); });
+later('message table', function () {
+    ['noname', 'no_identity', 'network', 'precheck', 'refused', 'no_helper', 'name_taken', 'id_clash', 'mismatch', 'readback_failed'].forEach(function (k) { ok(P.MESSAGES[k], k); });
     var seen = {}; Object.keys(P.MESSAGES).forEach(function (k) { ok(!seen[P.MESSAGES[k]], 'distinct message'); seen[P.MESSAGES[k]] = 1; });
     return Promise.resolve();
 });
 
-/* ── browser path with stubbed fetch / ngApiMutate: no delete, no copy, no write when not signed in ── */
+/* ── browser path: stubbed fetch and ngApiMutate, the full save flow ── */
 (function () {
     var src = fs.readFileSync(path.join(__dirname, '..', 'src', 'js', 'dashboard-wizard.js'), 'utf8');
-    ok(!/deletedashboardlayout|copydashboardlayout|isDefault:\s*true|isDefault:\s*'true'/.test(src.replace(/\/\*[\s\S]*?\*\//g, '')), 'module never deletes, copies or sets the default');
-    ok(/isDefault:\s*'false'/.test(src), 'fallback writes isDefault false');
-    ok(!/designWidth/.test(src.replace(/\/\*[\s\S]*?\*\//g, '')), 'designWidth left unset');
+    var code = src.replace(/\/\*[\s\S]*?\*\//g, '');
+    ok(!/deletedashboardlayout|copydashboardlayout|isDefault:\s*true|isDefault:\s*'true'/.test(code), 'module never deletes, copies or sets the default');
+    ok(!/designWidth/.test(code), 'designWidth left unset');
+    ok(!/svc\.saveLayout|\.saveLayout\(/.test(code.replace(/env\.saveLayout\(meta, layout\)/g, '')), 'the DD service is not used to save');
+    /* every close path goes through mayClose */
+    ok(/act === 'close'\) \{ if \(P\.mayClose\(S\)\)/.test(code), 'close button guarded');
+    ok(/e\.key === 'Escape'\) \{ e\.preventDefault\(\); if \(P\.mayClose\(S\)\)/.test(code), 'Esc guarded');
+    ok(/e\.target === root && P\.mayClose\(S\)/.test(code), 'backdrop guarded');
+    ok(/if \(!t \|\| !S \|\| S\.busy\) return;/.test(code), 'clicks ignored while busy');
+    ok(!/setTimeout\s*\(/.test(code), 'no timers (ngWhenAngular only)');
+    ok(!/\/dashboard\/i/.test(code), 'no loose route regex');
+    eq(P.mayClose({ busy: true }), false); eq(P.mayClose({ busy: false }), true); eq(P.mayClose(null), true);
 })();
+
+function reply(status, body) {
+    return Promise.resolve({ ok: status >= 200 && status < 300, status: status, text: function () { return Promise.resolve(typeof body === 'string' ? body : JSON.stringify(body)); } });
+}
+/* a fake Domoticz: records every fetch and every ngApiMutate call */
+function world(cfg) {
+    var w = { gets: [], posts: [], store: (cfg.list || [{ id: 'old-1', name: 'Home', isDefault: true }]).slice(), saved: null };
+    fetchImpl = function (url, opts) {
+        if (opts && opts.method && opts.method !== 'GET') w.posts.push(url);
+        var q = String(url).split('?')[1] || '', m = /param=([a-z]+)/.exec(q), param = m ? m[1] : '';
+        w.gets.push(param);
+        if (param === 'getdashboardlayouts') return cfg.listReply ? cfg.listReply() : reply(200, { status: 'OK', result: w.store });
+        if (param === 'getdashboardlayout') {
+            if (cfg.readReply) return cfg.readReply(w);
+            return reply(200, { status: 'OK', result: { id: w.saved && w.saved.id, layout: w.saved && w.saved.layout } });
+        }
+        if (param === 'getversion') return reply(200, { status: 'OK', Revision: 18714, version: '2026.4 (build 18714)' });
+        return reply(200, { status: 'OK', result: [] });
+    };
+    if (cfg.noMutate) delete win.ngApiMutate;
+    else win.ngApiMutate = function (p) {
+        w.writes = w.writes || []; w.writes.push(JSON.parse(JSON.stringify(p)));
+        if (cfg.mutate) return cfg.mutate(p, w);
+        w.saved = { id: p.id, layout: p.layout }; w.store.push({ id: p.id, name: p.name, isDefault: false });
+        return Promise.resolve({ status: 'OK', title: 'SaveDashboardLayout' });
+    };
+    return w;
+}
+function runSave(cfg, name) {
+    var w = world(cfg);
+    return P.saveFlow(P.io.makeEnv(), name || 'Wizard board', LAY).then(function (r) { return { r: r, w: w }; });
+}
+function onlySafeWrites(w, existingIds) {
+    ok(w.posts.length === 0, 'no POST outside ngApiMutate');
+    w.gets.forEach(function (g) { ok(['getdashboardlayouts', 'getdashboardlayout', 'getversion', 'getdevices', 'getscenes', 'getplans'].indexOf(g) >= 0, 'read-only fetch ' + g); });
+    (w.writes || []).forEach(function (p) {
+        eq(p.param, 'savedashboardlayout'); eq(p.isDefault, 'false'); eq(p.type, 'command');
+        ok(typeof p.id === 'string' && p.id && existingIds.indexOf(p.id) < 0, 'fresh id ' + p.id);
+        eq(Object.keys(p).sort(), ['id', 'isDefault', 'layout', 'name', 'param', 'type']);
+        eq(JSON.parse(p.layout).widgets.length, LAY.widgets.length);
+    });
+}
+later('flow: success', function () {
+    return runSave({}).then(function (x) {
+        ok(x.r.ok && x.r.name === 'Wizard board'); eq(x.w.writes.length, 1); onlySafeWrites(x.w, ['old-1']);
+        eq(x.w.store.length, 2); eq(x.w.store[0].id, 'old-1');
+    });
+});
+later('flow: ERR reply', function () {
+    return runSave({ mutate: function () { return Promise.resolve({ status: 'ERR', message: 'db locked' }); } }).then(function (x) {
+        eq([x.r.ok, x.r.reason, x.r.detail], [false, 'refused', 'db locked']); eq(x.w.store.length, 1); onlySafeWrites(x.w, ['old-1']);
+        ok(!x.w.gets.some(function (g) { return g === 'getdashboardlayout'; }), 'no read-back after a refused save');
+    });
+});
+later('flow: no_identity (403 on the list)', function () {
+    return runSave({ listReply: function () { return reply(403, { status: 'ERR', title: 'GetDashboardLayouts' }); } }).then(function (x) {
+        eq(x.r.reason, 'no_identity'); ok(!x.w.writes, 'nothing written'); onlySafeWrites(x.w, []);
+    });
+});
+later('flow: no_identity (403 on a non-JSON body)', function () {
+    return runSave({ listReply: function () { return reply(403, '<html>forbidden</html>'); } }).then(function (x) { eq(x.r.reason, 'no_identity'); ok(!x.w.writes); });
+});
+later('flow: no_identity on the save', function () {
+    return runSave({ mutate: function () { return Promise.resolve({ status: 'ERR', error: 'no_identity', httpStatus: 403 }); } }).then(function (x) {
+        eq(x.r.reason, 'no_identity'); eq(x.w.writes.length, 1); onlySafeWrites(x.w, ['old-1']);
+    });
+});
+later('flow: ERR on the list is not a network error', function () {
+    return runSave({ listReply: function () { return reply(200, { status: 'ERR' }); } }).then(function (x) { eq(x.r.reason, 'precheck'); ok(!x.w.writes); });
+});
+later('flow: network failures', function () {
+    return runSave({ listReply: function () { return Promise.reject(new TypeError('Failed to fetch')); } }).then(function (x) {
+        eq(x.r.reason, 'network'); ok(!x.w.writes);
+        return runSave({ mutate: function () { return Promise.reject(new TypeError('Failed to fetch')); } });
+    }).then(function (x) { eq(x.r.reason, 'network'); eq(x.w.store.length, 1); onlySafeWrites(x.w, ['old-1']); });
+});
+later('flow: missing ngApiMutate', function () {
+    return runSave({ noMutate: true }).then(function (x) {
+        eq(x.r.reason, 'no_helper'); ok(/ngApiMutate/.test(P.MESSAGES.no_helper)); ok(!/network|reach/i.test(P.MESSAGES.no_helper));
+        eq(x.w.store.length, 1);
+    });
+});
+later('flow: read-back mismatch and failure name the new dashboard', function () {
+    return runSave({ readReply: function (w) { return reply(200, { status: 'OK', result: { layout: JSON.stringify({ widgets: [{}] }) } }); } }, 'Board X').then(function (x) {
+        eq([x.r.ok, x.r.reason, x.r.saved], [false, 'mismatch', true]);
+        var t = P.failureText(x.r, 'Board X');
+        ok(t.indexOf('"Board X"') >= 0 && t.indexOf(x.r.id) >= 0 && /Do not save again/.test(t), t);
+        eq(x.w.writes.length, 1); onlySafeWrites(x.w, ['old-1']);
+        return runSave({ readReply: function () { return Promise.reject(new TypeError('Failed to fetch')); } }, 'Board Y');
+    }).then(function (x) {
+        eq([x.r.reason, x.r.saved], ['readback_failed', true]);
+        var t = P.failureText(x.r, 'Board Y'); ok(t.indexOf('Board Y') >= 0 && t.indexOf(x.r.id) >= 0);
+        eq(x.w.writes.length, 1, 'no automatic retry');
+        /* a retry with the same name is stopped by the name check, not by creating a second copy */
+        return P.saveFlow(P.io.makeEnv(), 'Board Y', LAY).then(function (again) { eq(again.reason, 'name_taken'); eq(x.w.writes.length, 1); });
+    });
+});
+later('flow: name taken sends nothing', function () {
+    return runSave({ list: [{ id: 'a', name: 'Wizard board' }] }).then(function (x) { eq(x.r.reason, 'name_taken'); ok(!x.w.writes); });
+});
+later('reads: ERR is an error, not an empty list', function () {
+    world({ listReply: null });
+    fetchImpl = function () { return reply(200, { status: 'ERR' }); };
+    return P.io.getResult('type=command&param=getdevices').then(function () { throw new Error('should reject'); }, function (e) {
+        ok(/could not read devices/.test(e.message));
+        fetchImpl = function () { return reply(200, { status: 'OK' }); };
+        return P.io.getResult('type=command&param=getdevices');
+    }).then(function (v) { eq(v, [], 'OK without result is an empty list'); });
+});
+later('revision', function () {
+    eq(P.revisionFrom({ Revision: 18714, version: '2026.4 (build 18714)' }), 18714);
+    eq(P.revisionFrom({ version: '2026.4 (build 18714)' }), 18714);
+    eq(P.revisionFrom({ revision: '18714' }), 18714);
+    eq(P.revisionFrom({}), 0); eq(P.revisionFrom(null), 0);
+    return P.io.getRevision ? (world({}), P.io.getRevision().then(function (v) { eq(v, 18714); })) : Promise.resolve();
+});
 
 Promise.all(pending).then(function () {
     console.log('dashboard-wizard tests passed: ' + checks + ' checks');
