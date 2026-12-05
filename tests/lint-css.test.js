@@ -241,6 +241,8 @@ function splitSelectors(css) {
 }
 var compactNoComments = readCss('components.css');
 var compactDoctor = readCss('doctor.css');
+/* Drop the @supports / @container / @media openers so the first rule inside one is matched as a rule (their stray closing braces are harmless to the rule regex). */
+function unwrapAt(css) { return css.replace(/@(supports|container|media)\b[^{]*\{/g, ''); }
 var compactFiles = [['components.css', compactNoComments], ['doctor.css', compactDoctor]];
 var compactTotal = 0;
 compactFiles.forEach(function (f) {
@@ -272,7 +274,7 @@ if (!compactTotal) {
 /* Body of the first rule whose selector list contains a selector matching selRe. */
 function compactRuleBodies(selRe) {
     var bodies = [];
-    compactNoComments.replace(/([^{}]+)\{([^}]*)\}/g, function (_, prelude, body) {
+    unwrapAt(compactNoComments).replace(/([^{}]+)\{([^}]*)\}/g, function (_, prelude, body) {
         if (splitSelectors(prelude + '{').some(function (s) { return s.indexOf('.dd-dz-compact') !== -1 && selRe.test(s); })) bodies.push(body);
         return '';
     });
@@ -293,7 +295,7 @@ if (!/\.dd-dz-compact[^{]*\.dz-time\s*\{[^}]*position:\s*static/.test(compactNoC
 /* Compact rules change layout and size, not the effects of a normal tile (#301):
    transform / will-change disable the tilt and hover lift, and a transparent
    background or border:none on the card removes its surface, accent and ring. */
-compactNoComments.replace(/([^{}]+)\{([^}]*)\}/g, function (_, prelude, body) {
+unwrapAt(compactNoComments + '\n' + compactDoctor).replace(/([^{}]+)\{([^}]*)\}/g, function (_, prelude, body) {
     var sels = splitSelectors(prelude + '{').filter(function (s) { return s.indexOf('.dd-dz-compact') !== -1; });
     if (!sels.length) return '';
     var onCard = sels.some(function (s) { return /(div\.item(\.itemBlock)?|\.itemBlock)(:hover|\.dz-temp-accent\.dz-range-gradient)*$/.test(s) || /\.itemBlock:hover > div\.item$/.test(s); });
