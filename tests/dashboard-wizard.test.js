@@ -874,8 +874,8 @@ function totalRows(res) { return res.layout.widgets.reduce(function (a, w) { ret
     eq(cmf.layout.widgets.filter(function (w) { return w.type === 'dz-room'; })[0].h, 8);
     /* the preview shows headers and skips nothing else */
     var html = P.previewHtml(dflt, { esc: win.ngEsc });
-    ok(html.indexOf('dzw-mini--head') >= 0 && html.split('dzw-mini--head').length - 1 === 5);
-    ok((html.match(/class="dzw-mini[ "]/g) || []).length === dflt.layout.widgets.length, 'every widget is previewed');
+    ok(html.indexOf('dzw-pv--header') >= 0 && html.split('dzw-pv--header').length - 1 === 5);
+    ok((html.match(/class="dzw-pv /g) || []).length === dflt.layout.widgets.length, 'every widget is previewed');
 })();
 
 /* ── headerless sections keep their header when the section before them was cut by the cap ── */
@@ -1439,6 +1439,71 @@ eq(P.pruneExclude(null, ['p1']), []);
     var html = P.previewHtml(rhs, { esc: win.ngEsc });
     ok(html.indexOf('<img') < 0 && html.indexOf('onerror=alert') < 0 || html.indexOf('&lt;img') >= 0);
     ok(html.indexOf('<img') < 0, 'preview escapes names');
+})();
+
+/* ── schematic preview cards ── */
+(function () {
+    var hostile = '<img src=x onerror=alert(1)>';
+    /* familyOf: every type the generator emits, over every template, is a known family */
+    var big = [dev(1, 'Lamp', 'Light/Switch', 'Switch', 'On/Off', [2]), dev(2, 'Dimmer', 'Light/Switch', 'Switch', 'Dimmer', [2], { Level: 50, MaxDimLevel: 100, Data: 'Set Level: 50 %' }),
+        dev(3, 'Temp', 'Temp', 'LaCrosse', null, [2], { Data: '21.5 C' }), dev(4, 'Thermostat', 'Setpoint', 'SetPoint', null, [2]), dev(5, 'Power', 'P1 Smart Meter', 'Energy', null, [3]),
+        dev(6, 'Gas', 'P1 Smart Meter', 'Gas', null, [3]), dev(7, 'Solar', 'General', 'kWh', null, [3]), dev(8, 'Usage', 'Usage', 'Electric', null, [3]),
+        dev(9, 'Outside', 'Temp', 'LaCrosse', null, [4]), dev(10, 'Wind', 'Wind', 'TFA', null, [4]), dev(11, 'Rain', 'Rain', 'TFA', null, [4]), dev(12, 'Baro', 'General', 'Barometer', null, [4]),
+        dev(13, 'Kitchen temp', 'Temp', 'LaCrosse', null, [3]), dev(14, 'Meter', 'RFXMeter', 'Counter', 'Energy', [3], { SwitchTypeVal: 0 }), dev(15, 'Battery', 'General', 'Percentage', null, [3], { Data: '80 %' })];
+    var seen = {};
+    ['overview', 'lights', 'energy', 'climate', 'insights'].forEach(function (t) {
+        var r = P.generate({ plans: PLANS, devices: big, scenes: [{ idx: '1', Name: 'Movie', Type: 'Scene', PlanIDs: [2] }], registry: REG, energySettings: { idP1: 5, idGas: 6, idSolar: 7, idBatteryLevel: 15 } }, { template: t });
+        var html = P.previewHtml(r, { esc: win.ngEsc, devices: big });
+        var cards = html.match(/<div class="dzw-pv /g) || [];
+        var nonSpacer = r.layout.widgets.filter(function (w) { return r.placed.some(function (p) { return p.id === w.id; }) || (r.kinds && r.kinds[w.id] === 'header'); });
+        eq(cards.length, nonSpacer.length, t + ': one card per non-spacer widget');
+        r.layout.widgets.forEach(function (w) {
+            var f = P.familyOf(w.type, w.config, null); seen[w.type] = f;
+            ok(f !== 'generic', t + ': known family for ' + w.type);
+            if (nonSpacer.indexOf(w) >= 0) ok(html.indexOf('dzw-pv--' + f) >= 0, t + ': card of family ' + f);
+        });
+        ok(html.indexOf('<img') < 0);
+    });
+    ok(Object.keys(seen).length >= 8, 'several widget types generated: ' + Object.keys(seen).join(','));
+    Object.keys(P.FALLBACK_LIMITS).forEach(function (t) { ok(P.familyOf(t, {}, null) !== 'generic', 'fallback type ' + t); });
+    eq(P.familyOf('dz-device', { compact: true }), 'pill'); eq(P.familyOf('dz-device', {}), 'tile');
+    eq(['dz-scene', 'dz-room', 'favorites', 'text-note', 'clock', 'weather', 'forecast', 'sun-info', 'moon-phase', 'combo-thermostat', 'gauge', 'kwh-summary', 'gas-summary', 'p1-electricity', 'stat-counter', 'energy-dashboard', 'self-sufficiency', 'battery-status', 'energy-chart', 'custom-chart', 'temperature-graph', 'rain-chart', 'wind-chart', 'baro', 'domoticz-log', 'activity-log'].map(function (t) { return P.familyOf(t, {}); }),
+       ['scene', 'room', 'favorites', 'header', 'clock', 'weather', 'forecast', 'sunmoon', 'sunmoon', 'setpoint', 'gauge', 'energy-stat', 'energy-stat', 'energy-stat', 'energy-stat', 'energy-dash', 'energy-dash', 'energy-dash', 'chart', 'chart', 'chart', 'chart', 'chart', 'chart', 'log', 'log']);
+    eq(P.familyOf('nope', {}), 'generic');
+    var g = P.previewCardHtml({ id: 'a', type: 'nope', x: 0, y: 0, w: 3, h: 2, config: {} }, {}, { esc: win.ngEsc });
+    ok(g.indexOf('dzw-pv--generic') >= 0 && g.indexOf('>nope<') >= 0, 'generic card shows the type label');
+    /* categoryOf */
+    eq(P.categoryOf({ type: 'kwh-summary' }, null), 'energy'); eq(P.categoryOf({ type: 'temperature-graph' }, null), 'climate');
+    eq(P.categoryOf({ type: 'dz-scene' }, null), 'light'); eq(P.categoryOf({ type: 'dz-device', config: {} }, dev(1, 'L', 'Light/Switch', 'Switch', 'Dimmer')), 'light');
+    eq(P.categoryOf({ type: 'dz-device', config: {} }, dev(1, 'T', 'Temp', 'x')), 'climate'); eq(P.categoryOf({ type: 'dz-device', config: {} }, dev(1, 'U', 'Usage', 'Electric')), 'energy');
+    eq(P.categoryOf({ type: 'clock' }, null), 'info'); eq(P.categoryOf({ type: 'gauge', config: { title: 'Battery charge' } }, null), 'energy');
+    /* valueText */
+    eq(P.valueText(dev(1, 'x', 'Temp', 'x', null, null, { Data: '21.5 C' })), '21.5 C'); eq(P.valueText(dev(1, 'x', 'Light/Switch', 'x', null, null, { Status: 'On' })), 'On');
+    eq(P.valueText(null), ''); eq(P.valueText(dev(1, 'x', 'T', 'x', null, null, { Data: 'a & b' })), 'a &amp; b');
+    var hv = P.valueText(dev(1, 'x', 'T', 'x', null, null, { Data: hostile + '5 W' }));
+    ok(hv.indexOf('<') < 0 && hv.indexOf('>') < 0, 'value has no markup: ' + hv);
+    ok(P.valueText(dev(1, 'x', 'T', 'x', null, null, { Data: new Array(80).join('z') })).length <= 30, 'value is short');
+    /* fractionOf clamps */
+    eq(P.fractionOf({ Level: 50, MaxDimLevel: 100 }), 0.5); eq(P.fractionOf({ Level: 500, MaxDimLevel: 100 }), 1); eq(P.fractionOf({ Data: '150 %' }), 1);
+    eq(P.fractionOf({ Data: '-5 %' }), 0); eq(P.fractionOf({ Data: '37,5 %' }), 0.375); eq(P.fractionOf({ Data: '1.2 kW' }), null); eq(P.fractionOf(null), null);
+    /* ariaLabel */
+    eq(P.ariaLabel('Dimmer', 'Lamp', 3, 2), 'Dimmer, Lamp, 3 by 2'); eq(P.ariaLabel('Gauge', '', 2, 3), 'Gauge, 2 by 3');
+    /* hostile names and values in the card */
+    var d = { idx: '7', Name: hostile, Type: 'Temp', SubType: 'x', Data: hostile };
+    var card = P.previewCardHtml({ id: 'w', type: 'dz-device', x: 0, y: 0, w: 4, h: 3, config: { deviceIdx: '7' } }, { '7': d }, { esc: win.ngEsc, name: hostile });
+    ok(card.indexOf('<img') < 0 && card.indexOf('&lt;img') >= 0, 'card escapes name and value');
+    var card2 = P.previewCardHtml({ id: 'w', type: 'dz-device', x: 0, y: 0, w: 4, h: 3, config: { idx: '7' } }, function (i) { return i === '7' ? d : null; }, { esc: win.ngEsc });
+    ok(card2.indexOf('<img') < 0, 'idx key and a lookup function work');
+    ok(card.indexOf('aria-label="') >= 0 && card.indexOf('dzw-pv--c-climate') >= 0);
+    /* guessed badge and legend */
+    ok(P.previewCardHtml({ id: 'w', type: 'gauge', w: 2, h: 3, config: {} }, {}, { esc: win.ngEsc, guessed: true }).indexOf('Guessed') >= 0);
+    ok(P.previewCardHtml({ id: 'w', type: 'gauge', w: 2, h: 3, config: {} }, {}, { esc: win.ngEsc }).indexOf('Guessed') < 0);
+    var lg = P.previewLegendHtml({ esc: win.ngEsc });
+    ok(/Energy/.test(lg) && /Climate/.test(lg) && /Lights/.test(lg) && /Info/.test(lg) && lg.indexOf('Schematic preview, shapes are illustrative.') >= 0);
+    /* the energy template marks guessed roles */
+    var rg = P.generate({ plans: PLANS, devices: [dev(5, 'Power', 'P1 Smart Meter', 'Energy', null, [3])], scenes: [], registry: REG }, { template: 'energy' });
+    ok(rg.placed.some(function (p) { return p.guessed === true; }), 'guessed roles flagged');
+    ok(P.previewHtml(rg, { esc: win.ngEsc, devices: [] }).indexOf('Guessed') >= 0);
 })();
 
 console.log('dashboard-wizard tests passed: ' + checks + ' checks');

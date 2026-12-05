@@ -841,7 +841,7 @@
             var base = r ? itemOf[r.idx] : null;
             var it = { kind: base ? 'device' : 'synthetic', idx: base ? base.idx : '', name: base ? base.name : (extra && extra.name) || widget,
                        dev: base ? base.dev : null, plans: [], fav: base ? base.fav : false, widget: widget, role: role,
-                       compact: false, wide: false, config: config, rank: rank++, section: 'energy' };
+                       compact: false, wide: false, config: config, rank: rank++, section: 'energy', guessed: !!(r && r.source === 'guessed') };
             it.limits = limitsFor(widget, false, registry);
             return it;
         }
@@ -1126,7 +1126,7 @@
             widgets.push({ id: id, type: it.widget, x: x, y: y, w: w, h: h, config: cfg });
             bandTag[id] = band;
             placed.push({ id: id, type: it.widget, idx: it.idx, name: it.name, role: it.role,
-                          kind: it.kind, section: sec, compact: !!it.compact });
+                          kind: it.kind, section: sec, compact: !!it.compact, guessed: !!it.guessed });
         }
         function note(secKey, text) {
             var L = limitsFor('text-note', false, registry);
@@ -1366,10 +1366,211 @@
         kwh: 'fa-plug', text: 'fa-font', solar: 'fa-sun', water: 'fa-droplet', battery: 'fa-battery-half', ev: 'fa-charging-station',
         heatpump: 'fa-fan', chart: 'fa-chart-column', cop: 'fa-gauge', trigger: 'fa-toggle-on', room: 'fa-door-open', dash: 'fa-bolt', clock: 'fa-clock' };
 
-    /* h.esc escapes, h.icon(placedEntry) returns a Font Awesome class string */
+    /* ── schematic preview ─────────────────────────────────────────── */
+
+    var FAMILY = {
+        'dz-device': 'tile', 'dz-scene': 'scene', 'dz-room': 'room', 'favorites': 'favorites', 'text-note': 'header',
+        'clock': 'clock', 'weather': 'weather', 'energy-weather': 'weather', 'forecast': 'forecast', 'weather-forecast': 'forecast',
+        'sun-info': 'sunmoon', 'moon-phase': 'sunmoon', 'setpoint': 'setpoint', 'combo-thermostat': 'setpoint', 'gauge': 'gauge',
+        'kwh-summary': 'energy-stat', 'gas-summary': 'energy-stat', 'p1-electricity': 'energy-stat', 'stat-counter': 'energy-stat',
+        'energy-dashboard': 'energy-dash', 'self-sufficiency': 'energy-dash', 'battery-status': 'energy-dash',
+        'energy-chart': 'chart', 'custom-chart': 'chart', 'temperature-graph': 'chart', 'rain-chart': 'chart', 'wind-chart': 'chart', 'baro': 'chart',
+        'domoticz-log': 'log', 'activity-log': 'log', 'text-sensor': 'tile'
+    };
+    var TYPE_LABEL = { 'dz-scene': 'Scene', 'dz-room': 'Room', 'favorites': 'Favorites', 'text-note': 'Section', 'clock': 'Clock',
+        'weather': 'Weather', 'energy-weather': 'Energy weather', 'forecast': 'Forecast', 'weather-forecast': 'Forecast',
+        'sun-info': 'Sun', 'moon-phase': 'Moon', 'setpoint': 'Setpoint', 'combo-thermostat': 'Thermostat', 'gauge': 'Gauge',
+        'kwh-summary': 'Energy', 'gas-summary': 'Gas', 'p1-electricity': 'Electricity', 'stat-counter': 'Counter',
+        'energy-dashboard': 'Energy dashboard', 'self-sufficiency': 'Self-sufficiency', 'battery-status': 'Battery',
+        'energy-chart': 'Energy chart', 'custom-chart': 'Chart', 'temperature-graph': 'Temperature graph', 'rain-chart': 'Rain chart',
+        'wind-chart': 'Wind chart', 'baro': 'Barometer', 'domoticz-log': 'Log', 'activity-log': 'Activity', 'text-sensor': 'Text' };
+    var CATEGORY = {
+        energy: { name: 'Energy', icon: 'fa-bolt' }, climate: { name: 'Climate', icon: 'fa-temperature-half' },
+        light: { name: 'Lights and scenes', icon: 'fa-lightbulb' }, info: { name: 'Info', icon: 'fa-circle-info' }
+    };
+    var CAT_ORDER = ['energy', 'climate', 'light', 'info'];
+
+    /* widget type to preview family; unknown types are 'generic' */
+    function familyOf(widgetType, config, device) {
+        var t = String(widgetType == null ? '' : widgetType);
+        if (t === 'dz-device') return config && config.compact ? 'pill' : 'tile';
+        return Object.prototype.hasOwnProperty.call(FAMILY, t) ? FAMILY[t] : 'generic';
+    }
+    function devType(d) { return d ? String(d.Type || '') : ''; }
+    function categoryOf(widget, device) {
+        var t = String((widget && (widget.type || widget.widget)) || ''), cfg = (widget && widget.config) || {}, ty = devType(device);
+        var title = String(cfg.title || cfg.label || '');
+        if (/^(kwh-summary|gas-summary|p1-electricity|energy-dashboard|self-sufficiency|battery-status|energy-chart)$/.test(t)) return 'energy';
+        if (/^(temperature-graph|rain-chart|wind-chart|baro|weather|energy-weather|forecast|weather-forecast|sun-info|moon-phase|setpoint|combo-thermostat)$/.test(t)) return 'climate';
+        if (t === 'dz-scene') return 'light';
+        if (t === 'gauge') return /batt|cop|power|energy|kwh|solar|grid/i.test(title) ? 'energy' : (/temp/i.test(title) || /Temp|Thermostat/.test(ty) ? 'climate' : 'info');
+        if (t === 'custom-chart') return /temp|rain|wind|humid|baro/i.test(title) ? 'climate' : (/energy|power|kwh/i.test(title) ? 'energy' : 'info');
+        if (t === 'dz-device' || t === 'stat-counter' || t === 'text-sensor') {
+            if (/Temp|Humidity|Baro|Wind|Rain|Thermostat|Setpoint|UV/.test(ty) || (device && /Temp/.test(String(device.SubType || '')))) return 'climate';
+            if (/Energy|Usage|P1|Meter|Current|RFXMeter/.test(ty) || (ty === 'General' && /kWh|Counter|Managed/.test(String(device.SubType || '')))) return 'energy';
+            if (/Light|Switch|Color|Blind|Group|Scene/.test(ty) || (device && device.SwitchType)) return 'light';
+        }
+        return 'info';
+    }
+    /* short cleaned value of a device, HTML-escaped (safe to place in markup) */
+    function valueText(device) {
+        if (!device || typeof device !== 'object') return '';
+        var raw = device.Data != null && device.Data !== '' ? device.Data : (device.Status != null ? device.Status : '');
+        var s = String(raw).replace(/<[^>]*>/g, ' ').replace(/[<>]/g, ' ').replace(/\s+/g, ' ').trim();
+        if (s.length > 24) s = s.slice(0, 23) + '…';
+        return esc(s);
+    }
+    /* fill level 0..1 from Level/MaxDimLevel or a percentage in the data; null when there is none */
+    function fractionOf(device) {
+        if (!device || typeof device !== 'object') return null;
+        var f = null, m, lv = parseFloat(device.Level), mx = parseFloat(device.MaxDimLevel);
+        if (isFinite(lv) && isFinite(mx) && mx > 0) f = lv / mx;
+        else if ((m = /(-?\d+(?:[.,]\d+)?)\s*%/.exec(String(device.Data == null ? '' : device.Data)))) f = parseFloat(m[1].replace(',', '.')) / 100;
+        else if (isFinite(parseFloat(device.Percentage))) f = parseFloat(device.Percentage) / 100;
+        else if (isFinite(parseFloat(device.BatteryLevel)) && parseFloat(device.BatteryLevel) <= 100) f = parseFloat(device.BatteryLevel) / 100;
+        if (f == null || !isFinite(f)) return null;
+        return Math.max(0, Math.min(1, f));
+    }
+    function ariaLabel(typeLabel, name, w, h) {
+        return [typeLabel, name, (w | 0) + ' by ' + (h | 0)].filter(function (x) { return x !== '' && x != null; }).join(', ');
+    }
+    function plainText(s) { return String(s == null ? '' : s).replace(/<[^>]*>/g, ' ').replace(/[<>]/g, ' ').replace(/\s+/g, ' ').trim(); }
+
+    function chartKind(type, cfg) {
+        var ct = String((cfg && cfg.chartType) || '');
+        if (type === 'rain-chart') return 'bars';
+        if (type === 'energy-chart') return 'bars';
+        if (type === 'wind-chart' && ct === 'direction') return 'compass';
+        return 'line';
+    }
+    var SVG_OPEN = '<svg class="dzw-pv-svg" viewBox="0 0 48 24" preserveAspectRatio="none" aria-hidden="true" focusable="false">';
+    function svgBars() {
+        var hs = [8, 14, 10, 18, 12, 20, 15, 9], o = SVG_OPEN;
+        hs.forEach(function (v, i) { o += '<rect x="' + (i * 6 + 1) + '" y="' + (24 - v) + '" width="4" height="' + v + '" fill="currentColor"/>'; });
+        return o + '</svg>';
+    }
+    function svgLine(pts) {
+        return SVG_OPEN + '<polyline points="' + (pts || '1,18 8,12 15,15 22,6 29,10 36,4 47,9') + '" fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>';
+    }
+    function svgArc(f) {
+        var a = Math.PI * (1 - f), x = 24 + 18 * Math.cos(a), y = 22 - 18 * Math.sin(a);
+        return '<svg class="dzw-pv-svg dzw-pv-svg--arc" viewBox="0 0 48 26" aria-hidden="true" focusable="false">' +
+               '<path d="M6 22 A18 18 0 0 1 42 22" fill="none" stroke="currentColor" stroke-opacity="0.25" stroke-width="4"/>' +
+               '<path d="M6 22 A18 18 0 0 1 ' + x.toFixed(1) + ' ' + y.toFixed(1) + '" fill="none" stroke="currentColor" stroke-width="4"/></svg>';
+    }
+    function svgCompass() {
+        return '<svg class="dzw-pv-svg dzw-pv-svg--sq" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2"/>' +
+               '<polygon points="12,4 15,13 12,11.5 9,13" fill="currentColor"/></svg>';
+    }
+    function svgBattery(f) {
+        return '<svg class="dzw-pv-svg dzw-pv-svg--bat" viewBox="0 0 48 24" aria-hidden="true" focusable="false"><rect x="1" y="3" width="42" height="18" rx="3" fill="none" stroke="currentColor" stroke-width="2"/>' +
+               '<rect x="44" y="9" width="3" height="6" fill="currentColor"/><rect x="4" y="6" width="' + (36 * f).toFixed(1) + '" height="12" fill="currentColor"/></svg>';
+    }
+    function barHtml(f) { return '<span class="dzw-pv-bar"><span style="width:' + Math.round(f * 100) + '%"></span></span>'; }
+    function lines(n) {
+        var o = '<span class="dzw-pv-lines" aria-hidden="true">', i, ws = [90, 70, 82, 60];
+        for (i = 0; i < n; i++) o += '<span style="width:' + ws[i % 4] + '%"></span>';
+        return o + '</span>';
+    }
+    function glyph(c) { return '<i class="fa-solid ' + c + '" aria-hidden="true"></i>'; }
+
+    function lookup(deviceById, idx) {
+        if (idx == null || idx === '' || !deviceById) return null;
+        var d = typeof deviceById === 'function' ? deviceById(String(idx)) : deviceById[String(idx)];
+        return d || null;
+    }
+    function deviceOf(widget, deviceById) {
+        var c = (widget && widget.config) || {};
+        return lookup(deviceById, c.deviceIdx != null && c.deviceIdx !== '' ? c.deviceIdx : c.idx);
+    }
+    function tileLabel(widget, dev) {
+        var sw = dev ? String(dev.SwitchType || '') : '';
+        if (/Dimmer/i.test(sw)) return 'Dimmer';
+        if (/Selector/i.test(sw)) return 'Selector';
+        if (/Blinds/i.test(sw)) return 'Blinds';
+        if (/Motion|Contact|Door|Smoke|Push/i.test(sw)) return sw;
+        if (sw) return 'Switch';
+        return dev ? 'Sensor' : 'Device';
+    }
+    function typeLabelOf(widget, dev, family) {
+        var t = widget.type, cfg = widget.config || {};
+        if (family === 'tile' || family === 'pill') return t === 'text-sensor' ? 'Text' : tileLabel(widget, dev);
+        var base = TYPE_LABEL[t] || plainText(t) || 'Widget';
+        if (t === 'energy-chart' || t === 'temperature-graph' || t === 'rain-chart' || t === 'wind-chart') {
+            var ct = String(cfg.chartType || '');
+            if (t === 'wind-chart' && ct === 'direction') return 'Wind direction';
+            if (ct) return base + ' · ' + plainText(ENERGY_TYPE_LABEL[ct] || ct.replace(/[_-]+/g, ' '));
+        }
+        return base;
+    }
+    function controlHint(dev) {
+        var sw = dev ? String(dev.SwitchType || '') : '';
+        if (/Dimmer/i.test(sw)) return '<span class="dzw-pv-slider" aria-hidden="true"><span></span></span>';
+        if (/Selector/i.test(sw)) return '<span class="dzw-pv-seg" aria-hidden="true"><span></span><span></span><span></span></span>';
+        if (/Blinds/i.test(sw)) return '<span class="dzw-pv-ctl" aria-hidden="true">' + glyph('fa-chevron-up') + glyph('fa-stop') + glyph('fa-chevron-down') + '</span>';
+        if (sw && !/Motion|Contact|Door|Smoke/i.test(sw)) return '<span class="dzw-pv-toggle" aria-hidden="true"><span></span></span>';
+        return '';
+    }
+
+    /* One schematic card. opts: { esc, icon (class string), pos (style string), label (header text), name, guessed } */
+    function previewCardHtml(widget, deviceById, opts) {
+        opts = opts || {};
+        var E = opts.esc || esc, cfg = widget.config || {}, dev = deviceOf(widget, deviceById);
+        var fam = familyOf(widget.type, cfg, dev), cat = categoryOf(widget, dev), ty = widget.type;
+        var tl = typeLabelOf(widget, dev, fam);
+        var name = String(opts.name != null ? opts.name : (dev && dev.Name) || cfg.title || cfg.label || (fam === 'header' ? opts.label : '') || '');
+        var val = fam === 'header' ? '' : valueText(dev);
+        var f = fractionOf(dev);
+        var icon = opts.icon || ('fa-solid ' + (opts.roleIcon || CATEGORY[cat].icon));
+        var sub = '', big = '';
+        switch (fam) {
+        case 'tile': sub = controlHint(dev); break;
+        case 'pill': break;
+        case 'scene': sub = '<span class="dzw-pv-play" aria-hidden="true">' + glyph('fa-play') + '</span>'; break;
+        case 'room': sub = lines(4); break;
+        case 'favorites': sub = lines(3); break;
+        case 'clock': big = '<span class="dzw-pv-big">12:34</span>'; break;
+        case 'weather': sub = '<span class="dzw-pv-ctl" aria-hidden="true">' + glyph('fa-cloud-sun') + glyph('fa-droplet') + '</span>'; break;
+        case 'forecast': sub = '<span class="dzw-pv-days" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></span>'; break;
+        case 'sunmoon': sub = '<span class="dzw-pv-ctl" aria-hidden="true">' + glyph(ty === 'moon-phase' ? 'fa-moon' : 'fa-sun') + '</span>'; break;
+        case 'setpoint': big = '<span class="dzw-pv-big">' + (val || '21.0') + '</span>'; sub = '<span class="dzw-pv-ctl" aria-hidden="true">' + glyph('fa-minus') + glyph('fa-plus') + '</span>'; break;
+        case 'gauge': sub = svgArc(f == null ? 0.6 : f); break;
+        case 'energy-stat': sub = svgLine('1,16 8,14 15,17 22,9 29,12 36,6 47,8'); break;
+        case 'energy-dash': sub = ty === 'self-sufficiency' ? barHtml(f == null ? 0.65 : f) : svgBattery(f == null ? 0.7 : f); if (ty === 'energy-dashboard') sub = svgBars(); break;
+        case 'chart': { var ck = chartKind(ty, cfg); sub = ck === 'bars' ? svgBars() : (ck === 'compass' ? svgCompass() : svgLine()); break; }
+        case 'log': sub = lines(4); break;
+        case 'header': break;
+        default: break;
+        }
+        var cls = 'dzw-pv dzw-pv--' + fam + ' dzw-pv--c-' + cat + (opts.narrow ? ' dzw-pv--narrow' : '');
+        var al = ariaLabel(tl, name, widget.w, widget.h);
+        var badge = opts.guessed ? '<span class="dzw-pv-badge">Guessed</span>' : '';
+        var catIcon = '<i class="fa-solid ' + CATEGORY[cat].icon + '" aria-hidden="true"></i>';
+        var body = fam === 'header'
+            ? '<span class="dzw-pv-name dzw-pv-name--head">' + E(name) + '</span><span class="dzw-pv-rule" aria-hidden="true"></span>'
+            : '<span class="dzw-pv-type">' + catIcon + ' ' + E(tl) + badge + '</span>' +
+              '<span class="dzw-pv-row"><i class="dzw-pv-ico ' + E(icon) + '" aria-hidden="true"></i>' +
+              (name ? '<span class="dzw-pv-name">' + E(name) + '</span>' : (fam === 'generic' ? '<span class="dzw-pv-name">' + E(tl) + '</span>' : '')) +
+              (val ? '<span class="dzw-pv-val">' + val + '</span>' : '') + '</span>' +
+              (big ? '<span class="dzw-pv-bigwrap">' + big + '</span>' : '') +
+              (sub ? '<span class="dzw-pv-sub">' + sub + '</span>' : '');
+        return '<div class="' + cls + '" style="' + (opts.pos || '') + '" role="group" aria-label="' + E(al) + '" title="' + E(al) + '" data-family="' + fam + '" data-cat="' + cat + '">' +
+               '<span class="dzw-pv-in">' + body + '</span></div>';
+    }
+
+    /* The legend above the preview grid (the four category glyphs and names) */
+    function previewLegendHtml(h) {
+        var E = (h && h.esc) || esc;
+        return '<div class="dzw-pvl" role="list">' + CAT_ORDER.map(function (c) {
+            return '<span class="dzw-pvl-item dzw-pv--c-' + c + '" role="listitem"><i class="fa-solid ' + CATEGORY[c].icon + '" aria-hidden="true"></i> ' + E(CATEGORY[c].name) + '</span>';
+        }).join('') + '</div><p class="dzw-hint dzw-pvl-note">Schematic preview, shapes are illustrative.</p>';
+    }
+
+    /* h.esc escapes, h.icon(placedEntry) returns a Font Awesome class string, h.devices lists the devices (for names, values, levels) */
     function previewHtml(res, h) {
         h = h || {};
-        var E = h.esc || esc;
+        var map = {};
+        (h.devices || []).forEach(function (d) { if (d && d.idx != null) map[String(d.idx)] = d; });
         var meta = {};
         res.placed.forEach(function (p) { meta[p.id] = p; });
         return res.layout.widgets.map(function (w) {
@@ -1377,14 +1578,10 @@
             var p = meta[w.id];
             if (!p) {
                 if (!res.kinds || res.kinds[w.id] !== 'header') return '';
-                return '<div class="dzw-mini dzw-mini--head" style="' + pos + '"><span class="dzw-mini-name">' +
-                       E(res.labels[w.id] || '') + '</span></div>';
+                return previewCardHtml(w, map, { esc: h.esc, pos: pos, label: res.labels[w.id] || '', name: res.labels[w.id] || '' });
             }
-            var icon = (h.icon && h.icon(p)) || ('fa-solid ' + (ROLE_ICON[p.role] || 'fa-cube'));
-            return '<div class="dzw-mini' + (w.w < 4 ? ' dzw-mini--narrow' : '') + '" style="' + pos + '" title="' +
-                   E(p.name + ' (' + p.type + ')') + '"><i class="' + E(icon) + '" aria-hidden="true"></i>' +
-                   '<span class="dzw-mini-name">' + E(p.name) + '</span>' +
-                   '<span class="dzw-mini-type">' + E(p.type) + '</span></div>';
+            var ic = (h.icon && h.icon(p)) || ('fa-solid ' + (ROLE_ICON[p.role] || CATEGORY[categoryOf(w, deviceOf(w, map))].icon));
+            return previewCardHtml(w, map, { esc: h.esc, pos: pos, icon: ic, name: p.name, guessed: !!p.guessed });
         }).join('');
     }
 
@@ -1521,7 +1718,7 @@
         MESSAGES: MESSAGES, resolveEnergyRoles: resolveEnergyRoles, energyRoles: energyRoles, isUnsetId: isUnsetId,
         classify: classify, generate: generate, summarize: summarize, limitsFor: limitsFor, scaleW: scaleW,
         uniqueName: uniqueName, defaultName: defaultName, headerText: headerText, makeId: makeId, fnv1a: fnv1a,
-        buildExport: buildExport, previewHtml: previewHtml, saveFlow: saveFlow, classifyError: classifyError,
+        buildExport: buildExport, previewHtml: previewHtml, previewCardHtml: previewCardHtml, previewLegendHtml: previewLegendHtml, familyOf: familyOf, categoryOf: categoryOf, valueText: valueText, fractionOf: fractionOf, ariaLabel: ariaLabel, saveFlow: saveFlow, classifyError: classifyError,
         guessKwhToken: guessKwhToken, energyKwhToken: energyKwhToken, DD_FILTER: DD_FILTER, energyLoadState: energyLoadState, pruneExclude: pruneExclude, energyRolesMarkup: energyRolesMarkup, failureText: failureText, revisionFrom: revisionFrom, mayClose: mayClose,
         reasonOf: reasonOf,
         PERIOD_MAP: PERIOD_MAP, PERIODS: PERIODS, DEFAULT_PERIOD: DEFAULT_PERIOD, TEMPLATES: TEMPLATES, energyKit: energyKit, buildInsights: buildInsights,
@@ -1791,7 +1988,7 @@
             (ir.length ? ', ' + ir.length + ' shown inside room widgets' : '') +
             (sk.length ? ', ' + sk.length + ' not placed' : '') + '. This is a scaled preview.</p>';
         if (!n) return h + '<p class="dzw-note">' + escUi(P.emptyText(S.goal)) + '</p>';
-        h += '<div class="dzw-preview" role="group" aria-label="Dashboard preview">' + P.previewHtml(r, { esc: escUi, icon: iconFor }) + '</div>';
+        h += P.previewLegendHtml({ esc: escUi }) + '<div class="dzw-preview-wrap"><div class="dzw-preview" role="group" aria-label="Dashboard preview">' + P.previewHtml(r, { esc: escUi, icon: iconFor, devices: S.data ? S.data.devices : [] }) + '</div></div>';
         function list(title, items, note) {
             return '<details class="dzw-skipped"><summary>' + title + ' (' + items.length + ')</summary><ul>' + items.slice(0, 60).map(function (s) {
                 return '<li><span>' + escUi(s.name) + '</span> <span class="dzw-hint">' + escUi(note(s)) + '</span></li>';
