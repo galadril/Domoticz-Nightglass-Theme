@@ -286,7 +286,8 @@
     var ALERT_COLORS = ['#8a8a8a','#4caf7d', '#f0a832', '#ff7043', '#e05555'];
 
     /* -- Wind direction rotation map ------------------------------ */
-    /* fa-arrow-up points North at 0°. Rotate clockwise for each dir. */
+    /* Compass abbreviation to bearing in degrees (clockwise from North);
+       windGlyphTransform turns a bearing into the fa-wind transform. */
     var WIND_ROTATION = {
         'N': 0, 'NNE': 22, 'NE': 45, 'ENE': 67,
         'E': 90, 'ESE': 112, 'SE': 135, 'SSE': 157,
@@ -2238,6 +2239,7 @@
     }
     window._dzWindPure = { windGlyphTransform: windGlyphTransform,
                            windRotationFromStr: windRotationFromStr,
+                           windTransformForIcon: windTransformForIcon,
                            resolveIcon: resolveIcon };
 
     function nativeWindRotation(device) {

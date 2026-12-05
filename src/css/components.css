@@ -463,7 +463,7 @@
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
-    justify-content: center;
+    justify-content: flex-start;
 }
 
 /* Compact Device widget (Domoticz .dd-dz-compact) (#301): the card is painted
@@ -479,8 +479,9 @@
     min-height: 0 !important;
     height: auto !important;
     box-sizing: border-box !important;
-    /* Same inset as a normal card (12px 14px). */
-    padding: var(--dz-sp-3) var(--dz-sp-4) !important;
+    /* Smaller than a normal card's inset: 8px 12px (a w2 h2 cell is only about
+       83px; the short-cell block below tightens it further). */
+    padding: var(--dz-sp-2) var(--dz-sp-3) !important;
     flex: 1 1 auto;
     display: flex;
     flex-direction: column;
@@ -524,6 +525,7 @@
     flex-direction: column;
     box-sizing: border-box;
     height: 100%;
+    width: 100%;
     min-width: 0;
 }
 
@@ -582,6 +584,7 @@
     position: static !important;
     max-width: 100% !important;
     min-height: 0 !important;
+    margin-bottom: var(--dz-sp-1) !important; /* cards.css 6b has 6px */
 }
 
 /* Value */
@@ -730,6 +733,38 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+}
+
+/* Short cells (w2 h2, about 83px: 75px card after the 4+4 wrapper inset).
+   The wrapper is a size container (components.css above: height 100%), so
+   the tile tightens only when its own cell is short; h3 and taller keep the
+   normal tile sizes. Budget for 75px: padding 4+4, chip 16.8 (12px x 1.4,
+   no vertical padding), icon row 32, footer 15.6 (12px x 1.3) = 64.4px, so
+   the footer fits with 2.6px to spare. Not verified in a browser. */
+@supports (container-type: size) {
+    .dd-dz-compact .dd-dz-inner { container-type: size; }
+    @container (max-height: 100px) {
+        .dd-dz-compact .dd-dz-inner div.item.itemBlock,
+        .dd-dz-compact .dd-dz-inner .itemBlock > div.item {
+            padding: var(--dz-sp-1) var(--dz-sp-3) !important;
+        }
+        .dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td:first-child {
+            margin-bottom: 0 !important;
+            padding-top: 0 !important;
+            padding-bottom: 0 !important;
+            line-height: 1.4 !important;
+        }
+        .dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td:is(#img, #img1, #img2, #img3) {
+            width: calc(32px * var(--ng-icon-scale, 1)) !important;
+            height: calc(32px * var(--ng-icon-scale, 1)) !important;
+        }
+        .dd-dz-compact .dd-dz-inner .dz-card-footer {
+            margin-top: 0 !important;
+        }
+        .dd-dz-compact .dd-dz-inner .dz-card-footer .dz-time {
+            line-height: 1.3;
+        }
+    }
 }
 
 /* Edit mode: solid ring instead of dashed outline */

@@ -298,7 +298,10 @@ compactNoComments.replace(/([^{}]+)\{([^}]*)\}/g, function (_, prelude, body) {
     if (!sels.length) return '';
     var onCard = sels.some(function (s) { return /(div\.item(\.itemBlock)?|\.itemBlock)(:hover|\.dz-temp-accent\.dz-range-gradient)*$/.test(s) || /\.itemBlock:hover > div\.item$/.test(s); });
     if (/(^|[;\s])(transform|will-change)\s*:[^;]*!important/.test(body) ||
-        (onCard && /(^|[;\s])(border|background)\s*:\s*(none|transparent)/.test(body))) {
+        (onCard && /(^|[;\s])(border|background)\s*:\s*(none|transparent)/.test(body)) ||
+        (onCard && /(^|[;\s])background-color\s*:\s*transparent/.test(body)) ||
+        /(^|[;\s])animation(-name)?\s*:\s*none/.test(body) ||
+        (sels.some(function (s) { return /::after$/.test(s); }) && /(^|[;\s])display\s*:\s*none/.test(body))) {
         fail('components.css: a .dd-dz-compact rule disables a normal-tile effect (transform / will-change / transparent card): ' + sels[0].slice(0, 90) + ' (#301)');
     }
     return '';

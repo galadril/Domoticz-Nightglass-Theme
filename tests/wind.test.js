@@ -45,4 +45,16 @@ assert.strictEqual(ese.dir, 'ESE');
 assert.strictEqual(f(112), 'rotate(22deg) scaleX(-1)');
 assert.strictEqual(f(112.5), 'rotate(22.5deg) scaleX(-1)');
 assert.strictEqual(fromStr('XYZ'), null);
+/* windTransformForIcon: the device's own bearing wins over the letters; O follows the UI language */
+var wi = win._dzWindPure.windTransformForIcon;
+assert.ok(wi, 'windTransformForIcon exposed');
+win.angular = { element: function () { return { scope: function () { return { device: { Type: 'Wind', Direction: '90' } }; } }; } };
+assert.strictEqual(wi({}, 'W'), f(90), 'device bearing beats letters');
+win.angular = undefined;
+assert.strictEqual(wi({}, 'E'), f(90), 'no device: letters');
+assert.strictEqual(wi({}, 'O'), f(90), 'en: O = East');
+win.navigator.language = 'fr-FR';
+assert.strictEqual(wi({}, 'O'), f(270), 'fr: O = West');
+assert.strictEqual(wi({}, 'NO'), f(315), 'fr: NO = NW');
+win.navigator.language = 'en-US';
 console.log('wind tests passed');

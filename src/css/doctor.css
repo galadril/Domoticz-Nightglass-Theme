@@ -920,6 +920,31 @@ body table[id^="itemtable"] tr .ui-slider .ui-slider-handle:focus-visible,
     }
 }
 
+/* Short compact cell (w2 h2): the icon cell is 32px visually (see the
+   container block in components.css) so the footer fits; the 44px touch target
+   comes from an invisible ::before that overflows the cell (overflow: visible,
+   the ::after hold-fill keeps its own box). Not browser-verified. */
+@media (pointer: coarse) {
+    @supports (container-type: size) {
+        @container (max-height: 100px) {
+            .dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td:is(#img, #img1, #img2, #img3),
+            html.ng-touch-compact .dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td:is(#img, #img1, #img2, #img3) {
+                width: calc(32px * var(--ng-icon-scale, 1)) !important;
+                height: calc(32px * var(--ng-icon-scale, 1)) !important;
+                overflow: visible !important;
+            }
+            .dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td:is(#img, #img1, #img2, #img3)::before {
+                content: "";
+                position: absolute;
+                top: -6px;
+                right: -6px;
+                bottom: -6px;
+                left: -6px;
+            }
+        }
+    }
+}
+
 /* Dashboard wizard: controls are 44px on a coarse pointer, mouse-sized in the Compact touch size. */
 @media (pointer: coarse) {
     .dzw-btn, .dzw-chip, .dzw-stop, .dzw-x, .dzw-input, .dzw-goal, .dd-toolbar .dzw-wand-btn { min-width: 44px; min-height: 44px; }
