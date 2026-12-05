@@ -99,10 +99,10 @@ var FIXTURES = {
 /* the owner-like energy fixture (shared by the energy tests and Insights); ESettings are passed separately */
 function ownerDevices() {
     return [
-        dev(1417, 'Power', 'P1 Smart Meter', 'Energy', null, [0]),
-        dev(1434, 'Gas', 'P1 Smart Meter', 'Gas', null, [0], { SwitchTypeVal: 1 }),
-        dev(1661, 'Solar - AC Power + YieldTotal', 'General', 'kWh', null, [0], { SwitchTypeVal: 4 }),
-        dev(1536, 'Watermeter - Total usage', 'RFXMeter', 'RFXMeter counter', null, [0], { SwitchTypeVal: 2 }),
+        dev(1417, 'Power', 'P1 Smart Meter', 'Energy', 'Energy', [0], { SwitchTypeVal: 0 }),
+        dev(1434, 'Gas', 'P1 Smart Meter', 'Gas', 'Gas', [0], { SwitchTypeVal: 1 }),
+        dev(1661, 'Solar - AC Power + YieldTotal', 'General', 'kWh', 'Energy', [0], { SwitchTypeVal: 4 }),
+        dev(1536, 'Watermeter - Total usage', 'RFXMeter', 'RFXMeter counter', 'Water', [0], { SwitchTypeVal: 2 }),
         dev(1535, 'Watermeter - Current usage', 'General', 'Waterflow', null, [0]),
         dev(1452, 'Buiten', 'Temp + Humidity + Baro', 'THB1', null, [4], { Barometer: 1013 }),
         dev(2170, 'Battery State of Charge', 'General', 'Percentage', null, [0]),
@@ -335,10 +335,10 @@ eq(P.generate({ plans: [], devices: [], scenes: [], registry: REG }, {}).layout.
         idExtra1: 2174, Extra1Icon: 'car', idExtra2: 1685, Extra2Icon: 'heater', idExtra3: -1, idTextSensor: 1672, idAirco: [] };
     function owner() {
         return [
-            dev(1417, 'Power', 'P1 Smart Meter', 'Energy', null, [0]),
-            dev(1434, 'Gas', 'P1 Smart Meter', 'Gas', null, [0], { SwitchTypeVal: 1 }),
-            dev(1661, 'Solar - AC Power + YieldTotal', 'General', 'kWh', null, [0], { SwitchTypeVal: 4 }),
-            dev(1536, 'Watermeter - Total usage', 'RFXMeter', 'RFXMeter counter', null, [0], { SwitchTypeVal: 2 }),
+            dev(1417, 'Power', 'P1 Smart Meter', 'Energy', 'Energy', [0], { SwitchTypeVal: 0 }),
+            dev(1434, 'Gas', 'P1 Smart Meter', 'Gas', 'Gas', [0], { SwitchTypeVal: 1 }),
+            dev(1661, 'Solar - AC Power + YieldTotal', 'General', 'kWh', 'Energy', [0], { SwitchTypeVal: 4 }),
+            dev(1536, 'Watermeter - Total usage', 'RFXMeter', 'RFXMeter counter', 'Water', [0], { SwitchTypeVal: 2 }),
             dev(1535, 'Watermeter - Current usage', 'General', 'Waterflow', null, [0]),
             dev(1452, 'Buiten', 'Temp + Humidity + Baro', 'THB1', null, [0]),
             dev(2170, 'Battery State of Charge', 'General', 'Percentage', null, [0]),
@@ -1251,7 +1251,7 @@ eq(P.pruneExclude(null, ['p1']), []);
                     var n = 0; while (w.config['device' + (n + 1)] != null) { n++; ok(F.temp(devOf(fx, w.config['device' + n])), label + ' overlay device is a temp'); eq(w.config['metric' + n], 'te'); }
                     ok(n >= 2 && n <= 10, label + ' overlay devices ' + n); ok(w.config['device' + (n + 1)] == null);
                 });
-                byType(r, 'stat-counter').forEach(function (w) { eq(w.config.showGraph, true); ok(F.numeric(devOf(fx, w.config.deviceIdx))); });
+                byType(r, 'stat-counter').forEach(function (w) { eq(w.config.showGraph, true); if (w.config.label === 'Outside') ok(F.numeric(devOf(fx, w.config.deviceIdx))); });   /* meters: DD has no filter on stat-counter */
             });
         });
     });
@@ -1265,9 +1265,118 @@ eq(P.pruneExclude(null, ['p1']), []);
     eq(eh, ['1417:month', '1661:month', '1434:month', '1536:month', '1417:year', '1417:compare']);   /* grid, solar, gas, water; the first meter gets the longer period and the comparison */
     ok(byType(ro, 'kwh-summary').length === 1 && byType(ro, 'gas-summary').length === 1, 'kwh and gas kpis');
     ok(ro.layout.widgets.every(function (w) { return w.type !== 'energy-chart' || w.config.title; }), 'chart titles');
-    /* the energy template is unchanged by the refactor: same input, same output across two runs and no chart types of Insights */
-    var en = P.generate({ plans: PLANS, devices: ownerDevices(), scenes: [], registry: REG, energySettings: ES }, { template: 'energy' });
-    ok(!en.layout.widgets.some(function (w) { return w.type === 'custom-chart' || w.type === 'temperature-graph' || w.type === 'wind-chart'; }), 'energy template has no Insights charts');
+    /* energy template golden snapshot: the owner-like fixture with full ESettings, dense and comfortable (locks the energy output against refactors) */
+    var ES_GOLD = { idP1: 1417, idSolar: '1661', idGas: 1434, idWater: 1536, idOutsideTempSensor: 1452, idBatterySoc: 2170, idBatteryWatt: 2169, idBatteryEnergyIn: -1, idBatteryEnergyOut: 0, idBatteryVolt: '',
+                    idExtra1: 2174, Extra1Icon: 'car', idExtra2: 1685, Extra2Icon: 'heater', idExtra3: -1, idTextSensor: 1672, idAirco: [] };
+    var GOLDEN_DENSE = {
+            version: 2, columns: 24, rowHeight: 60, margin: 8, animate: true,
+            widgets: [
+                {"id": "w-001awtsuo", "type": "text-note", "x": 0, "y": 0, "w": 24, "h": 1, "config": {"content": "<span style=\"font-variant:small-caps;letter-spacing:.06em;font-weight:600\">Energy overview</span>", "fontSize": 14, "textAlign": "left", "verticalAlign": "bottom", "showDivider": true}},
+                {"id": "w-0017x008p", "type": "energy-dashboard", "x": 0, "y": 1, "w": 10, "h": 4, "config": {"showWeather": true, "showSolar": true, "showGas": true, "showHouse": true, "showWater": true, "showBattery": true, "showBalance": true, "refreshInterval": 60}},
+                {"id": "w-000m4ibee", "type": "self-sufficiency", "x": 10, "y": 1, "w": 6, "h": 4, "config": {"showGauge": true}},
+                {"id": "w-001y70bq2", "type": "battery-status", "x": 16, "y": 1, "w": 4, "h": 4, "config": {"useEnergyDashboard": true}},
+                {"id": "w-001wnrxns", "type": "gauge", "x": 20, "y": 1, "w": 4, "h": 4, "config": {"deviceIdx": "2170", "title": "Battery charge", "min": 0, "max": 100, "unit": "%", "ranges": [{"from": 0, "to": 20, "color": "#df2d3a"}, {"from": 20, "to": 50, "color": "#ffb300"}, {"from": 50, "to": 100, "color": "#66bb6a"}]}},
+                {"id": "w-001oh87ky", "type": "text-note", "x": 0, "y": 5, "w": 24, "h": 1, "config": {"content": "<span style=\"font-variant:small-caps;letter-spacing:.06em;font-weight:600\">Now</span>", "fontSize": 14, "textAlign": "left", "verticalAlign": "bottom", "showDivider": true}},
+                {"id": "w-000uw0fuo", "type": "p1-electricity", "x": 0, "y": 6, "w": 4, "h": 3, "config": {"deviceIdx": "1417", "showPrice": true}},
+                {"id": "w-000by6vn5", "type": "energy-chart", "x": 4, "y": 6, "w": 8, "h": 3, "config": {"deviceIdx": "1417", "chartType": "day", "title": "Grid, today"}},
+                {"id": "w-001shoyft", "type": "kwh-summary", "x": 12, "y": 6, "w": 4, "h": 3, "config": {"deviceIdx": "1661", "colorToken": "solar"}},
+                {"id": "w-0006syrwg", "type": "energy-chart", "x": 16, "y": 6, "w": 8, "h": 3, "config": {"deviceIdx": "1661", "chartType": "day", "title": "Solar, today"}},
+                {"id": "w-0008iswxp", "type": "gas-summary", "x": 0, "y": 9, "w": 4, "h": 3, "config": {"deviceIdx": "1434"}},
+                {"id": "w-00065n9v3", "type": "energy-chart", "x": 4, "y": 9, "w": 8, "h": 3, "config": {"deviceIdx": "1434", "chartType": "week", "title": "Gas, last 7 days"}},
+                {"id": "w-0015kzoaf", "type": "stat-counter", "x": 12, "y": 9, "w": 4, "h": 3, "config": {"deviceIdx": "1536", "label": "Water", "showGraph": false}},
+                {"id": "w-000ecsa3m", "type": "energy-chart", "x": 16, "y": 9, "w": 8, "h": 3, "config": {"deviceIdx": "1536", "chartType": "week", "title": "Water, last 7 days"}},
+                {"id": "w-000oi8tgn", "type": "text-note", "x": 0, "y": 12, "w": 24, "h": 1, "config": {"content": "<span style=\"font-variant:small-caps;letter-spacing:.06em;font-weight:600\">Consumers</span>", "fontSize": 14, "textAlign": "left", "verticalAlign": "bottom", "showDivider": true}},
+                {"id": "w-001273rng", "type": "stat-counter", "x": 0, "y": 13, "w": 6, "h": 2, "config": {"deviceIdx": "2169", "label": "Battery power", "showGraph": true}},
+                {"id": "w-001nzhb77", "type": "stat-counter", "x": 6, "y": 13, "w": 6, "h": 2, "config": {"deviceIdx": "2174", "label": "EV charging", "showGraph": true}},
+                {"id": "w-00179mm1i", "type": "stat-counter", "x": 12, "y": 13, "w": 6, "h": 2, "config": {"deviceIdx": "1685", "label": "Heat pump", "showGraph": true}},
+                {"id": "w-001snhiqp", "type": "energy-weather", "x": 18, "y": 13, "w": 6, "h": 2, "config": {"mode": "heat"}},
+                {"id": "w-000b2j535", "type": "gauge", "x": 0, "y": 15, "w": 8, "h": 3, "config": {"deviceIdx": "1686", "title": "Heat pump COP", "min": 0, "max": 8, "unit": ""}},
+                {"id": "w-000nxsqwn", "type": "text-sensor", "x": 8, "y": 15, "w": 16, "h": 3, "config": {"deviceIdx": "1672", "showTitle": true}},
+                {"id": "w-001l8inkf", "type": "dz-device", "x": 0, "y": 18, "w": 12, "h": 2, "config": {"deviceIdx": "1535", "compact": true}},
+                {"id": "w-0010wd2xj", "type": "dz-device", "x": 12, "y": 18, "w": 12, "h": 2, "config": {"deviceIdx": "2218", "compact": true}}
+            ]
+    };
+    var GOLDEN_COMFORTABLE = {
+            version: 2, columns: 24, rowHeight: 60, margin: 8, animate: true,
+            widgets: [
+                {"id": "w-001awtsuo", "type": "text-note", "x": 0, "y": 0, "w": 24, "h": 1, "config": {"content": "<span style=\"font-variant:small-caps;letter-spacing:.06em;font-weight:600\">Energy overview</span>", "fontSize": 14, "textAlign": "left", "verticalAlign": "bottom", "showDivider": true}},
+                {"id": "w-0017x008p", "type": "energy-dashboard", "x": 0, "y": 1, "w": 10, "h": 4, "config": {"showWeather": true, "showSolar": true, "showGas": true, "showHouse": true, "showWater": true, "showBattery": true, "showBalance": true, "refreshInterval": 60}},
+                {"id": "w-000m4ibee", "type": "self-sufficiency", "x": 10, "y": 1, "w": 6, "h": 4, "config": {"showGauge": true}},
+                {"id": "w-001y70bq2", "type": "battery-status", "x": 16, "y": 1, "w": 4, "h": 4, "config": {"useEnergyDashboard": true}},
+                {"id": "w-001wnrxns", "type": "gauge", "x": 20, "y": 1, "w": 4, "h": 4, "config": {"deviceIdx": "2170", "title": "Battery charge", "min": 0, "max": 100, "unit": "%", "ranges": [{"from": 0, "to": 20, "color": "#df2d3a"}, {"from": 20, "to": 50, "color": "#ffb300"}, {"from": 50, "to": 100, "color": "#66bb6a"}]}},
+                {"id": "w-001oh87ky", "type": "text-note", "x": 0, "y": 5, "w": 24, "h": 1, "config": {"content": "<span style=\"font-variant:small-caps;letter-spacing:.06em;font-weight:600\">Now</span>", "fontSize": 14, "textAlign": "left", "verticalAlign": "bottom", "showDivider": true}},
+                {"id": "w-000uw0fuo", "type": "p1-electricity", "x": 0, "y": 6, "w": 8, "h": 4, "config": {"deviceIdx": "1417", "showPrice": true}},
+                {"id": "w-000by6vn5", "type": "energy-chart", "x": 8, "y": 6, "w": 16, "h": 4, "config": {"deviceIdx": "1417", "chartType": "day", "title": "Grid, today"}},
+                {"id": "w-001shoyft", "type": "kwh-summary", "x": 0, "y": 10, "w": 8, "h": 3, "config": {"deviceIdx": "1661", "colorToken": "solar"}},
+                {"id": "w-0006syrwg", "type": "energy-chart", "x": 8, "y": 10, "w": 16, "h": 3, "config": {"deviceIdx": "1661", "chartType": "day", "title": "Solar, today"}},
+                {"id": "w-0008iswxp", "type": "gas-summary", "x": 0, "y": 13, "w": 8, "h": 3, "config": {"deviceIdx": "1434"}},
+                {"id": "w-00065n9v3", "type": "energy-chart", "x": 8, "y": 13, "w": 16, "h": 3, "config": {"deviceIdx": "1434", "chartType": "week", "title": "Gas, last 7 days"}},
+                {"id": "w-0015kzoaf", "type": "stat-counter", "x": 0, "y": 16, "w": 8, "h": 3, "config": {"deviceIdx": "1536", "label": "Water", "showGraph": false}},
+                {"id": "w-000ecsa3m", "type": "energy-chart", "x": 8, "y": 16, "w": 16, "h": 3, "config": {"deviceIdx": "1536", "chartType": "week", "title": "Water, last 7 days"}},
+                {"id": "w-000oi8tgn", "type": "text-note", "x": 0, "y": 19, "w": 24, "h": 1, "config": {"content": "<span style=\"font-variant:small-caps;letter-spacing:.06em;font-weight:600\">Consumers</span>", "fontSize": 14, "textAlign": "left", "verticalAlign": "bottom", "showDivider": true}},
+                {"id": "w-001273rng", "type": "stat-counter", "x": 0, "y": 20, "w": 6, "h": 2, "config": {"deviceIdx": "2169", "label": "Battery power", "showGraph": true}},
+                {"id": "w-001nzhb77", "type": "stat-counter", "x": 6, "y": 20, "w": 6, "h": 2, "config": {"deviceIdx": "2174", "label": "EV charging", "showGraph": true}},
+                {"id": "w-00179mm1i", "type": "stat-counter", "x": 12, "y": 20, "w": 6, "h": 2, "config": {"deviceIdx": "1685", "label": "Heat pump", "showGraph": true}},
+                {"id": "w-001snhiqp", "type": "energy-weather", "x": 18, "y": 20, "w": 6, "h": 2, "config": {"mode": "heat"}},
+                {"id": "w-000b2j535", "type": "gauge", "x": 0, "y": 22, "w": 8, "h": 3, "config": {"deviceIdx": "1686", "title": "Heat pump COP", "min": 0, "max": 8, "unit": ""}},
+                {"id": "w-000nxsqwn", "type": "text-sensor", "x": 8, "y": 22, "w": 16, "h": 3, "config": {"deviceIdx": "1672", "showTitle": true}},
+                {"id": "w-001l8inkf", "type": "dz-device", "x": 0, "y": 25, "w": 12, "h": 2, "config": {"deviceIdx": "1535", "compact": true}},
+                {"id": "w-0010wd2xj", "type": "dz-device", "x": 12, "y": 25, "w": 12, "h": 2, "config": {"deviceIdx": "2218", "compact": true}}
+            ]
+    };
+    eq(P.generate({ plans: PLANS, devices: ownerDevices(), scenes: [], registry: REG, energySettings: ES_GOLD }, { template: 'energy', density: 'dense' }).layout, GOLDEN_DENSE, 'energy golden, dense');
+    eq(P.generate({ plans: PLANS, devices: ownerDevices(), scenes: [], registry: REG, energySettings: ES_GOLD }, { template: 'energy', density: 'comfortable' }).layout, GOLDEN_COMFORTABLE, 'energy golden, comfortable');
+    ok(!P.generate({ plans: PLANS, devices: ownerDevices(), scenes: [], registry: REG, energySettings: ES }, { template: 'energy' }).layout.widgets.some(function (w) { return w.type === 'custom-chart' || w.type === 'temperature-graph' || w.type === 'wind-chart'; }), 'energy template has no Insights charts');
+
+    /* Today: realistic meters carry a SwitchType string and still get their kpi (DD's stat-counter has no filter) */
+    var realMeters = [
+        dev(1, 'Power', 'P1 Smart Meter', 'Energy', 'Energy', [0], { SwitchTypeVal: 0 }),
+        dev(2, 'Gasmeter', 'P1 Smart Meter', 'Gas', 'Gas', [0], { SwitchTypeVal: 1 }),
+        dev(3, 'Watermeter', 'RFXMeter', 'RFXMeter counter', 'Water', [0], { SwitchTypeVal: 2 }),
+        dev(4, 'Garage meter', 'RFXMeter', 'RFXMeter counter', 'Energy', [0], { SwitchTypeVal: 0 }),
+        dev(5, 'Pool meter', 'RFXMeter', 'RFXMeter counter', 'Counter', [0], { SwitchTypeVal: 3 })
+    ];
+    var rm = P.generate({ plans: PLANS, devices: realMeters, scenes: [], registry: REG }, { template: 'insights' });
+    var todayIdx = rm.layout.widgets.filter(function (w) { return /summary$|^stat-counter$|^p1-electricity$/.test(w.type); }).map(function (w) { return w.config.deviceIdx; }).sort();
+    eq(todayIdx, ['1', '2', '3', '4', '5'], 'every meter with a SwitchType is in Today');
+    ok(byType(rm, 'stat-counter').some(function (w) { return w.config.deviceIdx === '3'; }), 'water meter is a stat-counter kpi');
+    ok(rm.sections.filter(function (x) { return x.key === 'insights-today'; })[0].count >= 5);
+
+    /* meter cap: chartable meters first (role order kept), the rest listed as skipped */
+    var capDevs = [dev(10, 'Heater', 'Usage', 'Electric', null, [0])];
+    for (var mi = 0; mi < 7; mi++) capDevs.push(dev(20 + mi, 'Counter ' + mi, 'RFXMeter', 'RFXMeter counter', 'Energy', [0], { SwitchTypeVal: 0 }));
+    var rcap = P.generate({ plans: PLANS, devices: capDevs, scenes: [], registry: REG }, { template: 'insights', cap: 48 });
+    var capMain = rcap.layout.widgets.filter(function (w) { return w.type === 'energy-chart' && w.config.chartType === 'month'; }).map(function (w) { return w.config.deviceIdx; });
+    eq(capMain, ['20', '21', '22', '23', '24', '25'], 'six chartable meters before the non-chartable one, in order');
+    ok(rcap.skipped.some(function (s) { return s.idx === '10' && /meter limit/.test(s.reason); }) && rcap.skipped.some(function (s) { return s.idx === '26' && /meter limit/.test(s.reason); }), 'meters over the cap are skipped with a reason');
+    /* a lone non-chartable meter within the cap keeps its Today kpi */
+    var rlone = P.generate({ plans: PLANS, devices: capDevs.slice(0, 3), scenes: [], registry: REG }, { template: 'insights' });
+    ok(rlone.layout.widgets.some(function (w) { return w.config.deviceIdx === '10'; }), 'non-chartable meter within the cap has its kpi');
+    /* a meter nothing can show (no stat-counter, no chart) is skipped, not lost */
+    var noStat = registryOf({}, ['stat-counter', 'energy-chart']);
+    var rns = P.generate({ plans: PLANS, devices: [dev(10, 'Heater', 'Usage', 'Electric', null, [0])], scenes: [], registry: noStat }, { template: 'insights' });
+    ok(rns.skipped.some(function (s) { return s.idx === '10' && s.reason; }), 'unshowable meter is listed as skipped');
+
+    /* step 1: Insights needs no room; without rooms Climate is dropped */
+    ok(P.roomsRequired('overview') && P.roomsRequired('lights') && P.roomsRequired('climate') && !P.roomsRequired('energy') && !P.roomsRequired('insights'));
+    var rnr = P.generate({ plans: FIXTURES.house.plans, devices: FIXTURES.house.devices, scenes: [], registry: REG }, { template: 'insights', plans: [], unassigned: false });
+    ok(rnr.sections.every(function (x) { return x.key !== 'insights-climate'; }) && rnr.layout.widgets.length > 0, 'no rooms: Climate dropped, the rest stays');
+    ok(byType(rnr, 'temperature-graph').length === 0 && byType(rnr, 'custom-chart').length === 0);
+
+    /* energy roles list: Insights shows only the meters and outside temperature, with its own heading */
+    var resR = P.resolveEnergyRoles(ownerDevices(), ES_GOLD);
+    var mAll = P.energyRolesMarkup(resR, 'ok', win.ngEsc), mIns = P.energyRolesMarkup(resR, 'ok', win.ngEsc, 'insights');
+    ok(/>Using your Energy Dashboard settings</.test(mAll) && /data-role="batSoc"/.test(mAll) && /data-role="text"/.test(mAll));
+    ok(/>Using your Energy Dashboard settings for the meters</.test(mIns), 'insights heading');
+    ['p1', 'solar', 'gas', 'water', 'outside', 'extra1', 'extra2'].forEach(function (k) { ok(mIns.indexOf('data-role="' + k + '"') > 0, 'insights lists ' + k); });
+    ['batSoc', 'batWatt', 'text', 'cop'].forEach(function (k) { ok(mIns.indexOf('data-role="' + k + '"') < 0, 'insights hides ' + k); });
+    ok(/No energy devices were found/.test(P.energyRolesMarkup(P.resolveEnergyRoles([], null), 'empty', win.ngEsc, 'insights')));
+
+    /* the period chips are for Insights only */
+    var chipF = function (a, on, h) { return '[' + a + '|' + on + '|' + h + ']'; };
+    ['overview', 'lights', 'energy', 'climate'].forEach(function (g) { eq(P.periodChipsFor(g, 'month', chipF, win.ngEsc), '', g + ' has no period chips'); });
+    var pci = P.periodChipsFor('insights', 'year', chipF, win.ngEsc);
+    ok(/data-v="year"[^\]]*\|true\|Year/.test(pci) && /data-v="day"[^\]]*\|false\|Day/.test(pci) && pci === P.periodChips('year', chipF, win.ngEsc));
 
     /* house fixture: rooms and weather */
     var rh = gen('house', {});

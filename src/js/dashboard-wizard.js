@@ -821,8 +821,9 @@
 
     /* The energy roles of the eligible devices plus the widget factories both energy-based templates use
        (energy and insights). pool: prepared items; esettings: ESettings or null. Pushes the left-out roles to
-       `skipped`. Returns { devItems, itemOf, res, by, placed, live, fromSettings, has, mk, pick, tile, statOr,
-       compactTile, summary(key), chart(key, chartType, title) }. A role's device is in `placed` from the start. */
+       `skipped`. Returns { devItems, res, by, placed, live, fromSettings, has, mk, pick, tile, statOr, compactTile,
+       summary(key), chart(key, chartType, title), secs, section(key, title, bands, headerless) }. A role's device is
+       in `placed` from the start; section() appends to secs. */
     function energyKit(pool, o, registry, esettings, skipped) {
         var devItems = pool.filter(function (it) { return it.kind === 'device'; });
         var itemOf = {};
@@ -882,25 +883,26 @@
             if (!r || !has('energy-chart') || !DD_FILTER.counter(r.dev)) return null;
             return mk('energy-chart', 'chart', r, { deviceIdx: r.idx, chartType: chartType, title: title });
         }
-        return { devItems: devItems, itemOf: itemOf, res: res, by: by, placed: placed, live: live, fromSettings: fromSettings, has: has,
-                 mk: mk, pick: pick, tile: tile, statOr: statOr, compactTile: compactTile, summary: summary, chart: chart };
+        /* a section of bands into secs (its items get the section key); empty sections are dropped */
+        var secs = [];
+        function section(key, title, bands, headerless) {
+            var items = [];
+            bands.forEach(function (b) { b.items.forEach(function (it) { it.section = key; items.push(it); }); });
+            if (items.length) secs.push({ key: key, title: title, items: items, bands: bands, headerless: !!headerless });   /* layoutSections drops the header only when the section before it emitted */
+        }
+        return { devItems: devItems, res: res, by: by, placed: placed, live: live, fromSettings: fromSettings, has: has,
+                 mk: mk, pick: pick, tile: tile, statOr: statOr, compactTile: compactTile, summary: summary, chart: chart, secs: secs, section: section };
     }
 
     /* Energy template: sections of bands, built from the resolved roles. Returns
        [{ key, title, items, bands }]; bands are { band, items } in section order (pairs: summary, chart). */
     function buildEnergy(pool, o, registry, esettings, skipped) {
         var K = energyKit(pool, o, registry, esettings, skipped);
-        var devItems = K.devItems, res = K.res, by = K.by, placed = K.placed, secs = [];
+        var devItems = K.devItems, res = K.res, by = K.by, placed = K.placed, secs = K.secs, section = K.section;
         var live = K.live, fromSettings = K.fromSettings, has = K.has, mk = K.mk, pick = K.pick, tile = K.tile;
         var statOr = K.statOr, compactTile = K.compactTile;
         /* items into bands by their widget, in the order given */
         function grouped(items) { return assignBands(items.filter(Boolean), 'energy', o, true); }
-        function section(key, title, bands, headerless) {
-            var items = [];
-            bands.forEach(function (b) { b.items.forEach(function (it) { items.push(it); }); });
-            items.forEach(function (it) { it.section = key; });
-            if (items.length) secs.push({ key: key, title: title, items: items, bands: bands, headerless: !!headerless });   /* layoutSections drops the header only when the section before it emitted */
-        }
 
         /* Top: the Energy Dashboard widget (it reads ESettings itself), then self-sufficiency, battery, SoC gauge */
         var top = [];
@@ -1009,12 +1011,7 @@
        built for a device the widget's own picker would list (DD_FILTER); empty sections are dropped. */
     function buildInsights(pool, o, registry, esettings, skipped, plans) {
         var K = energyKit(pool, o, registry, esettings, skipped);
-        var has = K.has, mk = K.mk, secs = [], period = PERIODS.indexOf(o.period) >= 0 ? o.period : DEFAULT_PERIOD;
-        function section(key, title, bands) {
-            var items = [];
-            bands.forEach(function (b) { b.items.forEach(function (it) { it.section = key; items.push(it); }); });
-            if (items.length) secs.push({ key: key, title: title, items: items, bands: bands });
-        }
+        var has = K.has, mk = K.mk, secs = K.secs, section = K.section, period = o.period;   /* o is normalised */
         function charts(items) { items = items.filter(Boolean); return items.length ? [{ band: 'chart', items: items }] : []; }
         function dev(it, widget, filter, config) {
             return it && filter(it.dev) && has(widget) ? mk(widget, 'chart', { idx: it.idx }, config) : null;
@@ -1030,14 +1027,24 @@
             K.placed[it.idx] = 1;
             meters.push({ r: { idx: it.idx, dev: it.dev, name: it.name }, label: headerText(it.name, 'Meter') });
         });
-        meters = meters.slice(0, INSIGHTS_METERS);   /* a meter the chart picker would not list still gets its Today kpi */
+        /* chartable meters first (stable: role order is kept within each group), then the cap; a meter the chart picker
+           would not list still gets its Today kpi while it is within the cap */
+        meters = meters.filter(function (m) { return DD_FILTER.counter(m.r.dev); })
+            .concat(meters.filter(function (m) { return !DD_FILTER.counter(m.r.dev); }));
+        meters.slice(INSIGHTS_METERS).forEach(function (m) {
+            skipped.push({ idx: m.r.idx, name: m.r.name, reason: 'Over the meter limit (' + INSIGHTS_METERS + ')' });
+        });
+        meters = meters.slice(0, INSIGHTS_METERS);
 
         /* Today: a kpi per meter and the outside temperature */
         var today = meters.map(function (m) {
             var r = m.r;
             if (isKwhMeter(r.dev) && DD_FILTER.kwh(r.dev) && has('kwh-summary')) return mk('kwh-summary', 'kwh', r, { deviceIdx: r.idx, colorToken: energyKwhToken(r.name) });
             if (DD_FILTER.gas(r.dev) && has('gas-summary')) return mk('gas-summary', 'gas', r, { deviceIdx: r.idx });
-            return DD_FILTER.numeric(r.dev) && has('stat-counter') ? mk('stat-counter', 'meter', r, { deviceIdx: r.idx, label: m.label, showGraph: true }) : null;
+            /* DD's stat-counter has no device filter, and real meters carry a SwitchType string ('Energy', 'Gas', 'Water') */
+            if (has('stat-counter')) return mk('stat-counter', 'meter', r, { deviceIdx: r.idx, label: m.label, showGraph: true });
+            if (!(has('energy-chart') && DD_FILTER.counter(r.dev))) skipped.push({ idx: r.idx, name: r.name, reason: 'No widget type available for this meter' });
+            return null;
         });
         var outside = K.live('outside');
         if (outside && DD_FILTER.temp(outside.dev) && DD_FILTER.numeric(outside.dev) && has('stat-counter')) {
@@ -1498,6 +1505,11 @@
                 return chip('data-act="period" data-v="' + esc(p) + '" data-k="period-' + esc(p) + '"', p === period, esc(PERIOD_LABEL[p]));
             }).join('') + '</div><span class="dzw-hint">' + esc(PERIOD_NOTE) + '</span></div>';
     }
+    /* the period chips belong to Insights only; '' for every other goal */
+    function periodChipsFor(goal, period, chip, esc) { return goal === 'insights' ? periodChips(period, chip, esc) : ''; }
+    /* step 1 needs a room (or Unassigned) for the goals that group by room; energy and insights do not (Insights
+       only uses rooms for its Climate section, which is dropped when none is picked) */
+    function roomsRequired(goal) { return goal !== 'energy' && goal !== 'insights'; }
     function emptyText(goal) {
         return goal === 'insights'
             ? 'There is nothing to chart yet. Insights needs energy meters, temperature sensors or weather sensors (rain, wind, barometer). Go back and pick more rooms or another goal.'
@@ -1513,7 +1525,7 @@
         guessKwhToken: guessKwhToken, energyKwhToken: energyKwhToken, DD_FILTER: DD_FILTER, energyLoadState: energyLoadState, pruneExclude: pruneExclude, energyRolesMarkup: energyRolesMarkup, failureText: failureText, revisionFrom: revisionFrom, mayClose: mayClose,
         reasonOf: reasonOf,
         PERIOD_MAP: PERIOD_MAP, PERIODS: PERIODS, DEFAULT_PERIOD: DEFAULT_PERIOD, TEMPLATES: TEMPLATES, energyKit: energyKit, buildInsights: buildInsights,
-        PERIOD_NOTE: PERIOD_NOTE, emptyText: emptyText, periodChips: periodChips
+        PERIOD_NOTE: PERIOD_NOTE, emptyText: emptyText, periodChips: periodChips, periodChipsFor: periodChipsFor, roomsRequired: roomsRequired
     };
     window._ngDashWizardPure = P;
     /* browser-side pieces, exposed so tests can drive them with a stubbed fetch / ngApiMutate */
@@ -1709,8 +1721,14 @@
     /* Energy goal: which device each role got, with a checkbox per role to leave it out.
        Pure (no state), so the tests can render it; opt-outs for roles not in the list are kept in S.exclude
        and simply ignored while the role is absent. */
-    function energyRolesMarkup(res, energyState, esc) {
-        var h = '<div class="dzw-field"><span class="dzw-label" id="dzw-roles">Using your Energy Dashboard settings</span>';
+    var INSIGHTS_ROLE_KEYS = ['p1', 'solar', 'gas', 'water', 'outside', 'extra1', 'extra2', 'extra3', 'ev', 'heatpump'];
+    function energyRolesMarkup(res, energyState, esc, goal) {
+        if (goal === 'insights') {   /* only the roles Insights reads: the meters and the outside temperature */
+            res = { configured: res.configured, lost: (res.lost || []).filter(function (l) { return INSIGHTS_ROLE_KEYS.indexOf(l.key) >= 0; }),
+                    list: res.list.filter(function (r) { return INSIGHTS_ROLE_KEYS.indexOf(r.key) >= 0; }) };
+        }
+        var h = '<div class="dzw-field"><span class="dzw-label" id="dzw-roles">' +
+            (goal === 'insights' ? 'Using your Energy Dashboard settings for the meters' : 'Using your Energy Dashboard settings') + '</span>';
         var none = !res.list.length;
         if (energyState === 'failed') {
             if (!none) h += '<span class="dzw-hint">Couldn\'t read your Energy Dashboard settings, so the devices below are guessed.</span>';
@@ -1730,7 +1748,7 @@
     function energyRolesHtml() {
         var res = P.energyRoles({ devices: S.data.devices, scenes: S.data.scenes, plans: S.data.plans, energySettings: S.energySettings },
                                 { favoritesOnly: S.favoritesOnly, energyExclude: S.exclude });
-        return P.energyRolesMarkup(res, S.energyState, escUi);
+        return P.energyRolesMarkup(res, S.energyState, escUi, S.goal);
     }
 
     function stepOptions() {
@@ -1749,7 +1767,7 @@
             '<div class="dzw-field"><label class="dzw-label" for="dzw-cap">Widget limit (24 to 48)</label>' +
             '<input type="number" id="dzw-cap" class="dzw-input dzw-input--num" min="' + P.MIN_CAP + '" max="' + P.MAX_CAP + '" step="1" value="' + (+S.cap | 0) + '" data-opt="cap" data-k="opt-cap">' +
             '<span class="dzw-hint">A dashboard never has more than ' + P.MAX_CAP + ' widgets and a section never more than ' + P.ROOM_CAP + '. A room over that becomes one room widget; anything else over a limit is listed as not placed.</span></div>';
-        if (S.goal === 'insights') h = periodChips(S.period, chip, escUi) + h;
+        h = P.periodChipsFor(S.goal, S.period, chip, escUi) + h;
         if (S.goal === 'energy' || S.goal === 'insights') h += energyRolesHtml();
         return h;
     }
@@ -1820,7 +1838,7 @@
         back.disabled = busy || S.step === 0;
         next.hidden = S.step === STEPS.length - 1;
         next.disabled = busy || !ready || (S.step === 3 && !S.result.layout.widgets.length) ||
-                        (S.step === 1 && S.goal !== 'energy' && !S.summary.plans.some(function (p) { return planOn(p.idx); }) && !S.unassigned);
+                        (S.step === 1 && P.roomsRequired(S.goal) && !S.summary.plans.some(function (p) { return planOn(p.idx); }) && !S.unassigned);
         if (x) x.disabled = busy;
         Array.prototype.forEach.call(root.querySelectorAll('[data-act="save"],[data-act="download"],#dzw-name'), function (b) { b.disabled = busy; });
     }
