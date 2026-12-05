@@ -770,6 +770,12 @@ eq(P.generate({ plans: [], devices: [], scenes: [], registry: REG }, {}).layout.
                             ws.forEach(function (w) { (rows[w.y] = rows[w.y] || []).push(w); });
                             ws.forEach(function (w) {
                                 if (w.type === 'text-note') ok(res.labels[w.id], label + ' no empty text-note');
+                                /* quick-actions is a small block, at most 6 of 24 columns, and never alone in a row with empty columns */
+                                if (w.type === 'quick-actions') {
+                                    ok(w.w <= 6, label + ' quick-actions at most 6 wide: ' + w.w);
+                                    var qrow = rows[w.y], qsum = qrow.reduce(function (a, x) { return a + x.w; }, 0);
+                                    ok(qrow.length > 1 && qsum === R.mainW, label + ' quick-actions shares a full row (' + qrow.length + ' cells, ' + qsum + '/' + R.mainW + ')');
+                                }
                                 /* a pair is never split: the chart and the summary of one device share a row */
                                 if (tpl !== 'insights' && w.type === 'energy-chart' && w.config.deviceIdx != null) {
                                     var mates = ws.filter(function (x) { return x !== w && x.type !== 'energy-chart' && x.config.deviceIdx === w.config.deviceIdx; });
@@ -1157,7 +1163,9 @@ later('makeLeaveEdit drives a fake DD scope', function () {
         return sc;
     }
     var m;
-    return res(mk(scope({ cancel: 'sync' })).run()).then(function (r) {
+    var m0 = mk(scope({ cancel: 'sync' })), p0 = m0.run();
+    eq(m0.timers.length, 0, 'a cancel that clears editMode at once schedules no timer');
+    return res(p0).then(function (r) {
         ok(r.ok && r.v === true); eq(log, ['cancel']);
         var sc = scope({ cancel: 'defer' }); m = mk(sc);
         var p = res(m.run()); eq(m.timers.length, 1); sc.editMode = false; m.timers[0]();
@@ -2068,6 +2076,29 @@ eq(P.pruneExclude(null, ['p1']), []);
     /* too few sensors: nothing is added */
     var few = P.generate({ plans: PLANS, devices: small().devices, scenes: [], registry: REG }, {});
     ok(!few.layout.widgets.some(function (w) { return w.type === 'quick-stat'; }), 'no stat list under 3 sensors');
+    /* the actions block: 6 columns at most, in the stat list's row or at the end of the first row after it; never a row of its own */
+    (function () {
+        function sc(n) { var l = []; for (var i = 0; i < n; i++) l.push({ idx: String(100 + i), Name: 'Scene ' + i, Type: i % 3 === 2 ? 'Group' : 'Scene' }); return l; }
+        [2, 3, 7, 12].forEach(function (n) {
+            ['dense', 'comfortable'].forEach(function (d) {
+                [hin, { plans: hf.plans, devices: hf.devices.filter(function (x) { return !/Temp|Wind|Rain/.test(x.Type + x.Name); }), registry: REG }].forEach(function (inp, v) {
+                    var r = P.generate(Object.assign({}, inp, { scenes: sc(n) }), { density: d, roomPanel: 'off' }), ws = r.layout.widgets;
+                    var q = ws.filter(function (w) { return w.type === 'quick-actions'; });
+                    if (!q.length) return;
+                    var row = ws.filter(function (w) { return w.y === q[0].y; });
+                    ok(q[0].w <= 6 && q[0].w >= 4, n + ' actions ' + d + ' width ' + q[0].w);
+                    ok(row.length > 1 && row.reduce(function (a, w) { return a + w.w; }, 0) === 24, n + ' actions ' + d + ' share a full row');
+                    eq(q[0].x + q[0].w, 24, 'last columns');
+                    eq(!!q[0].config.layout, n > 2, 'list layout from three actions');
+                    ok(q[0].h >= (n > 2 ? 3 : 2), 'height ' + q[0].h);
+                    eq(r.skipped.filter(function (x) { return /Scene/.test(x.name); }), [], 'every scene is shown inside it');
+                });
+            });
+        });
+        /* nothing to join (only rooms follow): the actions stay in the rooms instead of a lone block with 18 empty columns */
+        var only = P.generate({ plans: PLANS, devices: [], scenes: sc(3), registry: REG }, { roomPanel: 'off' });
+        ok(!only.layout.widgets.some(function (w) { return w.type === 'quick-actions'; }), 'no lone actions block');
+    })();
     ok(P.summaryOptionApplies('overview') && P.summaryOptionApplies('climate') && !P.summaryOptionApplies('lights'));
     /* lights template ignores the option */
     eq(sigOf(P.generate(hin, { template: 'lights' })), sigOf(P.generate(hin, { template: 'lights', summaryLists: false })));
@@ -2305,7 +2336,7 @@ eq(P.pruneExclude(null, ['p1']), []);
     var rooms = all.layout.widgets.filter(function (w) { return w.type === 'dz-room'; });
     eq(rooms.map(function (w) { return w.config.planIdx; }), ['2', '3', '4', '5', '6'], 'every room, Buiten included (its only device is in the hero row)');
     eq(all.panel.ids.length, 5); invariants(all, REG, { cap: 48 }, 'all/left');
-    eq(all.warnings.filter(function (w) { return w.panel; }), [{ panel: true, overflow: 14 }], 'a panel taller than the main area, after shrinking, is a warning');
+    eq(all.warnings.filter(function (w) { return w.panel; }), [{ panel: true, overflow: 13 }], 'a panel taller than the main area, after shrinking, is a warning');
     eq(all.skipped, []);
     var offAll = gen(noWR, { roomPanel: 'off' });
     ok(offAll.layout.widgets.filter(function (w) { return w.type === 'dz-room'; }).length === 1, 'off keeps only the big room');
@@ -2436,6 +2467,13 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     var le = src.slice(src.indexOf('function makeLeaveEdit('), src.indexOf('function rawString('));
     ok(/cancelEdit/.test(le) && !/saveCurrentLayout/.test(le) && /isDirty/.test(le) && !/setTimeout/.test(le), 'leaveEdit cancels, never saves');
     ok(/var leaveEdit = makeLeaveEdit\(ddScope,/.test(src), 'browser leaveEdit built from the factory');
+    /* a showLayout failure after a write tells the user to reload, in replace and in undo */
+    var RELOAD_TEXT = /var RELOAD = ' Reload the page before editing this dashboard\.';/;
+    ok(RELOAD_TEXT.test(src), 'RELOAD text');
+    var dRep = src.slice(src.indexOf('function doReplace()'), src.indexOf('function doUndo()')), dUndo = src.slice(src.indexOf('function doUndo()'));
+    dUndo = dUndo.slice(0, dUndo.indexOf('\n    }\n'));
+    ok(/var shown = showLayout\(/.test(dRep) && /'Dashboard replaced\.' \+ RELOAD/.test(dRep) && /\(shown \? '' : RELOAD\)/.test(dRep) && /S\.done\.reload = !shown/.test(dRep), 'doReplace: RELOAD when showLayout fails');
+    ok(/else if \(showLayout\(\{ id: mem\.id \}\)\)[^\n]*\n\s*else \{ S\.msg = \{ kind: 'error', text: [^\n]*\+ RELOAD \}/.test(dUndo), 'doUndo: RELOAD when showLayout fails');
     ok(/leaveEdit: leaveEdit/.test(src) && !/saveCurrentLayout/.test(src.slice(src.indexOf('function showLayout'), src.indexOf('function doReplace'))), 'env exposes leaveEdit');
 })();
 

@@ -303,6 +303,8 @@
                         dimmer: 'fa-solid fa-power-off', 'switch': 'fa-solid fa-power-off' };
     var ACTION_KINDS = ['scene', 'group', 'security', 'selector', 'blind', 'dimmer', 'switch'];
     var STAT_CAP = 16, ACTIONS_LIST_FROM = 6;
+    /* quick-actions is a small block: never wider than this (of 24 columns); packBands puts it at the end of a row of other content */
+    var ACTIONS_MAX_W = 6;
     function actionItem(p) {
         var kind = String((p && (p.kind || p.type)) || '');
         if (ACTION_KINDS.indexOf(kind) < 0 || p.idx == null || p.idx === '') return null;
@@ -775,10 +777,15 @@
 
     /* bands: [{ band, items }] in the order to stack. Returns { rows: [{ band, h, cells: [{ item, x, w }] }], warnings }.
        Every row has one height, widths sum to 24 or the gap is at the row end (and in warnings). */
-    function packBands(bands, registry, o) {
-        var rows = [], warnings = [], cols = (o && o.cols) || COLS;
+    function packBands(bands, registry, o, side) {
+        var rows = [], warnings = [], cols = (o && o.cols) || COLS, sideDone = false;
         function SP(list) { return splitsFor(list, cols); }
-        function limit(it) { it.limits = limitsFor(it.widget, !!it.compact, registry) || itemLimits({}); }
+        function limit(it) {
+            var L = limitsFor(it.widget, !!it.compact, registry) || itemLimits({});
+            if (it.widget === 'quick-actions') L = Object.assign({}, L, { maxW: Math.max(L.minW, Math.min(L.maxW, scaleCap())) });
+            it.limits = L;
+        }
+        function scaleCap() { return Math.max(1, Math.round(ACTIONS_MAX_W * cols / COLS)); }
         function push(band, h, items, fit) {
             var x = 0, cells = items.map(function (it, i) { var c = { item: it, x: x, w: fit.widths[i] }; x += fit.widths[i]; return c; });
             var row = { band: band, h: h, cells: cells };
@@ -864,6 +871,25 @@
             if (gap - w > 0) warnings.push({ row: at, band: last.band, gap: gap - w, items: last.cells.map(function (c) { return c.item.idx; }) });
             return true;
         }
+        /* A side item (quick-actions) takes the last columns of the first row that can hold it: the row's own items
+           are re-split over the columns that are left, so the row stays full. Nothing else moves. */
+        function attachSide(it) {
+            limit(it);
+            var L = itemLimits(it);
+            for (var r = 0; r < rows.length; r++) {
+                var row = rows[r], k = row.cells.length;
+                if (!/^(tile|compact|kpi|list)$/.test(row.band) || k > 5 || !acceptsH(it, row.h) || row.h < (it.sideH || 0)) continue;
+                var aw = clamp(k + 1 <= 3 ? scaleCap() : scaleSplit(SPLITS[k + 1][0], cols)[k], L.minW, L.maxW);
+                var items = row.cells.map(function (c) { return c.item; });
+                var fit = fitRow(items, row.h, splitsFor(SPLITS[k], cols - aw), cols - aw);
+                if (!fit || fit.gap !== 0) continue;
+                var x = 0;
+                row.cells = items.concat([it]).map(function (m, j) { var c = { item: m, x: x, w: j < k ? fit.widths[j] : aw }; x += c.w; return c; });
+                warnings = warnings.filter(function (w) { return w.row !== r || w.degraded; });
+                return true;
+            }
+            return false;
+        }
         var i = 0;
         while (i < bands.length) {
             var b = bands[i];
@@ -882,7 +908,8 @@
                 plain('text', rest);
             } else plain(b.band, b.items);
         }
-        return { rows: rows, warnings: warnings };
+        if (side) { sideDone = attachSide(side); if (!sideDone) plain('kpi', [side]); }
+        return { rows: rows, warnings: warnings, sideDone: sideDone };
     }
 
     /* ── energy roles ──────────────────────────────────────────────── */
@@ -1413,7 +1440,7 @@
     function layoutOnce(hero, sections, o, registry, panel) {
         var template = o.template, headerOk = !!(o.headers && hasType('text-note', registry));
         var budget = o.cap, widgets = [], placed = [], labels = {}, kinds = {}, bandTag = {}, usedIds = {}, y = 0, ordinal = 0, prevEmitted = false;
-        var dropped = [], warnings = [], outSecs = [];
+        var dropped = [], warnings = [], outSecs = [], sideFailed = false, pending = null;
         var xOff = panel && panel.side === 'left' ? panel.w : 0, mainW = panel ? COLS - panel.w : COLS, mainO = panel ? Object.assign({}, o, { cols: mainW }) : o;
         function pushW(it, x, w, h, secKey, band, cfgOver) {
             var sec = it.widget === 'dz-room' && it.section ? it.section : secKey;
@@ -1435,8 +1462,9 @@
             labels[id] = text; kinds[id] = 'header';
             y += h;
         }
-        function emitBands(bands, secKey) {
-            var res = packBands(bands, registry, mainO), base = y, hs = [];
+        function emitBands(bands, secKey, side) {
+            var res = packBands(bands, registry, mainO, side), base = y, hs = [];
+            if (side && !res.sideDone) sideFailed = true;
             res.rows.forEach(function (row) {
                 hs.push(y);
                 row.cells.forEach(function (c) { emit(c.item, c.x, c.w, row.h, secKey, row.band); });
@@ -1476,6 +1504,8 @@
                 prevEmitted = rooms.length > 0;
                 continue;
             }
+            /* a side item with no bands of its own waits for the next section and joins its first suitable row */
+            if (s.side && !(s.bands && s.bands.length)) { pending = s; continue; }
             var bands = s.bands ? s.bands : assignBands(s.items, template, o, false);
             /* a headerless section follows the one before it only when that one emitted (else it keeps its header) */
             var showHeader = headerOk && !(s.headerless && prevEmitted), fixed = showHeader ? 1 : 0;
@@ -1497,11 +1527,19 @@
                     });
                 }
             });
+            var sideItem = s.side || (pending && pending.side) || null, sideSec = s.side ? s : pending;
+            if (sideItem) {
+                if (budget >= 1) budget--; else { dropped.push({ item: sideItem, section: sideSec.key }); sideItem = null; }
+            }
             if (showHeader) note(s.key, s.title);
-            emitBands(restrictBands(bands, keep), s.key);
+            emitBands(restrictBands(bands, keep), s.key, sideItem);
             outSecs.push({ key: s.key, title: s.title, count: keep.length });
+            if (sideItem && sideSec !== s) outSecs.push({ key: sideSec.key, title: sideSec.title, count: 1 });
+            if (sideItem && sideSec === s) outSecs[outSecs.length - 1].count++;
+            if (sideSec === pending) pending = null;
             prevEmitted = keep.length > 0;
         }
+        if (pending) { dropped.push({ item: pending.side, section: pending.key }); sideFailed = true; }
         var mainH = y, panelInfo = null, mainEmpty = !widgets.length;
         if (panel && panelRooms.length && !mainEmpty) {
             var RL = limitsFor('dz-room', false, registry), px = panel.side === 'left' ? 0 : COLS - panel.w;
@@ -1523,7 +1561,7 @@
         } else if (panel && panelRooms.length) {
             panelRooms.forEach(function (rs) { dropped.push({ item: rs.items[0], section: rs.key }); });
         }
-        return { widgets: widgets, placed: placed, labels: labels, kinds: kinds, bands: bandTag, sections: outSecs, dropped: dropped, warnings: warnings,
+        return { widgets: widgets, placed: placed, labels: labels, kinds: kinds, bands: bandTag, sections: outSecs, dropped: dropped, warnings: warnings, sideFailed: sideFailed,
                  panel: panelInfo, mainH: mainH, mainEmpty: mainEmpty,
                  panelMin: panelInfo ? panelRooms.length * limitsFor('dz-room', false, registry).minH : 0 };
     }
@@ -1594,27 +1632,31 @@
             it.rowH = statH; it.folded = sensors; it.listTitle = statTitle;
             return it;
         }
-        function mkActs(sectionKey, layout) {
-            var cfg = JSON.parse(JSON.stringify(actCfg));
-            if (layout) cfg.layout = true;
+        /* the actions are a small block (at most ACTIONS_MAX_W columns) that packBands puts at the end of a row of other
+           content (the section's side item). Up to two actions fit a kpi height row; more use the list layout, which
+           needs 3 rows. */
+        function mkActs(sectionKey) {
+            var cfg = JSON.parse(JSON.stringify(actCfg)), n = cfg.actions.length;
+            if (n > 2) cfg.layout = true; else delete cfg.layout;
             var it = synthItem('quick-actions', 'actions', 'Scenes', cfg, sectionKey);
-            it.folded = scenes; it.listTitle = 'Scenes';
+            it.folded = scenes; it.listTitle = 'Scenes'; it.sideH = n > 2 ? 3 : 2;
             return it;
         }
         function without(list) { return pool.filter(function (it) { return list.indexOf(it) < 0; }); }
         function sec(key, title, item, band, headerless) {
             return { key: key, title: title, items: [item], bands: [{ band: band, items: [item] }], headerless: !!headerless };
         }
-        function actBand(a) { return a.config.layout ? 'list' : 'kpi'; }
+        /* a section that is only a side item: no header, no row; layoutOnce joins it to the next section's first row */
+        function sideSec(a) { return { key: 'summary-actions', title: 'Scenes', items: [a], bands: [], side: a, headerless: true }; }
         if (statCfg && actCfg) {
-            var a1 = mkActs('summary-actions');
-            out.push({ pool: without(sensors.concat(scenes)), sections: [sec('summary-stat', statTitle, mkStat('summary-stat'), 'list'), sec('summary-actions', 'Scenes', a1, actBand(a1), true)] });
-            /* side by side: one list row, the actions in the list layout */
-            var st = mkStat('summary-stat'), shared = mkActs('summary-stat', true);
-            out.push({ pool: without(sensors.concat(scenes)), sections: [{ key: 'summary-stat', title: statTitle, items: [st, shared], bands: [{ band: 'list', items: [st, shared] }] }] });
+            /* in the stat list's row (the list takes the other columns) */
+            var st = mkStat('summary-stat'), shared = mkActs('summary-stat');
+            out.push({ pool: without(sensors.concat(scenes)), sections: [{ key: 'summary-stat', title: statTitle, items: [st, shared], bands: [{ band: 'list', items: [st] }], side: shared }] });
+            /* or in the first row of whatever follows the stat list */
+            out.push({ pool: without(sensors.concat(scenes)), sections: [sec('summary-stat', statTitle, mkStat('summary-stat'), 'list'), sideSec(mkActs('summary-actions'))] });
         }
         if (statCfg) out.push({ pool: without(sensors), sections: [sec('summary-stat', statTitle, mkStat('summary-stat'), 'list')] });
-        if (actCfg && !climate) { var a3 = mkActs('summary-actions'); out.push({ pool: without(scenes), sections: [sec('summary-actions', 'Scenes', a3, actBand(a3), false)] }); }
+        if (actCfg && !climate) out.push({ pool: without(scenes), sections: [sideSec(mkActs('summary-actions'))] });
         return out;
     }
 
@@ -1803,7 +1845,7 @@
                 });
             });
             var rows = lay.widgets.reduce(function (a, w) { return Math.max(a, w.y + w.h); }, 0);
-            return { lay: lay, inRoom: inRoom, skipped: addSkipped, rows: rows, mainRows: lay.mainH };
+            return { lay: lay, inRoom: inRoom, skipped: addSkipped, rows: rows, mainRows: lay.mainH, failed: !!lay.sideFailed };
         }
 
         /* Summary lists (overview, climate): read-only sensors leave their rooms for one quick-stat, the scenes and
@@ -1815,6 +1857,7 @@
             var base = arrange(pool, null), best = base;
             cands.forEach(function (c) {
                 var r = arrange(c.pool, c.sections);
+                if (r.failed) return;   /* the actions found no row to join: that way is not offered */
                 if (r.skipped.length < best.skipped.length || (r.skipped.length === best.skipped.length && r.mainRows < best.mainRows)) { best = r; }
             });
             chosen = best;
