@@ -1227,7 +1227,7 @@ later('replace markup: choices, confirm, escaping', function () {
     var nt = P.saveChoicesMarkup({ target: null, saveMode: 'replace', name: 'N', count: 2 }, esc);
     ok(!/value="replace"/.test(nt) && /id="dzw-name"/.test(nt)); eq(P.saveModeOf({ target: null, saveMode: 'replace' }), 'new');
     var ed = P.saveChoicesMarkup(Object.assign({}, base, { editing: true }), esc);
-    ok(/value="replace"[^>]* disabled/.test(ed) && /Leave edit mode first/.test(ed)); eq(P.saveModeOf(Object.assign({}, base, { editing: true })), 'new');
+    ok(/value="replace"[^>]* disabled/.test(ed) && /unsaved edits/.test(ed) && /data-off="1"/.test(ed)); eq(P.saveModeOf(Object.assign({}, base, { editing: true })), 'new');
     ok(/value="replace"[^>]* disabled/.test(P.saveChoicesMarkup(Object.assign({}, base, { baseState: 'loading' }), esc)));
     ok(/value="replace"[^>]* disabled/.test(P.saveChoicesMarkup(Object.assign({}, base, { baseState: 'failed', baseErr: 'Boom' }), esc)));
     return Promise.resolve();
@@ -2326,6 +2326,32 @@ eq(P.pruneExclude(null, ['p1']), []);
         eq(r2.layout.widgets.filter(function (w) { return w.type === 'dz-room'; }).length, 3);
         eq(r2.skipped, []);
     })();
+})();
+
+later('readLayout: the real Domoticz reply shape (result is an object, layout a string, isDefault a boolean)', function () {
+    /* shape read from Cmd_GetDashboardLayout / GetDashboardLayout in domoticz main/: id, name, isDefault (bool), layout (string), updated (string) */
+    var lay = JSON.stringify({ version: 1, widgets: [{ id: 'a' }, { id: 'b' }] }), seen = [];
+    fetchImpl = function (u) { seen.push(u); return reply(200, { status: 'OK', title: 'GetDashboardLayout', result: { id: 'dash-1', name: 'Home', isDefault: false, layout: lay, updated: '2026-12-05 19:00:00' } }); };
+    return P.io.makeEnv().readLayout('dash-1').then(function (b) {
+        eq([b.id, b.name, b.isDefault, b.updated, b.layout], ['dash-1', 'Home', false, '2026-12-05 19:00:00', lay]);
+        eq(seen.length, 1, 'no list round trip needed');
+        eq(P.widgetCount(b.layout), 2);
+        eq(P.replaceAvail({ target: { id: 'dash-1', name: 'Home' }, baseState: 'ready', baseline: b, editing: false, count: 5 }).ok, true);
+        fetchImpl = function () { return reply(200, { status: 'OK', result: { id: 'dash-1', name: 'Home', isDefault: true, layout: { version: 1, widgets: [] }, updated: 'u' } }); };
+        return P.io.makeEnv().readLayout('dash-1');
+    }).then(function (b2) { eq([b2.isDefault, typeof b2.layout], [true, 'string']); });
+});
+(function () {
+    var esc = win.ngEsc, base = { target: { id: 'd', name: 'N', isDefault: false }, saveMode: 'replace', baseState: 'loading', baseline: null, editing: false, count: 4, name: 'N' };
+    var h = P.saveChoicesMarkup(base, esc);
+    ok(/value="replace"[^>]* disabled data-off="1"/.test(h) && /Reading the current dashboard/.test(h)); eq(P.saveModeOf(base), 'new');
+    ok(!/value="new"[^>]* data-off/.test(h) && !/value="download"[^>]* data-off/.test(h));
+    ok(!/value="replace"[^>]* disabled/.test(P.saveChoicesMarkup(Object.assign({}, base, { baseState: 'ready', baseline: { layout: '{"widgets":[]}' } }), esc)));
+    var src = fs.readFileSync(path.join(__dirname, '..', 'src', 'js', 'dashboard-wizard.js'), 'utf8');
+    var nav = src.slice(src.indexOf('function applyNav()'), src.indexOf('function render()'));
+    ok(/data-act="savemode"/.test(nav) && /getAttribute\('data-off'\)/.test(nav) && !/b\.disabled = busy; \}\);/.test(nav), 'applyNav keeps markup-disabled controls off');
+    ok(/act === 'savemode'\) \{\s*if \(v === 'replace' && !P\.replaceAvail\(saveView\(\)\)\.ok\) return;/.test(src), 'an unavailable radio never sets the mode');
+    ok(/sc\.editMode && sc\.isDirty/.test(src), 'edit mode alone does not block a replace');
 })();
 
 console.log('dashboard-wizard tests passed: ' + checks + ' checks');

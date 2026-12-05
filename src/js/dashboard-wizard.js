@@ -1535,7 +1535,7 @@
         if (!o || o.roomPanel === 'off' || (o.goal && o.goal !== 'overview' && o.goal !== 'lights')) return null;
         for (i = 0; i < ws.length; i++) {
             w = ws[i];
-            if (w && w.panel && w.overflow > 2) return 'The room panel is ' + w.overflow + ' rows taller than the rest of the page. Try \'Large rooms as side panel\' or fewer rooms.';
+            if (w && w.panel && w.overflow > 2) return 'The room panel is ' + w.overflow + ' rows taller than the rest of the page. Try the \'Room panel\' option or fewer rooms.';
             if (w && w.panelNone) {
                 return w.reason === 'norooms' ? 'There is no room to put in the side panel.'
                      : w.reason === 'main' ? 'The side panel was left out: nothing else would be left on the page.'
@@ -2265,7 +2265,7 @@
         readback_failed: 'The dashboard was saved, but it could not be read back to verify it. Open it from the dashboard list and check it.',
         create_unknown: 'The connection dropped while saving. The dashboard may have been created; check the dashboard list before saving again.',
         no_target: 'No dashboard is open, so there is nothing to replace. Save it as a new dashboard instead.',
-        dd_editing: 'The dashboard is in edit mode. Save or cancel your edits there first. Nothing was written.',
+        dd_editing: 'The dashboard has unsaved edits. Save or cancel them there first. Nothing was written.',
         target_gone: 'The dashboard to replace no longer exists. Nothing was written. Save it as a new dashboard instead.',
         update_precheck: 'Could not read the current dashboard, so nothing was written. You can still download the JSON.',
         conflict: 'This dashboard was changed elsewhere after you opened this step. Nothing was written. The widget count below is updated: confirm again to replace it.',
@@ -2342,7 +2342,7 @@
     /* st: { target, saveMode, baseState, baseline, baseErr, editing, count, name }. */
     function replaceAvail(st) {
         if (!st || !st.target) return { shown: false, ok: false, hint: '' };
-        if (st.editing) return { shown: true, ok: false, hint: 'Leave edit mode first' };
+        if (st.editing) return { shown: true, ok: false, hint: 'Unavailable: the dashboard has unsaved edits. Save or cancel them first.' };
         if (st.baseState === 'failed') return { shown: true, ok: false, hint: st.baseErr || MESSAGES.update_precheck };
         if (st.baseState !== 'ready' || !st.baseline) return { shown: true, ok: false, hint: 'Reading the current dashboard...' };
         var n = widgetCount(st.baseline.layout);
@@ -2358,7 +2358,7 @@
         var mode = saveModeOf(st), ra = replaceAvail(st);
         function row(v, label, hint, disabled) {
             return '<div class="dzw-choice"><label class="dzw-check"><input type="radio" class="dzw-radio" name="dzw-savemode" value="' + v + '" data-act="savemode" data-v="' + v +
-                '" data-k="mode-' + v + '" aria-describedby="dzw-mode-' + v + '-hint"' + (mode === v ? ' checked' : '') + (disabled ? ' disabled' : '') + '> ' +
+                '" data-k="mode-' + v + '" aria-describedby="dzw-mode-' + v + '-hint"' + (mode === v ? ' checked' : '') + (disabled ? ' disabled data-off="1"' : '') + '> ' +
                 '<span>' + label + '</span></label><span class="dzw-hint" id="dzw-mode-' + v + '-hint">' + esc(hint) + '</span></div>';
         }
         var h = '<fieldset class="dzw-field dzw-choices" role="radiogroup"><legend class="dzw-label">How to save</legend>' +
@@ -2495,7 +2495,9 @@
             throw d || {};
         });
     }
-    function isEditing() { var sc = ddScope(); return !!(sc && sc.editMode); }
+    /* The wizard button sits in DD's edit toolbar, so the wizard is normally opened IN edit mode. Edit mode alone is
+       harmless (the server copy is what the baseline reads); only unsaved edits (isDirty) would be lost or clash. */
+    function isEditing() { var sc = ddScope(); return !!(sc && sc.editMode && sc.isDirty); }
     function mutate(params) {
         if (typeof window.ngApiMutate !== 'function') {
             return Promise.reject({ error: 'no_helper', message: 'ngApiMutate is not available' });
@@ -2801,7 +2803,7 @@
         next.disabled = busy || !ready || (S.step === 3 && !S.result.layout.widgets.length) ||
                         (S.step === 1 && P.roomsRequired(S.goal) && !S.summary.plans.some(function (p) { return planOn(p.idx); }) && !S.unassigned);
         if (x) x.disabled = busy;
-        Array.prototype.forEach.call(root.querySelectorAll('[data-act="save"],[data-act="download"],[data-act="replace"],[data-act="replace-confirm"],[data-act="replace-cancel"],[data-act="undo"],[data-act="download-old"],[data-act="done-close"],[data-act="savemode"],#dzw-name'), function (b) { b.disabled = busy; });
+        Array.prototype.forEach.call(root.querySelectorAll('[data-act="save"],[data-act="download"],[data-act="replace"],[data-act="replace-confirm"],[data-act="replace-cancel"],[data-act="undo"],[data-act="download-old"],[data-act="done-close"],[data-act="savemode"],#dzw-name'), function (b) { b.disabled = busy || b.getAttribute('data-off') === '1'; });
     }
 
     function render() {
@@ -2876,6 +2878,7 @@
         }, function (e) {
             if (!S || !S.target || S.target.id !== id) return;
             var c = P.classifyError(e);
+            try { console.warn('[Nightglass] dashboard wizard: could not read the dashboard to replace', e); } catch (_) { /* no console */ }
             S.baseState = 'failed';
             S.baseErr = c.type === 'auth' ? P.MESSAGES.no_identity : (c.type === 'network' ? P.MESSAGES.network : P.MESSAGES.update_precheck);
             render();
@@ -3040,7 +3043,9 @@
         else if (act === 'rpanel') { S.roomPanel = v === 'off' || v === 'all' ? v : 'auto'; render(); }
         else if (act === 'pside') { S.panelSide = v === 'left' ? 'left' : 'right'; render(); }
         else if (act === 'pwidth') { S.panelW = v === '8' ? 8 : 6; render(); }
-        else if (act === 'savemode') { S.saveMode = v === 'replace' || v === 'download' ? v : 'new'; S.confirm = false; render(); }
+        else if (act === 'savemode') {
+            if (v === 'replace' && !P.replaceAvail(saveView()).ok) return;   /* an unavailable choice never becomes the mode */
+            S.saveMode = v === 'replace' || v === 'download' ? v : 'new'; S.confirm = false; render(); }
         else if (act === 'replace') { S.confirm = true; render(); var cb = root.querySelector('[data-k="replace-cancel"]'); if (cb) cb.focus(); }
         else if (act === 'replace-cancel') { S.confirm = false; render(); var rb = root.querySelector('[data-k="replace"]'); if (rb) rb.focus(); }
         else if (act === 'replace-confirm') doReplace();
