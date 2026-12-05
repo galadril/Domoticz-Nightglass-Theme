@@ -2560,8 +2560,8 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     var OX = FIXTURES.outdoor, OES = FIXTURES.outdoorES;
 
     /* the goal list */
-    eq(P.GOALS.map(function (g) { return g.id; }), ['overview', 'lights', 'energy', 'temperature', 'weather', 'wallpanel', 'system', 'insights']);
-    eq(P.TEMPLATES, ['overview', 'lights', 'energy', 'temperature', 'weather', 'wallpanel', 'system', 'insights']);
+    eq(P.GOALS.map(function (g) { return g.id; }), ['overview', 'lights', 'energy', 'temperature', 'weather', 'wallpanel', 'system', 'insights', 'custom']);
+    eq(P.TEMPLATES, ['overview', 'lights', 'energy', 'temperature', 'weather', 'wallpanel', 'system', 'insights', 'custom']);
     eq(P.TEMPLATES.indexOf('climate'), -1, 'Temperature replaces Climate');
     eq(gen(OX, { template: 'climate' }), gen(OX, { template: 'temperature' }), 'the old template name is an alias');
 
@@ -2644,7 +2644,7 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     eq(P.goalAvailable('system', dataOf(FIXTURES.empty)), null);
     ok(P.goalAvailable('system', dataOf(FIXTURES.empty, { registry: registryOf({}, ['system-status']) })), 'no system-status in the registry');
     var cards = P.goalCardsMarkup('weather', dataOf(FIXTURES.empty, { registry: registryOf({}, ['system-status']) }), win.ngEsc);
-    eq((cards.match(/<button/g) || []).length, 8, 'a card per goal');
+    eq((cards.match(/<button/g) || []).length, 9, 'a card per goal');
     ok(/<button[^>]*aria-pressed="false"[^>]*aria-disabled="true" data-off="1"[^>]*data-v="system"/.test(cards), 'system card aria-disabled with data-off');
     ok(cards.indexOf('aria-describedby') < 0, 'the reason is inside the button (its name), not also its description: read once');
     ok(/<button[^>]*aria-pressed="false"[^>]*aria-disabled="true" data-off="1"[^>]*data-v="weather"/.test(P.goalCardsMarkup('overview', dataOf(FIXTURES.empty), win.ngEsc)), 'weather card aria-disabled');
@@ -2679,10 +2679,10 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     ok(P.emptyText('weather') !== P.emptyText('lights') && P.emptyText('wallpanel') !== P.emptyText('system') && P.emptyText('temperature') !== P.emptyText('insights'));
 
     /* option rules per goal */
-    eq(P.TEMPLATES.map(function (t) { return P.roomsRequired(t); }), [true, true, false, true, false, false, false, false]);
-    eq(P.TEMPLATES.map(function (t) { return P.periodChipsFor(t, 'month', function (a) { return a; }, win.ngEsc) !== ''; }), [false, false, false, true, true, false, false, true]);
-    eq(P.TEMPLATES.map(function (t) { return P.summaryOptionApplies(t); }), [true, false, false, true, false, false, false, false]);
-    eq(P.TEMPLATES.map(function (t) { return P.panelOptionsHtml({ goal: t, roomPanel: 'auto', panelSide: 'right', panelW: 6 }) !== ''; }), [true, true, false, false, false, true, false, false]);
+    eq(P.TEMPLATES.map(function (t) { return P.roomsRequired(t); }), [true, true, false, true, false, false, false, false, false]);
+    eq(P.TEMPLATES.map(function (t) { return P.periodChipsFor(t, 'month', function (a) { return a; }, win.ngEsc) !== ''; }), [false, false, false, true, true, false, false, true, true]);
+    eq(P.TEMPLATES.map(function (t) { return P.summaryOptionApplies(t); }), [true, false, false, true, false, false, false, false, false]);
+    eq(P.TEMPLATES.map(function (t) { return P.panelOptionsHtml({ goal: t, roomPanel: 'auto', panelSide: 'right', panelW: 6 }) !== ''; }), [true, true, false, false, false, true, false, false, true]);
     ok(P.panelOptionsHtml({ goal: 'wallpanel', roomPanel: 'off', panelSide: 'right', panelW: 6 }).indexOf('No rooms') >= 0 && P.panelOptionsHtml({ goal: 'overview', roomPanel: 'off', panelSide: 'right', panelW: 6 }).indexOf('No rooms') < 0);
 
     /* forbidden widget types and outdoor sensors, over every fixture, template and option */
@@ -2910,7 +2910,7 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     /* registry fuzz (seeded, 200 runs): fill bands, the wall panel and System under random limits stay inside them and never overlap */
     (function () {
         var seed = 12345;
-        function rnd(n) { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; }
+        function rnd(n) { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; seed >>>= 0; return seed % n; }   /* xorshift32: the low bits of the old LCG alternate */
         var TYPES = ['dz-device', 'dz-scene', 'clock', 'weather', 'weather-forecast', 'sun-info', 'moon-phase', 'camera-feed', 'quick-actions', 'temperature-graph', 'rain-chart', 'wind-chart', 'baro', 'custom-chart', 'system-status', 'battery-monitor', 'timeout-monitor', 'activity-log', 'domoticz-log', 'kwh-top-consumers', 'dz-room'];
         for (var run = 0; run < 200; run++) {
             var extra = {};
@@ -3016,6 +3016,407 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     };
     Object.keys(GOLD_NEW).forEach(function (k) { eq(rec[k], GOLD_NEW[k], 'golden ' + k); });
     eq(Object.keys(rec).sort(), Object.keys(GOLD_NEW).sort());
+})();
+
+/* ── Custom mode ──────────────────────────────────────────────────── */
+(function () {
+    var F = P.DD_FILTER, SPECS = P.WIDGET_SPECS;
+    function cd(fx, extra) { return Object.assign({ plans: fx.plans, devices: JSON.parse(JSON.stringify(fx.devices)), scenes: fx.scenes || [], registry: REG }, extraOf(fx), extra || {}); }
+    function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; var t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+    function sel(specs) { return P.normaliseSelection({ template: '', specs: specs }); }
+    function of(r, t) { return r.layout.widgets.filter(function (w) { return w.type === t; }); }
+    var BASE = { density: 'dense', headers: true, roomPanel: 'auto', cap: 48 };
+    function build(fx, specs, o, extra) { return P.buildCustom(cd(fx, extra), sel(specs), Object.assign({}, BASE, o || {})); }
+
+    /* the goal, the steps */
+    eq(P.GOALS[P.GOALS.length - 1].id, 'custom');
+    eq(P.stepsFor('custom'), ['goal', 'widgets', 'devices', 'options', 'preview', 'save']);
+    eq(P.stepsFor('overview'), ['goal', 'rooms', 'options', 'preview', 'save']);
+    eq(P.stepsFor('climate'), P.stepsFor('temperature'));
+    P.stepsFor('custom').concat(P.stepsFor('energy')).forEach(function (id) { ok(P.STEP_DEF[id] && P.STEP_DEF[id].label && P.STEP_DEF[id].icon, 'step ' + id); });
+    eq(P.defaultName('custom', []), 'Nightglass – Custom');
+    ok(/Nothing to place yet/.test(P.emptyText('custom')));
+    eq(P.defOf('custom').custom, 1);
+    ok(P.goalAvailable('custom', cd(FIXTURES.empty)) === null, 'custom is never off');
+    ok(P.goalCardsMarkup('custom', cd(FIXTURES.empty), win.ngEsc).indexOf('data-k="goal-custom"') >= 0);
+
+    /* the specs */
+    var modes = {};
+    SPECS.forEach(function (s) {
+        var m = P.instanceMode(s); modes[s.type] = m;
+        ok(/^(each|one|slots)$/.test(m), s.type + ' mode');
+        if (s.slots) s.slots.forEach(function (sl) { ok(F[sl.filter], s.type + ' slot filter'); ok(typeof sl.key === 'string' && sl.label, s.type + ' slot key'); });
+        if (!s.custom) ok(['text-note', 'energy-dashboard', 'self-sufficiency', 'battery-status', 'energy-weather'].indexOf(s.type) >= 0, s.type + ' is not offered');
+    });
+    eq([modes['dz-device'], modes['dz-room'], modes['weather'], modes['combo-thermostat'], modes['quick-actions'], modes['custom-chart'], modes['clock'], modes['google-calendar']], ['each', 'each', 'slots', 'slots', 'one', 'one', 'one', 'one']);
+    eq(P.instanceMode(null), 'none');
+    eq(SPECS.filter(function (s) { return s.type === 'dz-room'; })[0].build(['7'], {}), { planIdx: '7' });
+    eq(SPECS.filter(function (s) { return s.type === 'dz-room'; })[0].build([], { planIdx: 3 }), { planIdx: '3' });
+
+    /* stripPickKeys, normaliseSelection */
+    eq(P.stripPickKeys({ deviceIdx: '1', layout: true, devices: [], actions: [], device3: 'x', metric2: 'te', title: 'T', range: 'month', planIdx: '1', tempIdx: '2' }), { title: 'T', range: 'month' });
+    eq(P.normaliseSelection(null), { template: '', specs: [] });
+    eq(P.normaliseSelection('x'), { template: '', specs: [] });
+    var dirty = { template: 'energy', specs: [
+        { type: 'dz-device', picks: ['1', 1, '1', 'x', '2;3', '', null, {}, ' 4'], config: { title: 'a', n: 1, f: function () {}, o: { a: 1 }, deviceIdx: '9', ok: true, nan: NaN, long: new Array(300).join('x') } },
+        { type: 'text-note', picks: ['1'], config: {} }, { type: 'nope', picks: [] }, null, 5, { type: 'hasOwnProperty' },
+        { type: 'quick-actions', picks: [{ kind: 'scene', idx: '5', label: 'S' }, { kind: 'bogus', idx: '6' }, { kind: 'switch', idx: 'x' }, { kind: 'scene', idx: '5', label: 'dup' }, '7'] },
+        { type: 'weather', picks: ['1', '', '3', '4', '5'] }, { type: 'clock', picks: ['1'], config: { __proto__: { x: 1 } } }
+    ] };
+    var ns = P.normaliseSelection(dirty);
+    eq(ns.template, 'energy');
+    eq(ns.specs.map(function (e) { return e.type; }), ['dz-device', 'quick-actions', 'weather', 'clock']);
+    eq(ns.specs[0].picks, ['1'], 'bad idx and duplicates dropped');
+    eq(ns.specs[0].config.title, 'a'); eq(ns.specs[0].config.n, 1); eq(ns.specs[0].config.ok, true);
+    ok(!('f' in ns.specs[0].config) && !('o' in ns.specs[0].config) && !('deviceIdx' in ns.specs[0].config) && !('nan' in ns.specs[0].config), 'only primitives, no pick keys');
+    eq(ns.specs[0].config.long.length, 200);
+    eq(ns.specs[1].picks.map(function (p) { return p.idx; }), ['5']);
+    eq(ns.specs[2].picks, ['1', '', '3']);
+    eq(ns.specs[3].picks, [], 'a widget with nothing to pick has no picks');
+    eq(P.normaliseSelection(ns), ns, 'idempotent');
+    eq(P.normaliseSelection({ template: 'custom', specs: [] }).template, '');
+    var many = []; for (var mi = 0; mi < 100; mi++) many.push({ type: 'clock' });
+    eq(P.normaliseSelection({ specs: many }).specs.length, 64);
+    var pk = []; for (mi = 0; mi < 300; mi++) pk.push(String(mi));
+    eq(P.normaliseSelection({ specs: [{ type: 'dz-device', picks: pk }] }).specs[0].picks.length, 200);
+    eq(P.customWidgetCount(P.normaliseSelection({ specs: [{ type: 'dz-device', picks: ['1', '2', '3'] }, { type: 'clock' }, { type: 'dz-scene', picks: [] }, { type: 'weather', picks: ['1'] }] })), 3 + 1 + 1 + 1);
+    eq(P.customWidgetCount(null), 0);
+
+    /* selection edits */
+    var s0 = sel([]), s1 = P.selectionToggleType(s0, 'clock', true);
+    eq(s1.specs.map(function (e) { return e.type; }), ['clock']);
+    eq(P.selectionToggleType(s1, 'clock', true), s1);
+    eq(P.selectionToggleType(s1, 'clock', false).specs, []);
+    var s2 = P.selectionToggleType(s0, 'dz-device', true);
+    s2 = P.selectionTogglePick(s2, 0, '5', true); s2 = P.selectionTogglePick(s2, 0, '6', true);
+    eq(s2.specs[0].picks, ['5', '6']);
+    eq(P.selectionTogglePick(s2, 0, '5', false).specs[0].picks, ['6']);
+    var s3 = P.selectionToggleType(s0, 'custom-chart', true);
+    for (mi = 1; mi <= 12; mi++) s3 = P.selectionTogglePick(s3, 0, String(mi), true);
+    eq(s3.specs[0].picks.length, 10, 'an aggregate stops at its limit');
+    var s4 = P.selectionSetSlot(P.selectionToggleType(s0, 'weather', true), 0, 2, '8');
+    eq(s4.specs[0].picks, ['', '', '8']);
+    eq(P.selectionSetSlot(s4, 0, 5, '1'), s4, 'no such slot');
+
+    /* availability */
+    var OXd = cd(FIXTURES.outdoor);
+    eq(P.customAvailable('clock', OXd), null);
+    ok(/Not available/.test(P.customAvailable('clock', cd(FIXTURES.outdoor, { registry: registryOf({}, ['clock']) }))));
+    ok(/Not available/.test(P.customAvailable('nope', OXd)));
+    ok(/location/.test(P.customAvailable('weather-forecast', Object.assign({}, OXd, { forecastLocation: false }))));
+    ok(/location/.test(P.customAvailable('sun-info', Object.assign({}, OXd, { forecastLocation: null }))));
+    eq(P.customAvailable('moon-phase', Object.assign({}, OXd, { forecastLocation: true })), null);
+    ok(/admin/.test(P.customAvailable('domoticz-log', Object.assign({}, OXd, { isAdmin: false }))));
+    eq(P.customAvailable('domoticz-log', Object.assign({}, OXd, { isAdmin: true })), null);
+    ok(/camera/i.test(P.customAvailable('camera-feed', Object.assign({}, OXd, { cameras: [] }))));
+
+    /* candidates */
+    var CX = cd(FIXTURES.mixed), cands = P.customCandidates(CX, 'dz-device');
+    ok(cands.length >= 10 && cands.every(function (c) { return c.idx && c.name && c.kind === 'device' && c.key === c.idx; }), 'devices');
+    eq(cands.map(function (c) { return c.name; }), cands.map(function (c) { return c.name; }).slice().sort(function (a, b) { return a.localeCompare(b); }), 'sorted by name');
+    eq(P.customCandidates(CX, 'dz-device'), cands); ok(P.customCandidates(CX, 'dz-device') === cands, 'memoised on the data');
+    ok(!P.customCandidates(cd(FIXTURES.mixed), 'dz-device').some(function (c) { return /Hidden|^\$/.test(c.name); }), 'no hidden device');
+    eq(P.customCandidates(CX, 'temperature-graph').map(function (c) { return c.idx; }).every(function (i) { return F.temp(CX.devices.filter(function (d) { return d.idx === i; })[0]); }), true);
+    eq(P.customCandidates(CX, 'nope'), []);
+    var withScenes = cd(FIXTURES.big);
+    eq(P.customCandidates(withScenes, 'dz-scene').map(function (c) { return c.kind; }).filter(function (k, i, a) { return a.indexOf(k) === i; }), ['scene']);
+    var qa = P.customCandidates(withScenes, 'quick-actions');
+    ok(qa.some(function (c) { return c.kind === 'scene'; }) && qa.some(function (c) { return c.kind === 'switch'; }), 'actions: scenes and switches');
+    ok(qa.every(function (c) { return c.key === c.kind + ':' + c.idx; }));
+    eq(P.customCandidates(OXd, 'camera-feed').length, P.camerasUsable(OXd.cameras).length);
+    eq(P.customCandidates(cd(FIXTURES.mixed), 'dz-room').map(function (c) { return c.name; }).sort(), ['Buiten', 'Kitchen', 'Living']);
+    eq(P.customCandidates(CX, 'weather', 0).every(function (c) { return F.temp(CX.devices.filter(function (d) { return d.idx === c.idx; })[0]); }), true);
+
+    /* filterCandidates */
+    var L = [{ idx: '1', key: '1', name: 'Alpha lamp', room: 'Living' }, { idx: '2', key: '2', name: 'beta', room: 'Kitchen' }, { idx: '3', key: '3', name: 'Gamma', room: 'LIVING room' }];
+    eq(P.filterCandidates(L, '', [], 50), { items: L, total: 3 });
+    eq(P.filterCandidates(L, 'LIV', [], 50).items.map(function (c) { return c.idx; }), ['1', '3']);
+    eq(P.filterCandidates(L, 'BETA', [], 50).items.map(function (c) { return c.idx; }), ['2']);
+    eq(P.filterCandidates(L, '', ['3'], 50).items.map(function (c) { return c.idx; }), ['3', '1', '2'], 'picked first');
+    eq(P.filterCandidates(L, '', [], 2), { items: L.slice(0, 2), total: 3 });
+    eq(P.filterCandidates(L, 'zzz', [], 5), { items: [], total: 0 });
+    eq(P.filterCandidates(null, null, null, 5), { items: [], total: 0 });
+
+    /* a preset read back and placed again (every template, every fixture) */
+    function multiset(r, d) {
+        var out = [];
+        r.layout.widgets.forEach(function (w) {
+            if (w.type === 'text-note') return;
+            var c = w.config || {}, k = [w.type], sp = SPECS.filter(function (x) { return x.type === w.type; })[0];
+            /* a template may guess a device the Dynamic Dashboard picker would not offer (a gas meter with no SwitchTypeVal): Custom refuses those */
+            if (d && sp && sp.filter && sp.needs === 'device' && c.deviceIdx != null && !F[sp.filter](d.devices.filter(function (x) { return String(x.idx) === String(c.deviceIdx); })[0])) return;
+            ['deviceIdx', 'sceneIdx', 'planIdx', 'cameraIdx', 'tempDeviceIdx', 'setpointDeviceIdx', 'tempIdx', 'windIdx', 'baroIdx'].forEach(function (key) { if (c[key] != null) k.push(key + '=' + c[key]); });
+            (c.devices || []).forEach(function (d) { k.push('d=' + d.idx); });
+            (c.actions || []).forEach(function (a) { k.push('a=' + a.type + a.idx); });
+            for (var i = 1; i <= 10; i++) if (c['device' + i] != null) k.push('c' + i + '=' + c['device' + i]);
+            out.push(k.join('|'));
+        });
+        return out.sort();
+    }
+    var rt = 0;
+    Object.keys(FIXTURES).forEach(function (fx) {
+        ALL.forEach(function (t) {
+            [{}, { density: 'comfortable' }].forEach(function (oo) {
+                var d = cd(FIXTURES[fx], { forecastLocation: true, isAdmin: true }), o = Object.assign({ cap: 48, headers: true }, oo), orig = P.generate(d, Object.assign({ template: t }, o));
+                var s = P.selectionFromResult(orig, t), again = P.buildCustom(d, s, Object.assign({}, o));
+                var left = orig.layout.widgets.filter(function (w) { return w.type !== 'text-note'; }).length, lab = fx + '/' + t + '/' + JSON.stringify(oo);
+                if (left >= 48) return;
+                /* a template can place a widget Custom does not take (an energy widget that is not offered): those come through the selection too */
+                eq(multiset(again, d), multiset(orig, d), 'round trip ' + lab);
+                invariants(again, REG, { cap: 48 }, 'custom round trip ' + lab);
+                rt++;
+            });
+        });
+    });
+    ok(rt > 40, 'round trips ran: ' + rt);
+    eq(P.selectionFromResult(null, 'overview'), { template: 'overview', specs: [] });
+    eq(P.selectionFromResult({ layout: { widgets: [{ type: 'text-note', config: {} }, { type: 'nope', config: {} }] } }, 'x').specs, []);
+
+    /* placing */
+    var M = FIXTURES.mixed, r1 = build(M, [{ type: 'dz-device', picks: ['1', '2', '999', '3'] }]);
+    eq(of(r1, 'dz-device').map(function (w) { return w.config.deviceIdx; }).sort(), ['1', '2', '3'], 'the picks are placed (the bands order them: tiles before compact tiles)');
+    eq(r1.skipped.filter(function (s) { return !s.part; }).map(function (s) { return [s.idx, s.reason]; }), [['999', 'Device not available (hidden, unused or removed)']]);
+    eq(of(r1, 'text-note').length, 1, 'one header (Devices)');
+    eq(of(build(M, [{ type: 'dz-device', picks: ['1', '2'] }], { headers: false }), 'text-note').length, 0);
+    var hid = JSON.parse(JSON.stringify(M.devices)); hid[0].Used = 0; hid[1].PlanIDs = [9];
+    var r2 = P.buildCustom(Object.assign(cd(M), { devices: hid }), sel([{ type: 'dz-device', picks: [hid[0].idx, hid[1].idx, hid[2].idx] }]), BASE);
+    eq(of(r2, 'dz-device').length, 1, 'unused and hidden picks are not placed');
+    eq(r2.skipped.length, 2, 'each reported once');
+    eq(r2.skipped.map(function (s) { return s.reason; }), ['Device not available (hidden, unused or removed)', 'Device not available (hidden, unused or removed)']);
+    var r3 = build(M, [{ type: 'temperature-graph', picks: ['1', '3'] }]);
+    eq(r3.skipped.map(function (s) { return [s.idx, s.reason]; }), [['1', 'Not a Temperature graph device']]);
+    eq(of(r3, 'temperature-graph').length, 1);
+    var r4 = build(M, [{ type: 'dz-device', picks: [] }]);
+    eq([r4.layout.widgets.length, r4.skipped.length, r4.skipped[0].reason], [0, 1, 'No device picked']);
+    eq(build(M, []).layout.widgets, []);
+    eq(P.resultEmpty(build(M, []), 'custom'), true);
+    /* 20 devices all placed */
+    var big = FIXTURES.big, ids = P.customCandidates(cd(big), 'dz-device').slice(0, 20).map(function (c) { return c.idx; });
+    var rb = build(big, [{ type: 'dz-device', picks: ids }]);
+    eq(of(rb, 'dz-device').map(function (w) { return w.config.deviceIdx; }).sort(), ids.slice().sort(), '20 picks, 20 widgets');
+    eq(rb.skipped.length, 0); invariants(rb, REG, { cap: 48 }, '20 devices');
+    ok(of(rb, 'text-note').length === 1, 'a header');
+    /* one section without headers */
+    var rb2 = build(big, [{ type: 'dz-device', picks: ids }, { type: 'clock' }, { type: 'system-status' }], { headers: false });
+    eq(of(rb2, 'text-note').length, 0);
+    var rb3 = build(big, [{ type: 'dz-device', picks: ids }, { type: 'clock' }, { type: 'system-status' }]);
+    eq(of(rb3, 'text-note').length, 3, 'a header per category: devices, info, system');
+    /* each pick is a widget of its own with the name; entry config wins */
+    var rc = build(M, [{ type: 'gauge', picks: ['3'], config: { title: 'Mine', min: 5, max: 30 } }]);
+    eq([of(rc, 'gauge')[0].config.title, of(rc, 'gauge')[0].config.min, of(rc, 'gauge')[0].config.max, of(rc, 'gauge')[0].config.deviceIdx], ['Mine', 5, 30, '3']);
+    /* url and content widgets are empty, listed in the note */
+    var ru = build(M, [{ type: 'google-calendar', config: { calendarUrl: 'https://x.test/c.ics' } }, { type: 'rss-feed' }, { type: 'html-widget' }, { type: 'iframe-embed' }, { type: 'image-widget' }]);
+    ['google-calendar', 'rss-feed', 'html-widget', 'iframe-embed', 'image-widget'].forEach(function (t) { eq(of(ru, t).map(function (w) { return w.config; }), [{}], t + ' is placed empty'); });
+    eq(ru.skipped.length, 0);
+    var note = P.customNoteText(sel([{ type: 'google-calendar' }, { type: 'rss-feed' }]));
+    ok(/Calendar, RSS feed are placed empty\. Set their address in the dashboard editor\./.test(note), note);
+    ok(/^HTML is placed empty\. Set its content/.test(P.customNoteText(sel([{ type: 'html-widget' }]))));
+    eq(P.customNoteText(sel([{ type: 'clock' }])), '');
+    eq(P.customNoteText(null), '');
+    /* period */
+    ['day', 'week', 'month', 'year'].forEach(function (p) {
+        var rp = build(FIXTURES.outdoor, [{ type: 'energy-chart', picks: [P.customCandidates(cd(FIXTURES.outdoor), 'energy-chart')[0].idx] }, { type: 'rain-chart', picks: [P.customCandidates(cd(FIXTURES.outdoor), 'rain-chart')[0].idx] },
+            { type: 'wind-chart', picks: [P.customCandidates(cd(FIXTURES.outdoor), 'wind-chart')[0].idx] }, { type: 'temperature-graph', picks: [P.customCandidates(cd(FIXTURES.outdoor), 'temperature-graph')[0].idx] },
+            { type: 'custom-chart', picks: [P.customCandidates(cd(FIXTURES.outdoor), 'custom-chart')[0].idx] }], { period: p });
+        eq(of(rp, 'energy-chart')[0].config.chartType, P.PERIOD_MAP.energy[p][0]);
+        eq(of(rp, 'rain-chart')[0].config.chartType, P.PERIOD_MAP.rain[p]);
+        eq(of(rp, 'wind-chart')[0].config.chartType, P.PERIOD_MAP.wind[p]);
+        eq(of(rp, 'temperature-graph')[0].config.chartType, P.PERIOD_MAP.temp[p]);
+        eq(of(rp, 'custom-chart')[0].config.range, P.PERIOD_MAP.custom[p]);
+    });
+    var tg = P.customCandidates(cd(FIXTURES.outdoor), 'temperature-graph')[0].idx;
+    eq(of(build(FIXTURES.outdoor, [{ type: 'temperature-graph', picks: [tg], config: { chartType: 'last_year' } }], { period: 'day' }), 'temperature-graph')[0].config.chartType, 'last_year', 'the entry config wins');
+    eq(P.periodCfg('clock', 'day'), {});
+    /* quick-actions */
+    var sc6 = []; for (var si = 0; si < 6; si++) sc6.push({ idx: String(500 + si), Name: 'Scene ' + si, Type: 'Scene' });
+    var qd = Object.assign({}, FIXTURES.mixed, { scenes: sc6 });
+    var qacts = P.customCandidates(cd(qd), 'quick-actions').filter(function (c) { return c.kind === 'scene'; }).map(function (c) { return { kind: c.kind, idx: c.idx, label: c.name }; });
+    eq(qacts.length, 6);
+    var rq = build(qd, [{ type: 'quick-actions', picks: qacts }, { type: 'dz-device', picks: ['1', '2', '3', '4'] }]);
+    var qw = of(rq, 'quick-actions')[0];
+    ok(qw && qw.h >= P.actionsRows(6), 'actions block is as tall as its list: ' + (qw && qw.h));
+    eq(qw.config.actions.length, 6); eq(rq.skipped.length, 0);
+    invariants(rq, REG, { cap: 48 }, 'quick-actions');
+    var rq2 = build(qd, [{ type: 'quick-actions', picks: qacts }]);
+    ok(of(rq2, 'quick-actions')[0].h >= P.actionsRows(6), 'actions alone: a row of its own'); eq(of(rq2, 'quick-actions')[0].config.actions.length, 6);
+    invariants(rq2, REG, { cap: 48 }, 'quick-actions alone');
+    var rq3 = build(qd, [{ type: 'quick-actions', picks: qacts.slice(0, 2) }, { type: 'clock' }]);
+    eq(of(rq3, 'quick-actions').length, 1); invariants(rq3, REG, { cap: 48 }, 'two actions');
+    var rq4 = build(qd, [{ type: 'quick-actions', picks: [{ kind: 'scene', idx: '9999', label: 'gone' }] }]);
+    eq(rq4.layout.widgets.length, 0); eq(rq4.skipped.length > 0, true);
+    /* slots */
+    var OXs = FIXTURES.outdoor, tmp = P.customCandidates(cd(OXs), 'weather', 0), wnd = P.customCandidates(cd(OXs), 'weather', 1), bar = P.customCandidates(cd(OXs), 'weather', 2);
+    ok(tmp.length && wnd.length, 'outdoor has temp and wind');
+    var rw = build(OXs, [{ type: 'weather', picks: [tmp[0].idx, wnd[0].idx, bar.length ? bar[0].idx : ''] }]);
+    eq(of(rw, 'weather')[0].config.tempIdx, tmp[0].idx); eq(of(rw, 'weather')[0].config.windIdx, wnd[0].idx);
+    var rw2 = build(OXs, [{ type: 'weather', picks: ['', wnd[0].idx] }]);
+    eq(of(rw2, 'weather').length, 0); eq(rw2.skipped[0].reason, 'No temperature picked');
+    var rw3 = build(OXs, [{ type: 'weather', picks: [tmp[0].idx, tmp[0].idx] }]);
+    eq(of(rw3, 'weather').length, 1); eq(rw3.skipped.length, 1); eq(rw3.skipped[0].part, true); eq(rw3.skipped[0].reason, 'Not a wind device'); ok(!('windIdx' in of(rw3, 'weather')[0].config));
+    var rw4 = build(OXs, [{ type: 'weather', picks: [] }]); eq(rw4.skipped.map(function (s) { return s.reason; }), ['No device picked']);
+    var th = P.customCandidates(cd(FIXTURES.mixed), 'combo-thermostat', 1)[0], tt = P.customCandidates(cd(FIXTURES.mixed), 'combo-thermostat', 0)[0];
+    var rt2 = build(FIXTURES.mixed, [{ type: 'combo-thermostat', picks: [tt.idx, th.idx] }]);
+    eq(of(rt2, 'combo-thermostat')[0].config, { tempDeviceIdx: tt.idx, setpointDeviceIdx: th.idx });
+    eq(build(FIXTURES.mixed, [{ type: 'combo-thermostat', picks: [tt.idx] }]).skipped[0].reason, 'No setpoint picked');
+    /* a type the registry does not know is reported */
+    var rn = P.buildCustom(cd(M, { registry: registryOf({}, ['gauge']) }), sel([{ type: 'gauge', picks: ['3'] }, { type: 'dz-device', picks: ['1'] }]), BASE);
+    eq(of(rn, 'gauge').length, 0); ok(rn.skipped.some(function (s) { return /not available/.test(s.reason); }));
+    /* forecast and log without their context */
+    var rf = P.buildCustom(cd(M, { forecastLocation: false, isAdmin: false }), sel([{ type: 'weather-forecast' }, { type: 'domoticz-log' }, { type: 'clock' }]), BASE);
+    eq(rf.layout.widgets.filter(function (w) { return w.type !== 'text-note'; }).map(function (w) { return w.type; }), ['clock']);
+    eq(rf.skipped.map(function (s) { return s.reason; }).sort(), ['Needs a location set in Domoticz', 'Needs an admin account']);
+    /* rooms */
+    var rm = FIXTURES.house, rcs = P.customCandidates(cd(rm), 'dz-room'), rids = rcs.map(function (c) { return c.idx; });
+    ok(rids.length >= 2, 'the house has rooms');
+    var devPicks = P.customCandidates(cd(rm), 'dz-device').slice(0, 12).map(function (c) { return c.idx; });
+    var rr = build(rm, [{ type: 'dz-device', picks: devPicks }, { type: 'dz-room', picks: rids }], { roomPanel: 'all' });
+    eq(of(rr, 'dz-room').map(function (w) { return w.config.planIdx; }).sort(), rids.slice().sort());
+    eq(rr.panel ? rr.panel.ids.length : -1, rids.length, 'panel ids equal the rooms'); invariants(rr, REG, { cap: 48 }, 'rooms all');
+    var rr2 = build(rm, [{ type: 'dz-device', picks: devPicks }, { type: 'dz-room', picks: rids }], { roomPanel: 'off' });
+    eq(of(rr2, 'dz-room').length, rids.length); eq(rr2.panel, null); invariants(rr2, REG, { cap: 48 }, 'rooms off');
+    eq(build(rm, [{ type: 'dz-room', picks: ['9999'] }]).skipped[0].reason, 'Room not available');
+    /* the cap */
+    var rcap = build(big, [{ type: 'dz-device', picks: P.customCandidates(cd(big), 'dz-device').slice(0, 60).map(function (c) { return c.idx; }) }], { cap: 24 });
+    eq(rcap.layout.widgets.filter(function (w) { return w.type !== 'text-note'; }).length + rcap.skipped.length, 60, 'placed and not placed make up the picks');
+    ok(rcap.layout.widgets.length <= 24 && rcap.skipped.every(function (s) { return /Over the widget limit \(24\)/.test(s.reason); }));
+    /* the model is not changed */
+    var frozen = sel([{ type: 'dz-device', picks: ['1', '2'], config: { title: 'x' } }]), before = JSON.stringify(frozen);
+    P.buildCustom(cd(M), frozen, BASE); eq(JSON.stringify(frozen), before, 'buildCustom leaves the selection alone');
+    /* determinism */
+    eq(build(M, [{ type: 'dz-device', picks: ['1', '2', '3'] }]), build(M, [{ type: 'dz-device', picks: ['1', '2', '3'] }]));
+    /* the template goals ignore a selection */
+    eq(P.generate(cd(M), { template: 'overview', selection: sel([{ type: 'clock' }]) }), P.generate(cd(M), { template: 'overview' }));
+    eq(P.genKeyOf({ a: 1 }, sel([])), P.genKeyOf({ a: 1 }, sel([]))); ok(P.genKeyOf({ a: 1 }, sel([])) !== P.genKeyOf({ a: 2 }, sel([])));
+    ok(P.genKeyOf({ a: 1 }, sel([])) !== P.genKeyOf({ a: 1 }, sel([{ type: 'clock' }])));
+
+    /* random selections over every fixture and option: nothing outside the picks is placed, every pick is placed or reported */
+    function pickIdxs(p) { return typeof p === 'object' ? p.idx : p; }
+    function refsOf(w) {
+        var c = w.config || {}, out = [];
+        ['deviceIdx', 'sceneIdx', 'planIdx', 'cameraIdx', 'tempDeviceIdx', 'setpointDeviceIdx', 'tempIdx', 'windIdx', 'baroIdx'].forEach(function (k) { if (c[k] != null && c[k] !== '') out.push(String(c[k])); });
+        (c.devices || []).forEach(function (d) { out.push(String(d.idx)); });
+        (c.actions || []).forEach(function (a) { out.push(String(a.idx)); });
+        for (var i = 1; i <= 10; i++) if (c['device' + i] != null) out.push(String(c['device' + i]));
+        return out;
+    }
+    var runs = 0, placedTotal = 0, rnd = mulberry32(20240607);
+    function pickN(list, n) { var l = list.slice(), out = []; while (l.length && out.length < n) out.push(l.splice(Math.floor(rnd() * l.length), 1)[0]); return out; }
+    var OPTS = [{ density: 'dense' }, { density: 'comfortable' }, { headers: false }, { roomPanel: 'off' }, { roomPanel: 'all' }, { roomPanel: 'auto', cap: 24 }, { cap: 48, density: 'comfortable', headers: false }];
+    Object.keys(FIXTURES).forEach(function (fx) {
+        var d = cd(FIXTURES[fx], { forecastLocation: true, isAdmin: true });
+        if (!d.cameras) d.cameras = [{ idx: 1, Name: 'Door', Enabled: 'true', ImageURL: 'x' }];
+        var offered = SPECS.filter(function (s) { return s.custom; });
+        for (var run = 0; run < 14; run++) {
+            var o = Object.assign({}, BASE, OPTS[run % OPTS.length]), specs = [];
+            pickN(offered, 2 + Math.floor(rnd() * 9)).forEach(function (s) {
+                var cdl, picks = [];
+                if (s.slots) { picks = s.slots.map(function (sl, j) { var c = P.customCandidates(d, s.type, j); return c.length && rnd() < 0.8 ? c[Math.floor(rnd() * c.length)].idx : ''; }); }
+                else if (P.instanceMode(s) === 'each' || s.needs === 'devices' || s.needs === 'actions') {
+                    cdl = P.customCandidates(d, s.type);
+                    var n = P.instanceMode(s) === 'each' ? Math.floor(rnd() * 5) : Math.floor(rnd() * 6);
+                    picks = pickN(cdl, n).map(function (c) { return s.needs === 'actions' ? { kind: c.kind, idx: c.idx, label: c.name } : c.idx; });
+                    if (rnd() < 0.2) picks.push('99999');
+                }
+                specs.push({ type: s.type, picks: picks, config: {} });
+            });
+            var sl = sel(specs), res = P.buildCustom(d, sl, o), lab = 'custom ' + fx + ' ' + run + ' ' + JSON.stringify(o);
+            invariants(res, REG, o, lab);
+            var picked = {};
+            sl.specs.forEach(function (e) { e.picks.forEach(function (p) { if (p !== '') picked[pickIdxs(p)] = 1; }); });
+            res.layout.widgets.forEach(function (w) {
+                refsOf(w).forEach(function (r) { ok(picked[r], lab + ' ' + w.type + ' references the unselected ' + r); });
+                var s = P.WIDGET_SPECS.filter(function (x) { return x.type === w.type; })[0];
+                if (s && s.filter && s.needs === 'device' && w.config.deviceIdx) ok(F[s.filter](d.devices.filter(function (x) { return String(x.idx) === w.config.deviceIdx; })[0]), lab + ' ' + w.type + ' passes its filter');
+            });
+            var placed = res.layout.widgets.filter(function (w) { return w.type !== 'text-note'; }).length, own = res.skipped.filter(function (s) { return !s.part; }).length;
+            eq(placed + own, P.customWidgetCount(sl), lab + ' placed plus not placed is what was asked');
+            /* a device picked for an each type is placed once per pick or reported */
+            sl.specs.forEach(function (e) {
+                if (P.instanceMode(P.WIDGET_SPECS.filter(function (x) { return x.type === e.type; })[0]) !== 'each') return;
+                e.picks.forEach(function (p) {
+                    var n1 = res.layout.widgets.filter(function (w) { return w.type === e.type && refsOf(w).indexOf(p) >= 0; }).length;
+                    var n2 = res.skipped.filter(function (s) { return s.idx === p; }).length;
+                    ok(n1 + n2 >= 1 && n1 <= sl.specs.filter(function (z) { return z.type === e.type; }).length, lab + ' ' + e.type + ' pick ' + p + ' placed ' + n1 + ' reported ' + n2);
+                });
+            });
+            runs++; placedTotal += placed;
+        }
+    });
+    ok(runs >= 100 && placedTotal > 300, 'random runs: ' + runs + ' placed ' + placedTotal);
+})();
+
+/* ── Custom mode markup ── */
+(function () {
+    var esc = win.ngEsc;
+    function cd(fx, extra) { return Object.assign({ plans: fx.plans, devices: JSON.parse(JSON.stringify(fx.devices)), scenes: fx.scenes || [], registry: REG }, extraOf(fx), extra || {}); }
+    function st(specs, template, prev, ui) { return { custom: { selection: P.normaliseSelection({ template: template || '', specs: specs }), prev: prev || null, ui: ui || { q: {}, more: {} } } }; }
+    function keys(h) { var m = h.match(/data-k="[^"]*"/g) || []; return m; }
+    function unique(h, label) { var k = keys(h); eq(k.length, k.filter(function (x, i) { return k.indexOf(x) === i; }).length, label + ' unique data-k'); }
+    function labelled(h, label) {
+        var inputs = h.match(/<input [^>]*>/g) || [];
+        inputs.forEach(function (i) {
+            if (/type="checkbox"/.test(i)) { var at = h.indexOf(i); ok(/<label[^>]*>$/.test(h.slice(Math.max(0, at - 60), at).replace(/[\s\S]*(<label[^>]*>)$/, '$1')) || h.lastIndexOf('<label', at) > h.lastIndexOf('</label>', at), label + ' checkbox inside a label'); }
+            else ok(/aria-label="/.test(i), label + ' input labelled');
+        });
+    }
+    var D = cd(FIXTURES.mixed), W = P.widgetsStepMarkup(st([{ type: 'dz-device', picks: ['1', '2'] }, { type: 'clock' }]), D, esc);
+    unique(W, 'widgets'); labelled(W, 'widgets');
+    ok(/<fieldset class="dzw-wcat"><legend>Devices<\/legend>/.test(W), 'a fieldset per category');
+    ok(/data-act="wtype" data-v="dz-device" data-k="w-dz-device" aria-describedby="dzw-wh-dz-device" checked/.test(W), 'checked and described');
+    ok(/id="dzw-wh-dz-device">One per device · 2 picked</.test(W), 'the hint carries the count');
+    ok(/aria-labelledby="dzw-from"/.test(W) && /data-k="from-empty"/.test(W) && /data-k="from-energy"/.test(W));
+    ok(W.indexOf('wundo') < 0, 'no undo before a load');
+    ok(W.indexOf('(from template)') < 0, 'energy widgets are not offered');
+    ok(/Energy dashboard\(from template\)|Energy dashboard \(from template\)/.test(P.widgetsStepMarkup(st([{ type: 'energy-dashboard' }]), D, esc)), 'a preset type is shown while present');
+    ok(P.widgetsStepMarkup(st([], '', sel0()), D, esc).indexOf('data-act="wundo"') >= 0, 'undo after a load');
+    function sel0() { return { template: '', specs: [] }; }
+    var off = P.widgetsStepMarkup(st([]), cd(FIXTURES.mixed, { forecastLocation: false, isAdmin: false, cameras: [] }), esc);
+    ok(/data-k="w-weather-forecast"[^>]*disabled data-off="1"/.test(off), 'unavailable types are disabled with data-off');
+    ok(/Needs a location set in Domoticz/.test(off) && /Needs an admin account/.test(off) && /No cameras found/.test(off), 'the reasons are visible');
+    unique(off, 'widgets off');
+    var weatherOnly = P.widgetsStepMarkup(st([], 'energy'), cd(FIXTURES.empty), esc);
+    ok(/data-act="wfrom" data-v="weather" data-k="from-weather"[^>]*data-off="1"/.test(weatherOnly) || /disabled/.test(weatherOnly), 'a goal the data cannot fill is disabled');
+    ok(/aria-pressed="true"[^>]*data-k="from-energy"/.test(weatherOnly), 'the loaded template is pressed');
+
+    var DV = P.devicesStepMarkup(st([{ type: 'dz-device', picks: ['1'] }, { type: 'weather', picks: ['3'] }, { type: 'dz-room', picks: ['2'] }, { type: 'clock' }, { type: 'google-calendar' }]), D, esc);
+    unique(DV, 'devices'); labelled(DV, 'devices');
+    ok(/<section class="dzw-pick" aria-labelledby="dzw-ph-0">/.test(DV) && /id="dzw-ph-0">Device</.test(DV));
+    ok(/data-act="psearch" data-i="0" data-k="ps-0" aria-label="Search devices for Device"/.test(DV), 'search input labelled');
+    ok(/aria-live="polite">Showing \d+ of \d+/.test(DV), 'count line');
+    ok(/<select class="dzw-input" id="dzw-sl-1-0"[^>]*data-act="slot"/.test(DV) && /for="dzw-sl-1-0"/.test(DV), 'slot select');
+    ok(/Wind \(optional\)/.test(DV) && /<option value="">None<\/option>/.test(DV));
+    ok(/data-act="pplan" data-i="2" data-v="2" data-k="pl-2-2"/.test(DV) && /aria-pressed="true"[^>]*data-act="pplan"/.test(DV), 'room chips');
+    ok(/Google|Calendar is placed empty/.test(DV) && /placed empty/.test(DV), 'the note');
+    ok(/\d+ widgets? to place\./.test(DV));
+    ok(!/data-i="3"/.test(DV) && !/data-i="4"/.test(DV), 'no pick list for clock or calendar');
+    eq(P.devicesStepMarkup(st([{ type: 'clock' }]), D, esc).indexOf('Nothing to pick') >= 0, true);
+    /* paging and search */
+    var BIG = cd(FIXTURES.big), bigAll = P.customCandidates(BIG, 'dz-device').length;
+    ok(bigAll > 50, 'big has more than a page');
+    var pg1 = P.devicesStepMarkup(st([{ type: 'dz-device', picks: [] }]), BIG, esc);
+    ok(new RegExp('Showing 50 of ' + bigAll).test(pg1) && !/data-k="pm-0"[^>]* hidden/.test(pg1), 'a page of 50, more offered');
+    var pg2 = P.devicesStepMarkup(st([{ type: 'dz-device', picks: [] }], '', null, { q: {}, more: { 0: 1 } }), BIG, esc);
+    ok(/Showing 100 of /.test(pg2));
+    var pg3 = P.devicesStepMarkup(st([{ type: 'dz-device', picks: [] }], '', null, { q: { 0: 'zzzzz' }, more: {} }), BIG, esc);
+    ok(/Nothing matches the search/.test(pg3) && /Showing 0 of 0/.test(pg3) && /data-k="pm-0"[^>]* hidden/.test(pg3));
+    var pg4 = P.pickParts(st([{ type: 'dz-device', picks: [] }], '', null, { q: { 0: 'Light 1' }, more: {} }), D, 0, esc);
+    ok(typeof pg4.list === 'string' && pg4.more === false);
+    /* an aggregate at its limit: the rest is disabled with the reason */
+    var tenIds = P.customCandidates(BIG, 'custom-chart').slice(0, 10).map(function (c) { return c.idx; });
+    var full = P.devicesStepMarkup(st([{ type: 'custom-chart', picks: tenIds }]), BIG, esc);
+    ok(/disabled data-off="1" aria-describedby="dzw-pc-0"/.test(full) && /The limit of 10 is reached/.test(full), 'unchecked boxes disabled at the limit');
+    ok(tenIds.every(function (i) { return new RegExp('data-v="' + i + '"[^>]* checked').test(full); }), 'the picked stay enabled');
+    /* a hostile name is escaped */
+    var hostile = cd(FIXTURES.mixed); hostile.devices[0].Name = '<img src=x onerror=alert(1)>"\'&'; hostile.plans[0].Name = '<b>room</b>';
+    var hm = P.devicesStepMarkup(st([{ type: 'dz-device', picks: ['1'] }, { type: 'dz-room', picks: [] }]), hostile, esc);
+    ok(hm.indexOf('<img') < 0 && hm.indexOf('<b>room') < 0 && /&lt;img src=x/.test(hm), 'names are escaped');
+    var hq = P.devicesStepMarkup(st([{ type: 'dz-device', picks: [] }], '', null, { q: { 0: '"><script>' }, more: {} }), hostile, esc);
+    ok(hq.indexOf('<script>') < 0, 'the search text is escaped');
+    /* quick-actions pick keys */
+    var QA = cd(Object.assign({}, FIXTURES.mixed, { scenes: [{ idx: '1', Name: 'Scene 1', Type: 'Scene' }] }));
+    var qm = P.devicesStepMarkup(st([{ type: 'quick-actions', picks: [{ kind: 'scene', idx: '1', label: 'Scene 1' }] }]), QA, esc);
+    ok(/data-v="scene:1"[^>]* checked/.test(qm) && /data-v="switch:1"/.test(qm), 'actions are keyed by kind and idx so a scene and a switch with one idx stay apart');
+    unique(qm, 'actions');
 })();
 
 console.log('dashboard-wizard tests passed: ' + checks + ' checks');
