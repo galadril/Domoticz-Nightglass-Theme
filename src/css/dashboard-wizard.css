@@ -117,6 +117,8 @@ body.dzw-open { overflow: hidden !important; }
 .dzw-btn:hover { background: var(--dz-accent-hover); border-color: var(--dz-accent-hover); color: var(--dz-on-accent-hover); }
 .dzw-btn--quiet { background: transparent; color: var(--dz-text-soft); border-color: var(--dz-border); }
 .dzw-btn--quiet:hover { background: var(--dz-surface-2); border-color: var(--dz-border); color: var(--dz-text); }
+.dzw-btn--danger { background: var(--dz-danger); border-color: var(--dz-danger); color: var(--dz-on-danger); }
+.dzw-btn--danger:hover { background: var(--dz-danger-hover); border-color: var(--dz-danger-hover); color: var(--dz-on-danger-hover); }
 .dzw-btn[disabled] { opacity: 0.5; cursor: default; }
 .dzw-next[hidden] { display: none; }
 
@@ -286,3 +288,13 @@ input.dzw-input[type="text"] { width: 100%; }
     .dzw-root { padding: 0; }
     .dzw-panel { max-height: 100vh; border-radius: 0; }
 }
+
+/* Save step: how to save, and the replace confirm / undo panels */
+.dzw-choices { border: 0; padding: 0; min-width: 0; }
+.dzw-choices legend { padding: 0; }
+.dzw-choice { margin-bottom: var(--dz-sp-2); }
+.dzw-choice .dzw-check { margin-bottom: 0; cursor: pointer; }
+.dzw-choice .dzw-hint { margin-left: var(--dz-sp-5); }
+.dzw-radio:disabled + span { color: var(--dz-text-muted); }
+.dzw-confirm { padding: var(--dz-sp-3) var(--dz-sp-4); margin-bottom: var(--dz-sp-3); background: var(--dz-surface-2); border: 1px solid var(--dz-border); border-radius: var(--dz-r-md); }
+.dzw-confirm .dzw-lead { margin-bottom: var(--dz-sp-3) !important; }

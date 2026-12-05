@@ -1,9 +1,11 @@
 /*
  *  Nightglass - src/js/dashboard-wizard.js
- *  Dashboard wizard: generates a NEW Dynamic Dashboard (DD) from the user's
- *  devices, previews it, then saves it as a new dashboard or downloads it as
- *  import JSON. It never overwrites, deletes or copies an existing dashboard
- *  and never sets isDefault. Entry point: a wand button in .dd-toolbar.
+ *  Dashboard wizard: generates a Dynamic Dashboard (DD) layout from the user's
+ *  devices, previews it, then saves it as a NEW dashboard, replaces the dashboard
+ *  that is open (after a confirm, with a kept backup and Undo), or downloads it as
+ *  import JSON. It never deletes or copies a dashboard and never makes one the
+ *  default: a new dashboard is created with isDefault false, a replace passes the
+ *  target's own isDefault through unchanged. Entry point: a wand button in .dd-toolbar.
  *
  *  Size units: widget registry sizes (minW, maxW, compactMinW) are in 12 column
  *  units; the layout has 24 columns, so the DD grid scales them by 24/12
@@ -2130,7 +2132,8 @@
     }
 
     /* env: { listLayouts(), saveLayout(meta, layout), readBack(id), newId() }.
-       One create only: no delete, no copy, no overwrite, no retry. */
+       One create only (a fresh id, isDefault false): no delete, no copy, no overwrite, no retry. Replacing the
+       open dashboard is updateFlow, a separate path with its own checks. */
     function saveFlow(env, name, layout) {
         var nm = String(name == null ? '' : name).trim();
         if (!nm) return Promise.resolve(fail('noname'));
@@ -2148,6 +2151,8 @@
             if (ids.indexOf(id) >= 0) return fail('id_clash');
             var meta = { id: id, name: nm, isDefault: false };
             return attempt(function () { return env.saveLayout(meta, layout); }).then(function (s) {
+                /* a dropped connection on the POST is ambiguous: the server may have created it */
+                if (!s.ok && s.err.type === 'network') return fail('create_unknown', { detail: s.err.message });
                 if (!s.ok) return fail(reasonOf(s.err, 'refused'), { detail: s.err.message });
                 return attempt(function () { return env.readBack(id); }).then(function (b) {
                     if (!b.ok) return fail('readback_failed', { saved: true, id: id, detail: b.err.message });
@@ -2155,6 +2160,87 @@
                     if (got !== count) return fail('mismatch', { saved: true, id: id, expected: count, got: got });
                     return { ok: true, id: id, name: nm, count: count,
                              meta: { id: id, name: nm, isDefault: false, updated: new Date().toISOString() } };
+                });
+            });
+        });
+    }
+
+    /* ── replace the open dashboard ────────────────────────────────── */
+
+    function isTrue(v) { return v === true || v === 'true'; }
+    /* the same layout whatever the whitespace or key spacing of the stored string */
+    function canon(x) {
+        try { return JSON.stringify(typeof x === 'string' ? JSON.parse(x) : x); } catch (e) { return String(x); }
+    }
+    function sameBase(a, b) {
+        if (!a || !b) return false;
+        if (canon(a.layout) !== canon(b.layout)) return false;
+        if (String(a.name) !== String(b.name)) return false;
+        if (isTrue(a.isDefault) !== isTrue(b.isDefault)) return false;
+        if (a.updated != null && b.updated != null && String(a.updated) !== String(b.updated)) return false;
+        return true;
+    }
+    function repFail(reason, extra) { var r = fail(reason, extra); r.mode = 'replace'; return r; }
+    function undoFail(reason, extra) { var r = fail(reason, extra); r.mode = 'undo'; return r; }
+    function editingNow(env) { try { return typeof env.isEditing === 'function' && !!env.isEditing(); } catch (e) { return false; } }
+    function inList(list, id) {
+        return (Array.isArray(list) ? list : []).some(function (l) { return l && String(l.id) === String(id); });
+    }
+
+    /* env adds: isEditing(), readLayout(id) -> {id, name, isDefault, updated, layout: raw string},
+       updateLayout(meta, layout). One write, never a retry, never an automatic undo.
+       target: {id, name, isDefault}; baseline: what readLayout returned when the user reached the save step. */
+    function updateFlow(env, target, layout, baseline) {
+        if (!target || !target.id) return Promise.resolve(repFail('no_target'));
+        if (editingNow(env)) return Promise.resolve(repFail('dd_editing', { target: target }));
+        var count = layout.widgets.length;
+        return attempt(function () { return env.listLayouts(); }).then(function (r) {
+            if (!r.ok) return repFail(reasonOf(r.err, 'update_precheck'), { detail: r.err.message, target: target });
+            if (!inList(r.value, target.id)) return repFail('target_gone', { target: target });
+            return attempt(function () { return env.readLayout(target.id); }).then(function (f) {
+                if (!f.ok) return repFail(reasonOf(f.err, 'update_precheck'), { detail: f.err.message, target: target });
+                var fresh = f.value;
+                if (!sameBase(fresh, baseline)) return repFail('conflict', { fresh: fresh, target: target });
+                var backup = { id: target.id, name: fresh.name, isDefault: isTrue(fresh.isDefault), layout: fresh.layout };
+                var meta = { id: target.id, name: fresh.name, isDefault: backup.isDefault };
+                return attempt(function () { return env.updateLayout(meta, layout); }).then(function (w) {
+                    if (!w.ok) {
+                        if (w.err.type === 'network') return repFail('update_unknown', { written: 'unknown', backup: backup, target: target });
+                        return repFail(reasonOf(w.err, 'update_refused'), { written: false, detail: w.err.message, target: target });
+                    }
+                    return attempt(function () { return env.readBack(target.id); }).then(function (b) {
+                        if (!b.ok) return repFail('update_readback_failed', { written: true, backup: backup, detail: b.err.message, target: target });
+                        var got = widgetCount(b.value);
+                        if (got !== count) return repFail('update_mismatch', { written: true, backup: backup, expected: count, got: got, target: target });
+                        return { ok: true, mode: 'replace', id: target.id, name: fresh.name, count: count, backup: backup,
+                                 written: JSON.stringify(layout) };
+                    });
+                });
+            });
+        });
+    }
+
+    /* Put the backup back. Writes only when the server still holds what the replace wrote. */
+    function undoFlow(env, backup, written) {
+        if (!backup || !backup.id) return Promise.resolve(undoFail('no_target'));
+        if (editingNow(env)) return Promise.resolve(undoFail('dd_editing'));
+        return attempt(function () { return env.listLayouts(); }).then(function (r) {
+            if (!r.ok) return undoFail(reasonOf(r.err, 'update_precheck'), { detail: r.err.message });
+            if (!inList(r.value, backup.id)) return undoFail('target_gone');
+            return attempt(function () { return env.readLayout(backup.id); }).then(function (f) {
+                if (!f.ok) return undoFail(reasonOf(f.err, 'update_precheck'), { detail: f.err.message });
+                var fresh = f.value, now = canon(fresh.layout);
+                if (now === canon(backup.layout)) return { ok: true, mode: 'undo', nothing: true, id: backup.id, name: fresh.name };
+                if (now !== canon(written)) return undoFail('undo_conflict');
+                var meta = { id: backup.id, name: fresh.name, isDefault: isTrue(fresh.isDefault) };
+                return attempt(function () { return env.updateLayout(meta, backup.layout); }).then(function (w) {
+                    if (!w.ok) return undoFail(reasonOf(w.err, 'undo_refused'), { detail: w.err.message });
+                    return attempt(function () { return env.readBack(backup.id); }).then(function (b) {
+                        if (!b.ok) return undoFail(reasonOf(b.err, 'undo_refused'), { written: true, detail: b.err.message });
+                        var want = widgetCount(backup.layout), got = widgetCount(b.value);
+                        if (got !== want) return undoFail('undo_refused', { written: true, expected: want, got: got });
+                        return { ok: true, mode: 'undo', id: backup.id, name: fresh.name, count: got };
+                    });
                 });
             });
         });
@@ -2170,7 +2256,20 @@
         name_taken: 'A dashboard with this name already exists. The name was changed; check it and save again.',
         id_clash: 'Could not get a free dashboard id. Nothing was saved. Try again.',
         mismatch: 'The dashboard was saved, but Domoticz stored a different number of widgets than expected. Open it from the dashboard list and check it.',
-        readback_failed: 'The dashboard was saved, but it could not be read back to verify it. Open it from the dashboard list and check it.'
+        readback_failed: 'The dashboard was saved, but it could not be read back to verify it. Open it from the dashboard list and check it.',
+        create_unknown: 'The connection dropped while saving. The dashboard may have been created; check the dashboard list before saving again.',
+        no_target: 'No dashboard is open, so there is nothing to replace. Save it as a new dashboard instead.',
+        dd_editing: 'The dashboard is in edit mode. Save or cancel your edits there first. Nothing was written.',
+        target_gone: 'The dashboard to replace no longer exists. Nothing was written. Save it as a new dashboard instead.',
+        update_precheck: 'Could not read the current dashboard, so nothing was written. You can still download the JSON.',
+        conflict: 'This dashboard was changed elsewhere after you opened this step. Nothing was written. Check the new widget count and confirm again.',
+        update_refused: 'Domoticz refused to update the dashboard. Nothing was changed.',
+        update_unknown: 'The connection dropped while writing. The dashboard may or may not have been replaced. Its previous layout is kept here: use Undo or download it.',
+        update_mismatch: 'The dashboard was replaced, but Domoticz stored a different number of widgets than expected. Use Undo to restore the previous layout.',
+        update_readback_failed: 'The dashboard was replaced, but it could not be read back to verify it. Check it, or use Undo.',
+        undo_conflict: 'The dashboard changed again after the replace, so Undo wrote nothing. Download the previous layout to keep it.',
+        undo_refused: 'Domoticz refused to restore the previous layout. The dashboard still has the new one; download the previous layout to keep it.',
+        undo_nothing: 'The dashboard already has its previous layout; nothing was written.'
     };
 
     /* Text for a failed save. When the dashboard was already created (read-back failed
@@ -2178,6 +2277,13 @@
     function failureText(r, name) {
         var t = MESSAGES[r.reason] || 'Saving failed.';
         if (r.reason === 'refused' && r.detail) t += ' (' + r.detail + ')';
+        if (r.mode === 'replace' || r.mode === 'undo') {
+            var tn = (r.target && r.target.name != null) ? r.target.name : name;
+            if (r.reason === 'refused' || r.reason === 'update_refused' || r.reason === 'undo_refused') { if (r.detail) t += ' (' + r.detail + ')'; }
+            if (tn) t += ' Dashboard: "' + String(tn) + '".';
+            if (r.mode === 'replace' && (r.written === true || r.written === 'unknown')) t += ' Undo is available below.';
+            return t;
+        }
         if (r.saved) {
             t += ' It was created as "' + String(name == null ? '' : name) + '" (id ' + r.id + '). Do not save again: that would create a second copy.';
         }
@@ -2224,6 +2330,57 @@
             ? 'There is nothing to chart yet. Insights needs energy meters, temperature sensors or weather sensors (rain, wind, barometer). Go back and pick more rooms or another goal.'
             : 'Nothing matches these choices. Go back and pick more rooms or another goal.';
     }
+    /* ── save step markup (pure; esc escapes text for HTML) ────────── */
+
+    /* st: { target, saveMode, baseState, baseline, baseErr, editing, count, name }. */
+    function replaceAvail(st) {
+        if (!st || !st.target) return { shown: false, ok: false, hint: '' };
+        if (st.editing) return { shown: true, ok: false, hint: 'Leave edit mode first' };
+        if (st.baseState === 'failed') return { shown: true, ok: false, hint: st.baseErr || MESSAGES.update_precheck };
+        if (st.baseState !== 'ready' || !st.baseline) return { shown: true, ok: false, hint: 'Reading the current dashboard...' };
+        var n = widgetCount(st.baseline.layout);
+        return { shown: true, ok: true, hint: 'Now ' + (n >= 0 ? n : '?') + ' widgets; becomes ' + st.count + '. Name, link and default setting are kept; you can undo.' };
+    }
+    /* the choice that is really in force: Replace falls back to New while it is not available */
+    function saveModeOf(st) {
+        if (st && st.saveMode === 'download') return 'download';
+        if (st && st.saveMode === 'replace' && replaceAvail(st).ok) return 'replace';
+        return 'new';
+    }
+    function saveChoicesMarkup(st, esc) {
+        var mode = saveModeOf(st), ra = replaceAvail(st);
+        function row(v, label, hint, disabled) {
+            return '<div class="dzw-choice"><label class="dzw-check"><input type="radio" class="dzw-radio" name="dzw-savemode" value="' + v + '" data-act="savemode" data-v="' + v +
+                '" data-k="mode-' + v + '" aria-describedby="dzw-mode-' + v + '-hint"' + (mode === v ? ' checked' : '') + (disabled ? ' disabled' : '') + '> ' +
+                '<span>' + label + '</span></label><span class="dzw-hint" id="dzw-mode-' + v + '-hint">' + esc(hint) + '</span></div>';
+        }
+        var h = '<fieldset class="dzw-field dzw-choices" role="radiogroup"><legend class="dzw-label">How to save</legend>' +
+            row('new', 'Save as new dashboard', 'Creates a new dashboard. Existing dashboards are not touched, and it is not made your default.', false);
+        if (ra.shown) {
+            h += row('replace', 'Replace current dashboard &#39;' + esc(st.target.name) + '&#39;', ra.hint, !ra.ok);
+        }
+        h += row('download', 'Download JSON', 'Saves the layout as a file you can import yourself.', false) + '</fieldset>';
+        if (mode === 'new') {
+            h += '<div class="dzw-field"><label class="dzw-label" for="dzw-name">Dashboard name</label>' +
+                '<input type="text" id="dzw-name" class="dzw-input" maxlength="80" value="' + esc(st.name) + '" data-k="name"></div>';
+        }
+        return h;
+    }
+    function replaceConfirmMarkup(st, esc) {
+        var n = st.baseline ? widgetCount(st.baseline.layout) : -1, nm = esc(st.target.name);
+        return '<div class="dzw-confirm" role="group" aria-labelledby="dzw-confirm-text"><p class="dzw-lead" id="dzw-confirm-text">Replace all ' + (n >= 0 ? n : '?') +
+            ' widgets of &#39;' + nm + '&#39; with these ' + st.count + ' widgets? The current layout is kept so you can undo it or download it.</p>' +
+            '<div class="dzw-actions"><button type="button" class="dzw-btn dzw-btn--quiet" data-act="replace-cancel" data-k="replace-cancel">Cancel</button>' +
+            '<button type="button" class="dzw-btn dzw-btn--danger" data-act="replace-confirm" data-k="replace-confirm"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> Replace &#39;' + nm + '&#39;</button></div></div>';
+    }
+    /* Undo / download of the kept layout. o: { lead, close } (lead is plain text). */
+    function undoBlockMarkup(o, esc) {
+        return '<div class="dzw-confirm dzw-done" role="group" aria-label="Replaced dashboard"><p class="dzw-lead">' + esc(o.lead) + '</p><div class="dzw-actions">' +
+            '<button type="button" class="dzw-btn" data-act="undo" data-k="undo"><i class="fa-solid fa-rotate-left" aria-hidden="true"></i> Undo</button>' +
+            '<button type="button" class="dzw-btn dzw-btn--quiet" data-act="download-old" data-k="download-old"><i class="fa-solid fa-download" aria-hidden="true"></i> Download previous layout</button>' +
+            (o.close ? '<button type="button" class="dzw-btn dzw-btn--quiet" data-act="done-close" data-k="done-close">Close</button>' : '') + '</div></div>';
+    }
+
     var P = {
         BAND_SPEC: BAND_SPEC, SPLITS: SPLITS, scaleSplit: scaleSplit, splitsFor: splitsFor, panelHeights: panelHeights, panelHintText: panelHintText, roomNaturalH: roomNaturalH, rowCounts: rowCounts, fitRow: fitRow, packBands: packBands, bandOf: bandOf, camerasFrom: camerasFrom,
         assignBands: assignBands, layoutSections: layoutSections, COLS: COLS, MIN_CAP: MIN_CAP, MAX_CAP: MAX_CAP, ROW_HEIGHT: ROW_HEIGHT, ROOM_CAP: ROOM_CAP, GOALS: GOALS, FALLBACK_LIMITS: FALLBACK_LIMITS,
@@ -2232,7 +2389,8 @@
         uniqueName: uniqueName, defaultName: defaultName, headerText: headerText, makeId: makeId, fnv1a: fnv1a,
         buildExport: buildExport, previewHtml: previewHtml, previewCardHtml: previewCardHtml, previewLegendHtml: previewLegendHtml, familyOf: familyOf, categoryOf: categoryOf, valueText: valueText, fractionOf: fractionOf, ariaLabel: ariaLabel, saveFlow: saveFlow, classifyError: classifyError,
         guessKwhToken: guessKwhToken, energyKwhToken: energyKwhToken, DD_FILTER: DD_FILTER, energyLoadState: energyLoadState, pruneExclude: pruneExclude, energyRolesMarkup: energyRolesMarkup, failureText: failureText, revisionFrom: revisionFrom, mayClose: mayClose,
-        reasonOf: reasonOf,
+        reasonOf: reasonOf, updateFlow: updateFlow, undoFlow: undoFlow, canon: canon, sameBase: sameBase, replaceAvail: replaceAvail, saveModeOf: saveModeOf,
+        saveChoicesMarkup: saveChoicesMarkup, replaceConfirmMarkup: replaceConfirmMarkup, undoBlockMarkup: undoBlockMarkup, widgetCount: widgetCount,
         PERIOD_MAP: PERIOD_MAP, PERIODS: PERIODS, DEFAULT_PERIOD: DEFAULT_PERIOD, TEMPLATES: TEMPLATES, energyKit: energyKit, buildInsights: buildInsights,
         PERIOD_NOTE: PERIOD_NOTE, emptyText: emptyText, periodChips: periodChips, periodChipsFor: periodChipsFor, roomsRequired: roomsRequired,
         WIDGET_SPECS: WIDGET_SPECS, TYPE_LABEL: TYPE_LABEL, summaryOptionApplies: summaryOptionApplies
@@ -2330,18 +2488,46 @@
             throw d || {};
         });
     }
-    /* The only write: savedashboardlayout, a new id, isDefault 'false', through the theme's POST helper. */
+    function isEditing() { var sc = ddScope(); return !!(sc && sc.editMode); }
+    function mutate(params) {
+        if (typeof window.ngApiMutate !== 'function') {
+            return Promise.reject({ error: 'no_helper', message: 'ngApiMutate is not available' });
+        }
+        return Promise.resolve(window.ngApiMutate(params))
+            .then(function (d) { if (d && d.status === 'OK') return d; throw d || {}; });
+    }
+    /* The only writes: savedashboardlayout through the theme's POST helper. A create uses a new id and
+       isDefault 'false'; a replace uses the existing id and passes the dashboard's own isDefault through. */
     function makeEnv() {
         return {
+            isEditing: isEditing,
+            readLayout: function (id) {
+                return getJson('type=command&param=getdashboardlayout&id=' + encodeURIComponent(id)).then(function (d) {
+                    if (!(d && d.status === 'OK' && d.result)) throw d || {};
+                    var res = d.result, layout = res.layout;
+                    if (layout == null) throw { error: 'no_layout' };
+                    var meta = { id: id, name: res.name, isDefault: res.isDefault, updated: res.updated,
+                                 layout: typeof layout === 'string' ? layout : JSON.stringify(layout) };
+                    if (meta.name != null && meta.isDefault !== undefined) { meta.isDefault = isTrue(meta.isDefault); return meta; }
+                    return listExisting().then(function (list) {
+                        var e = (list || []).filter(function (l) { return l && String(l.id) === String(id); })[0] || {};
+                        if (meta.name == null) meta.name = e.name;
+                        if (meta.isDefault === undefined) meta.isDefault = e.isDefault;
+                        if (meta.updated === undefined) meta.updated = e.updated;
+                        meta.isDefault = isTrue(meta.isDefault);
+                        return meta;
+                    });
+                });
+            },
+            updateLayout: function (meta, layout) {
+                return mutate({ type: 'command', param: 'savedashboardlayout', id: meta.id, name: meta.name,
+                                isDefault: meta.isDefault ? 'true' : 'false', layout: typeof layout === 'string' ? layout : JSON.stringify(layout) });
+            },
             listLayouts: listExisting,
             newId: newId,
             saveLayout: function (meta, layout) {
-                if (typeof window.ngApiMutate !== 'function') {
-                    return Promise.reject({ error: 'no_helper', message: 'ngApiMutate is not available' });
-                }
-                return Promise.resolve(window.ngApiMutate({ type: 'command', param: 'savedashboardlayout', id: meta.id, name: meta.name,
-                                                            isDefault: 'false', layout: JSON.stringify(layout) }))
-                    .then(function (d) { if (d && d.status === 'OK') return d; throw d || {}; });
+                return mutate({ type: 'command', param: 'savedashboardlayout', id: meta.id, name: meta.name,
+                                isDefault: 'false', layout: JSON.stringify(layout) });
             },
             readBack: function (id) {
                 return getJson('type=command&param=getdashboardlayout&id=' + encodeURIComponent(id)).then(function (d) {
@@ -2361,7 +2547,8 @@
         return { step: 0, reached: 0, load: 'loading', data: null, registry: null, summary: null,
                  goal: 'overview', plans: null, unassigned: true, favoritesOnly: false,
                  period: DEFAULT_PERIOD, density: 'dense', compact: true, headers: true, hero: true, summaryLists: true, roomPanel: 'auto', panelSide: 'right', panelW: 6, cap: 48, energySettings: null, exclude: [],
-                 result: null, name: '', nameTouched: false, existing: [], busy: false, msg: null };
+                 result: null, name: '', nameTouched: false, existing: [], busy: false, msg: null,
+                 target: null, saveMode: 'new', baseline: null, baseState: 'loading', baseErr: '', confirm: false, done: null };
     }
     function genOpts() {
         return { template: S.goal, period: S.period, density: S.density, compact: S.compact, headers: S.headers, hero: S.hero, summaryLists: S.summaryLists,
@@ -2410,7 +2597,7 @@
     }
 
     function stepGoal() {
-        return '<p class="dzw-lead">What should the new dashboard be for? Nothing is saved until the last step, and an existing dashboard is never changed.</p>' +
+        return '<p class="dzw-lead">What should the dashboard be for? Nothing is saved until the last step. You can save it as a new dashboard, or replace the open one after a confirm (the old layout is kept so you can undo it).</p>' +
             '<div class="dzw-goals" role="group" aria-label="Goal">' + P.GOALS.map(function (g) {
                 var on = g.id === S.goal;
                 return '<button type="button" aria-pressed="' + on + '" class="dzw-goal' + (on ? ' dzw-goal--on' : '') +
@@ -2543,14 +2730,39 @@
         return h;
     }
 
+    /* the last replace of this page session, kept in memory so Undo survives closing the wizard:
+       { id, name, backup, written, count }. Never stored. */
+    var lastReplace = null;
+
+    function saveView() {
+        return { target: S.target, saveMode: S.saveMode, baseState: S.baseState, baseline: S.baseline, baseErr: S.baseErr, editing: isEditing(),
+                 count: S.result ? S.result.layout.widgets.length : 0, name: S.name };
+    }
+    function undoOffer() {
+        return S.target && lastReplace && lastReplace.id === S.target.id ? lastReplace : null;
+    }
     function stepSave() {
-        return '<p class="dzw-lead">Saving creates a new dashboard. Existing dashboards are not touched, and it is not made your default.</p>' +
-            '<div class="dzw-field"><label class="dzw-label" for="dzw-name">Dashboard name</label>' +
-            '<input type="text" id="dzw-name" class="dzw-input" maxlength="80" value="' + escUi(S.name) + '" data-k="name"></div>' +
-            '<div class="dzw-actions"><button type="button" class="dzw-btn" data-act="save" data-k="save">' +
-            '<i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> Save as new dashboard</button>' +
-            '<button type="button" class="dzw-btn dzw-btn--quiet" data-act="download" data-k="download">' +
-            '<i class="fa-solid fa-download" aria-hidden="true"></i> Download JSON</button></div>';
+        var v = saveView(), mode = P.saveModeOf(v);
+        if (S.done) {
+            var d = S.done;
+            return P.undoBlockMarkup({ lead: d.ok ? 'Replaced \'' + d.mem.name + '\' (' + d.mem.count + ' widgets).' : 'The replace did not finish cleanly. Its previous layout is kept here.', close: true }, escUi);
+        }
+        var h = '<p class="dzw-lead">Choose how to save. A new dashboard is never made your default; replacing keeps the open dashboard\'s name, link and default setting.</p>' +
+            P.saveChoicesMarkup(v, escUi);
+        var offer = undoOffer();
+        if (S.confirm && mode === 'replace') return h + P.replaceConfirmMarkup(v, escUi);
+        if (mode === 'replace') {
+            h += '<div class="dzw-actions"><button type="button" class="dzw-btn" data-act="replace" data-k="replace">' +
+                '<i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i> Replace current dashboard</button></div>';
+        } else if (mode === 'download') {
+            h += '<div class="dzw-actions"><button type="button" class="dzw-btn" data-act="download" data-k="download">' +
+                '<i class="fa-solid fa-download" aria-hidden="true"></i> Download JSON</button></div>';
+        } else {
+            h += '<div class="dzw-actions"><button type="button" class="dzw-btn" data-act="save" data-k="save">' +
+                '<i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> Save as new dashboard</button></div>';
+        }
+        if (offer) h += P.undoBlockMarkup({ lead: 'Undo last replace of \'' + offer.name + '\'?', close: false }, escUi);
+        return h;
     }
 
     var RENDER = [stepGoal, stepRooms, stepOptions, stepPreview, stepSave];
@@ -2581,7 +2793,7 @@
         next.disabled = busy || !ready || (S.step === 3 && !S.result.layout.widgets.length) ||
                         (S.step === 1 && P.roomsRequired(S.goal) && !S.summary.plans.some(function (p) { return planOn(p.idx); }) && !S.unassigned);
         if (x) x.disabled = busy;
-        Array.prototype.forEach.call(root.querySelectorAll('[data-act="save"],[data-act="download"],#dzw-name'), function (b) { b.disabled = busy; });
+        Array.prototype.forEach.call(root.querySelectorAll('[data-act="save"],[data-act="download"],[data-act="replace"],[data-act="replace-confirm"],[data-act="replace-cancel"],[data-act="undo"],[data-act="download-old"],[data-act="done-close"],[data-act="savemode"],#dzw-name'), function (b) { b.disabled = busy; });
     }
 
     function render() {
@@ -2618,7 +2830,9 @@
         S.step = n;
         S.reached = Math.max(S.reached, n);
         S.msg = null;
+        if (n !== 4) { S.confirm = false; S.done = null; }
         if (n === 4) {
+            loadBaseline();
             if (!S.nameTouched) S.name = P.defaultName(S.goal, S.existing);
             listExisting().then(function (list) {
                 if (!S || S.step !== 4) return;
@@ -2641,6 +2855,23 @@
         render();
         var h = root.querySelector('.dzw-title');
         if (h) h.focus();
+    }
+
+    /* read the open dashboard as it is now; the replace is checked against this copy */
+    function loadBaseline() {
+        if (!S.target) return;
+        var id = S.target.id;
+        S.baseState = 'loading'; S.baseline = null; S.baseErr = '';
+        makeEnv().readLayout(id).then(function (b) {
+            if (!S || !S.target || S.target.id !== id) return;
+            S.baseline = b; S.baseState = 'ready'; render();
+        }, function (e) {
+            if (!S || !S.target || S.target.id !== id) return;
+            var c = P.classifyError(e);
+            S.baseState = 'failed';
+            S.baseErr = c.type === 'auth' ? P.MESSAGES.no_identity : (c.type === 'network' ? P.MESSAGES.network : P.MESSAGES.update_precheck);
+            render();
+        });
     }
 
     function doSave() {
@@ -2671,12 +2902,14 @@
     }
     /* Show the new dashboard: DD's own switchLayout when its scope is reachable, else a route change to
        #/Dashboard?id=<id> (the DD controller opens ?id on init and the route reloads on a search change). */
-    function switchToNew(r) {
+    /* r.meta is present for a new dashboard (it is added to the list); a replace or undo has none, so
+       the list is left alone and switchLayout re-reads the dashboard from the server. */
+    function showLayout(r) {
         var sc = ddScope();
         if (sc) {
             try {
                 digest(function () {
-                    if (!sc.layouts.some(function (l) { return l && l.id === r.id; }) && entryShapeOk(sc.layouts)) sc.layouts.push(r.meta);
+                    if (r.meta && !sc.layouts.some(function (l) { return l && l.id === r.id; }) && entryShapeOk(sc.layouts)) sc.layouts.push(r.meta);
                     sc.switchLayout(r.id);
                 });
                 return true;
@@ -2685,16 +2918,74 @@
         try {
             var inj = injector(), loc = inj && inj.get('$location');
             if (loc && document.querySelector('.dd-page')) {
-                digest(function () { loc.path('/Dashboard'); loc.search({ id: r.id }); });
+                var rt = inj.has('$route') ? inj.get('$route') : null;
+                digest(function () { loc.path('/Dashboard'); loc.search({ id: r.id }); if (!r.meta && rt && rt.reload) rt.reload(); });
                 return true;
             }
         } catch (e2) { /* reload toast */ }
         return false;
     }
 
+    function doReplace() {
+        if (S.busy || !S.target || !S.baseline) return;
+        S.busy = true; S.msg = { kind: 'info', text: 'Replacing...' }; renderStatus();
+        var layout = S.result.layout, written = JSON.stringify(layout), tgt = S.target;
+        P.updateFlow(makeEnv(), tgt, layout, S.baseline).then(function (r) {
+            if (!S) return;
+            S.busy = false;
+            if (r.reason === 'conflict' && r.fresh) {
+                S.baseline = r.fresh; S.confirm = false;
+                S.msg = { kind: 'error', text: P.failureText(r, tgt.name) };
+                render(); return;
+            }
+            if (r.ok || r.written === true || r.written === 'unknown') {
+                lastReplace = { id: tgt.id, name: r.ok ? r.name : tgt.name, backup: r.backup, written: written, count: layout.widgets.length };
+                S.done = { ok: !!r.ok, r: r, mem: lastReplace }; S.confirm = false;
+                var shown = showLayout({ id: tgt.id });
+                S.msg = r.ok ? { kind: 'info', text: shown ? 'Dashboard replaced.' : 'Dashboard replaced. Reload the page to see it.' } : { kind: 'error', text: P.failureText(r, tgt.name) };
+                render();
+                var u = root && root.querySelector('[data-k="undo"]'); if (u) u.focus();
+                return;
+            }
+            S.confirm = false;
+            S.msg = { kind: 'error', text: P.failureText(r, tgt.name) };
+            render();
+        });
+    }
+
+    function doUndo() {
+        var mem = lastReplace;
+        if (S.busy || !mem) return;
+        S.busy = true; S.msg = { kind: 'info', text: 'Restoring the previous layout...' }; renderStatus();
+        P.undoFlow(makeEnv(), mem.backup, mem.written).then(function (r) {
+            if (!S) return;
+            S.busy = false;
+            if (!r.ok) { S.msg = { kind: 'error', text: P.failureText(r, mem.name) }; render(); return; }
+            lastReplace = null; S.done = null; S.confirm = false;
+            if (r.nothing) S.msg = { kind: 'info', text: P.MESSAGES.undo_nothing };
+            else S.msg = { kind: 'info', text: showLayout({ id: mem.id }) ? 'The previous layout was restored.' : 'The previous layout was restored. Reload the page to see it.' };
+            loadBaseline();
+            render();
+        });
+    }
+
+    function doDownloadOld() {
+        var mem = lastReplace;
+        if (!mem) return;
+        getRevision().then(function (rev) {
+            var text;
+            try { text = P.buildExport(mem.backup.name, rev, JSON.parse(mem.backup.layout)); } catch (e) { text = String(mem.backup.layout); }
+            var blob = new Blob([text], { type: 'application/json' }), url = URL.createObjectURL(blob), a = document.createElement('a');
+            a.href = url; a.download = String(mem.backup.name || 'dashboard').replace(/[^a-z0-9_\-]/gi, '_') + '_previous.json';
+            document.body.appendChild(a); a.click(); document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            if (S) { S.msg = { kind: 'info', text: 'Downloaded the previous layout. Import it from the dashboard menu (export / import).' }; renderStatus(); }
+        });
+    }
+
     function finishSaved(r) {
         close();
-        var switched = switchToNew(r);
+        var switched = showLayout(r);
         if (switched) toast('device', 'fa-wand-magic-sparkles', 'Dashboard created', r.name + ' (' + r.count + ' widgets)');
         else toast('device', 'fa-wand-magic-sparkles', 'Dashboard saved', r.name + ' was saved. Reload the page to open it.');
     }
@@ -2735,6 +3026,16 @@
         else if (act === 'rpanel') { S.roomPanel = v === 'off' || v === 'all' ? v : 'auto'; render(); }
         else if (act === 'pside') { S.panelSide = v === 'left' ? 'left' : 'right'; render(); }
         else if (act === 'pwidth') { S.panelW = v === '8' ? 8 : 6; render(); }
+        else if (act === 'savemode') { S.saveMode = v === 'replace' || v === 'download' ? v : 'new'; S.confirm = false; render(); }
+        else if (act === 'replace') { S.confirm = true; render(); var cb = root.querySelector('[data-k="replace-cancel"]'); if (cb) cb.focus(); }
+        else if (act === 'replace-cancel') { S.confirm = false; render(); var rb = root.querySelector('[data-k="replace"]'); if (rb) rb.focus(); }
+        else if (act === 'replace-confirm') doReplace();
+        else if (act === 'undo') doUndo();
+        else if (act === 'download-old') doDownloadOld();
+        else if (act === 'done-close') {
+            var nm = S.done && S.done.mem ? S.done.mem.name : '';
+            if (P.mayClose(S)) { close(); toast('device', 'fa-wand-magic-sparkles', 'Dashboard replaced', nm); }
+        }
         else if (act === 'save') doSave();
         else if (act === 'download') doDownload();
     }
@@ -2777,6 +3078,8 @@
     function open() {
         if (root) return;
         S = freshState();
+        var sc = ddScope(), al = sc && sc.activeLayout;
+        if (al && al.id != null && String(al.id)) S.target = { id: String(al.id), name: String(al.name == null ? '' : al.name), isDefault: isTrue(al.isDefault) };
         restoreFocus = document.activeElement;
         root = el('div', 'dzw-root');
         root.setAttribute('role', 'dialog');

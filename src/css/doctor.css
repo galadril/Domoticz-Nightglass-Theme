@@ -976,10 +976,14 @@ body table[id^="itemtable"] tr .ui-slider .ui-slider-handle:focus-visible,
 @media (pointer: coarse) {
     .dzw-btn, .dzw-chip, .dzw-stop, .dzw-x, .dzw-input, .dzw-goal, .dd-toolbar .dzw-wand-btn { min-width: 44px; min-height: 44px; }
     .dzw-check { min-height: 44px; }
+    .dzw-choice .dzw-check { min-height: 44px; }
+    .dzw-radio { width: 22px; height: 22px; }
+    .dzw-btn--danger { min-width: 44px; min-height: 44px; }
     .dzw-skipped summary { min-height: 44px; padding: var(--dz-sp-3) 0; box-sizing: border-box; }
     .dzw-check input { width: 22px; height: 22px; }
     html.ng-touch-compact .dzw-btn, html.ng-touch-compact .dzw-chip, html.ng-touch-compact .dzw-stop,
     html.ng-touch-compact .dzw-x, html.ng-touch-compact .dzw-input, html.ng-touch-compact .dd-toolbar .dzw-wand-btn { min-width: 36px; min-height: 36px; }
-    html.ng-touch-compact .dzw-check { min-height: 36px; }
+    html.ng-touch-compact .dzw-check, html.ng-touch-compact .dzw-choice .dzw-check { min-height: 36px; }
+    html.ng-touch-compact .dzw-btn--danger { min-width: 36px; min-height: 36px; }
     html.ng-touch-compact .dzw-skipped summary { min-height: 36px; padding: var(--dz-sp-2) 0; }
 }
