@@ -1113,7 +1113,7 @@ later('update and undo: edit mode is left before the write, or nothing is writte
         var e2 = makeUpdateEnv({ leaveFail: { error: 'stuck' } });
         return P.updateFlow(e2, TARGET, LAY, baselineOf(e2)).then(function (r2) {
             eq([r2.ok, r2.reason, r2.mode], [false, 'dd_edit_stuck', 'replace']); eq(e2.updates.length, 0); eq(e2.calls, ['list', 'read', 'leave']);
-            ok(/Could not leave the dashboard's edit mode, so nothing was written/.test(P.MESSAGES.dd_edit_stuck));
+            ok(/Could not leave the dashboard's edit mode, so nothing was written\. Press Done or Cancel in the dashboard and try again\./.test(P.MESSAGES.dd_edit_stuck));
             ok(P.MESSAGES.dd_edit_stuck !== P.MESSAGES.dd_editing);
         });
     }).then(function () {
@@ -1127,6 +1127,64 @@ later('update and undo: edit mode is left before the write, or nothing is writte
             return P.undoFlow(e5, { id: 'dash-1', name: 'Home', isDefault: false, layout: OLD_LAYOUT }, JSON.stringify(LAY), null);
         }).then(function (u2) { eq([u2.reason, u2.mode], ['dd_edit_stuck', 'undo']); });
     });
+});
+later('update and undo: a dirty flip before leaveEdit reports dd_editing and writes nothing', function () {
+    var e1 = makeUpdateEnv({ leaveFail: { error: 'dirty' } });
+    return P.updateFlow(e1, TARGET, LAY, baselineOf(e1)).then(function (r) {
+        eq([r.reason, r.mode], ['dd_editing', 'replace']); eq(e1.updates.length, 0);
+        var e2 = makeUpdateEnv({ leaveFail: { error: 'dirty' } }); e2.server.layout = JSON.stringify(LAY);
+        return P.undoFlow(e2, { id: 'dash-1', name: 'Home', isDefault: false, layout: OLD_LAYOUT }, JSON.stringify(LAY), null).then(function (u) {
+            eq([u.reason, u.mode], ['dd_editing', 'undo']); eq(e2.updates.length, 0);
+        });
+    });
+});
+later('makeLeaveEdit drives a fake DD scope', function () {
+    function mk(sc, opts) {
+        opts = opts || {};
+        var timers = [];
+        var fn = P.makeLeaveEdit(function () { return sc; }, function () { return opts.noTimeout ? null : function (f) { timers.push(f); }; }, function (f) { f(); });
+        return { run: fn, timers: timers };
+    }
+    function res(p) { return p.then(function (v) { return { ok: true, v: v }; }, function (e) { return { ok: false, e: e }; }); }
+    var log;
+    function scope(o) {
+        log = [];
+        var sc = { editMode: true, isDirty: false, saveCurrentLayout: function () { log.push('save'); } };
+        if (o.cancel) sc.cancelEdit = function () { log.push('cancel'); if (o.cancel === 'sync') sc.editMode = false; };
+        if (o.toggle) sc.toggleEditMode = function () { log.push('toggle'); sc.editMode = false; };
+        if (o.dirty) sc.isDirty = true;
+        if (o.off) sc.editMode = false;
+        return sc;
+    }
+    var m;
+    return res(mk(scope({ cancel: 'sync' })).run()).then(function (r) {
+        ok(r.ok && r.v === true); eq(log, ['cancel']);
+        var sc = scope({ cancel: 'defer' }); m = mk(sc);
+        var p = res(m.run()); eq(m.timers.length, 1); sc.editMode = false; m.timers[0]();
+        return p;
+    }).then(function (r) {
+        ok(r.ok); eq(log, ['cancel']);
+        var sc = scope({ cancel: 'defer' }); m = mk(sc);
+        var p = res(m.run()); m.timers[0]();
+        return p;
+    }).then(function (r) {
+        ok(!r.ok); eq(r.e.error, 'stuck');
+        return res(mk(scope({ cancel: 'defer' }), { noTimeout: true }).run());
+    }).then(function (r) {
+        eq(r.e.error, 'stuck');
+        return res(mk(scope({ toggle: true })).run());
+    }).then(function (r) {
+        ok(r.ok); eq(log, ['toggle']);
+        return res(mk(scope({ cancel: 'sync', toggle: true, dirty: true })).run());
+    }).then(function (r) {
+        eq(r.e.error, 'dirty'); eq(log, []);
+        return res(mk(scope({ off: true, cancel: 'sync' })).run());
+    }).then(function (r) {
+        ok(r.ok && r.v === true); eq(log, []);
+        return res(mk(null).run());
+    }).then(function (r) {
+        ok(r.ok); return res(mk(scope({})).run());
+    }).then(function (r) { eq(r.e.error, 'no_leave'); eq(log, []); });
 });
 later('update: no target, editing, target gone and precheck errors', function () {
     var env = makeUpdateEnv();
@@ -2375,8 +2433,9 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     ok(/data-act="savemode"/.test(nav) && /getAttribute\('data-off'\)/.test(nav) && !/b\.disabled = busy; \}\);/.test(nav), 'applyNav keeps markup-disabled controls off');
     ok(/act === 'savemode'\) \{\s*if \(v === 'replace' && !P\.replaceAvail\(saveView\(\)\)\.ok\) return;/.test(src), 'an unavailable radio never sets the mode');
     ok(/sc\.editMode && sc\.isDirty/.test(src), 'edit mode alone does not block a replace');
-    var le = src.slice(src.indexOf('function leaveEdit()'), src.indexOf('function mutate('));
-    ok(/cancelEdit/.test(le) && !/saveCurrentLayout/.test(le) && /isDirty/.test(le), 'leaveEdit cancels, never saves');
+    var le = src.slice(src.indexOf('function makeLeaveEdit('), src.indexOf('function rawString('));
+    ok(/cancelEdit/.test(le) && !/saveCurrentLayout/.test(le) && /isDirty/.test(le) && !/setTimeout/.test(le), 'leaveEdit cancels, never saves');
+    ok(/var leaveEdit = makeLeaveEdit\(ddScope,/.test(src), 'browser leaveEdit built from the factory');
     ok(/leaveEdit: leaveEdit/.test(src) && !/saveCurrentLayout/.test(src.slice(src.indexOf('function showLayout'), src.indexOf('function doReplace'))), 'env exposes leaveEdit');
 })();
 

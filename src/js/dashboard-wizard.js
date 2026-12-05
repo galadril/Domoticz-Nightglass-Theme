@@ -2186,8 +2186,33 @@
     /* Leave DD's edit mode (no save) right before a write, so DD does not keep an old snapshot that Cancel would restore.
        An env without leaveEdit has nothing to leave. */
     function leaveFlow(env) {
-        if (typeof env.leaveEdit !== 'function') return Promise.resolve(true);
-        return attempt(function () { return env.leaveEdit(); }).then(function (l) { return l.ok; });
+        if (typeof env.leaveEdit !== 'function') return Promise.resolve({ ok: true });
+        return attempt(function () { return env.leaveEdit(); }).then(function (l) {
+            if (l.ok) return { ok: true };
+            if (l.err && l.err.error === 'dirty') return { dirty: true };
+            return { ok: false };
+        });
+    }
+    /* Browser leaveEdit as a factory so it can be driven with a fake DD scope. getScope() -> DD scope or null,
+       getTimeout() -> the injector $timeout or null (the module never uses setTimeout), digest(fn) runs fn in a digest.
+       Resolves true once editMode is off; rejects {error:'dirty'|'no_leave'|'stuck'}. Never saves. */
+    function makeLeaveEdit(getScope, getTimeout, digest) {
+        return function leaveEdit() {
+            var sc = getScope();
+            if (!sc || !sc.editMode) return Promise.resolve(true);
+            if (sc.isDirty) return Promise.reject({ error: 'dirty' });
+            var fn = typeof sc.cancelEdit === 'function' ? 'cancelEdit' : (typeof sc.toggleEditMode === 'function' ? 'toggleEditMode' : '');
+            if (!fn) return Promise.reject({ error: 'no_leave' });
+            return new Promise(function (resolve, reject) {
+                try { digest(function () { sc[fn](); }); } catch (e) { reject(e); return; }
+                /* cancelEdit clears editMode in $evalAsync, which the digest above drains; the $timeout re-check
+                   covers a digest that was already running. */
+                if (!sc.editMode) { resolve(true); return; }
+                var to = getTimeout();
+                if (!to) { reject({ error: 'stuck' }); return; }
+                to(function () { if (sc.editMode) reject({ error: 'stuck' }); else resolve(true); }, 50);
+            });
+        };
     }
     function rawString(v) { return typeof v === 'string' ? v : JSON.stringify(v); }
     function inList(list, id) {
@@ -2215,21 +2240,22 @@
                 if (editingNow(env)) return repFail('dd_editing', { target: target });
                 var sent = JSON.stringify(layout);
                 return leaveFlow(env).then(function (left) {
-                  if (!left) return repFail('dd_edit_stuck', { target: target });
-                  return attempt(function () { return env.updateLayout(meta, layout); }).then(function (w) {
-                    if (!w.ok) {
-                        if (w.err.type === 'network') return repFail('update_unknown', { written: 'unknown', backup: backup, target: target, sent: sent, wrote: sent });
-                        return repFail(reasonOf(w.err, 'update_refused'), { written: false, detail: w.err.message, target: target });
-                    }
-                    return attempt(function () { return env.readBack(target.id); }).then(function (b) {
-                        if (!b.ok) return repFail('update_readback_failed', { written: true, backup: backup, detail: b.err.message, target: target, sent: sent, wrote: sent });
-                        var got = widgetCount(b.value), back = rawString(b.value);
-                        if (got !== count) return repFail('update_mismatch', { written: true, backup: backup, expected: count, got: got, target: target, sent: sent, wrote: back });
-                        return { ok: true, mode: 'replace', id: target.id, name: fresh.name, count: count, backup: backup,
-                                 written: back, wrote: back, sent: sent };
+                    if (left.dirty) return repFail('dd_editing', { target: target });
+                    if (!left.ok) return repFail('dd_edit_stuck', { target: target });
+                    return attempt(function () { return env.updateLayout(meta, layout); }).then(function (w) {
+                        if (!w.ok) {
+                            if (w.err.type === 'network') return repFail('update_unknown', { written: 'unknown', backup: backup, target: target, sent: sent, wrote: sent });
+                            return repFail(reasonOf(w.err, 'update_refused'), { written: false, detail: w.err.message, target: target });
+                        }
+                        return attempt(function () { return env.readBack(target.id); }).then(function (b) {
+                            if (!b.ok) return repFail('update_readback_failed', { written: true, backup: backup, detail: b.err.message, target: target, sent: sent, wrote: sent });
+                            var got = widgetCount(b.value), back = rawString(b.value);
+                            if (got !== count) return repFail('update_mismatch', { written: true, backup: backup, expected: count, got: got, target: target, sent: sent, wrote: back });
+                            return { ok: true, mode: 'replace', id: target.id, name: fresh.name, count: count, backup: backup,
+                                     written: back, wrote: back, sent: sent };
+                        });
                     });
                 });
-                  });
             });
         });
     }
@@ -2249,17 +2275,18 @@
                 var meta = { id: backup.id, name: fresh.name, isDefault: isTrue(fresh.isDefault) };
                 if (editingNow(env)) return undoFail('dd_editing');
                 return leaveFlow(env).then(function (left) {
-                  if (!left) return undoFail('dd_edit_stuck');
-                  return attempt(function () { return env.updateLayout(meta, backup.layout); }).then(function (w) {
-                    if (!w.ok) return undoFail(reasonOf(w.err, 'undo_refused'), { detail: w.err.message });
-                    return attempt(function () { return env.readBack(backup.id); }).then(function (b) {
-                        if (!b.ok) return undoFail(reasonOf(b.err, 'undo_refused'), { written: true, detail: b.err.message });
-                        var want = widgetCount(backup.layout), got = widgetCount(b.value);
-                        if (got !== want) return undoFail('undo_refused', { written: true, expected: want, got: got });
-                        return { ok: true, mode: 'undo', id: backup.id, name: fresh.name, count: got };
+                    if (left.dirty) return undoFail('dd_editing');
+                    if (!left.ok) return undoFail('dd_edit_stuck');
+                    return attempt(function () { return env.updateLayout(meta, backup.layout); }).then(function (w) {
+                        if (!w.ok) return undoFail(reasonOf(w.err, 'undo_refused'), { detail: w.err.message });
+                        return attempt(function () { return env.readBack(backup.id); }).then(function (b) {
+                            if (!b.ok) return undoFail(reasonOf(b.err, 'undo_refused'), { written: true, detail: b.err.message });
+                            var want = widgetCount(backup.layout), got = widgetCount(b.value);
+                            if (got !== want) return undoFail('undo_refused', { written: true, expected: want, got: got });
+                            return { ok: true, mode: 'undo', id: backup.id, name: fresh.name, count: got };
+                        });
                     });
                 });
-                  });
             });
         });
     }
@@ -2278,7 +2305,7 @@
         create_unknown: 'The connection dropped while saving. The dashboard may have been created; check the dashboard list before saving again.',
         no_target: 'No dashboard is open, so there is nothing to replace. Save it as a new dashboard instead.',
         dd_editing: 'The dashboard has unsaved edits. Save or cancel them there first. Nothing was written.',
-        dd_edit_stuck: "Could not leave the dashboard's edit mode, so nothing was written. Close edit mode and try again.",
+        dd_edit_stuck: "Could not leave the dashboard's edit mode, so nothing was written. Press Done or Cancel in the dashboard and try again.",
         target_gone: 'The dashboard to replace no longer exists. Nothing was written. Save it as a new dashboard instead.',
         update_precheck: 'Could not read the current dashboard, so nothing was written. You can still download the JSON.',
         conflict: 'This dashboard was changed elsewhere after you opened this step. Nothing was written. The widget count below is updated: confirm again to replace it.',
@@ -2409,7 +2436,7 @@
         uniqueName: uniqueName, defaultName: defaultName, headerText: headerText, makeId: makeId, fnv1a: fnv1a,
         buildExport: buildExport, previewHtml: previewHtml, previewCardHtml: previewCardHtml, previewLegendHtml: previewLegendHtml, familyOf: familyOf, categoryOf: categoryOf, valueText: valueText, fractionOf: fractionOf, ariaLabel: ariaLabel, saveFlow: saveFlow, classifyError: classifyError,
         guessKwhToken: guessKwhToken, energyKwhToken: energyKwhToken, DD_FILTER: DD_FILTER, energyLoadState: energyLoadState, pruneExclude: pruneExclude, energyRolesMarkup: energyRolesMarkup, failureText: failureText, revisionFrom: revisionFrom, mayClose: mayClose,
-        reasonOf: reasonOf, updateFlow: updateFlow, undoFlow: undoFlow, canon: canon, sameBase: sameBase, replaceAvail: replaceAvail, saveModeOf: saveModeOf,
+        makeLeaveEdit: makeLeaveEdit, reasonOf: reasonOf, updateFlow: updateFlow, undoFlow: undoFlow, canon: canon, sameBase: sameBase, replaceAvail: replaceAvail, saveModeOf: saveModeOf,
         saveChoicesMarkup: saveChoicesMarkup, replaceConfirmMarkup: replaceConfirmMarkup, undoBlockMarkup: undoBlockMarkup, widgetCount: widgetCount,
         PERIOD_MAP: PERIOD_MAP, PERIODS: PERIODS, DEFAULT_PERIOD: DEFAULT_PERIOD, TEMPLATES: TEMPLATES, energyKit: energyKit, buildInsights: buildInsights,
         PERIOD_NOTE: PERIOD_NOTE, emptyText: emptyText, periodChips: periodChips, periodChipsFor: periodChipsFor, roomsRequired: roomsRequired,
@@ -2516,22 +2543,7 @@
        layout back over the replace. cancelEdit drops the snapshot and clears editMode/isDirty (it clears them in
        $evalAsync, so wait for editMode to go false). Never saveCurrentLayout. With no cancelEdit, toggleEditMode
        only when not dirty. After this, switchLayout -> confirmIfDirty sees editMode false and shows no prompt. */
-    function leaveEdit() {
-        var sc = ddScope();
-        if (!sc || !sc.editMode) return Promise.resolve(true);
-        if (sc.isDirty) return Promise.reject({ error: 'dirty' });
-        var fn = typeof sc.cancelEdit === 'function' ? 'cancelEdit' : (typeof sc.toggleEditMode === 'function' ? 'toggleEditMode' : '');
-        if (!fn) return Promise.reject({ error: 'no_leave' });
-        return new Promise(function (resolve, reject) {
-            try { digest(function () { sc[fn](); }); } catch (e) { reject(e); return; }
-            /* cancelEdit clears editMode in $evalAsync, which the digest above drains; the $timeout re-check
-               covers a digest that was already running. */
-            if (!sc.editMode) { resolve(true); return; }
-            var inj = injector(), to = inj && inj.get('$timeout');
-            if (!to) { reject({ error: 'stuck' }); return; }
-            to(function () { if (sc.editMode) reject({ error: 'stuck' }); else resolve(true); }, 50);
-        });
-    }
+    var leaveEdit = makeLeaveEdit(ddScope, function () { var inj = injector(); return inj && inj.get('$timeout'); }, digest);
     function mutate(params) {
         if (typeof window.ngApiMutate !== 'function') {
             return Promise.reject({ error: 'no_helper', message: 'ngApiMutate is not available' });
@@ -2790,7 +2802,7 @@
         var v = saveView(), mode = P.saveModeOf(v);
         if (S.done) {
             var d = S.done;
-            return P.undoBlockMarkup({ lead: d.ok ? 'Replaced \'' + d.mem.name + '\' (' + d.mem.count + ' widgets).' : 'The replace did not finish cleanly. Its previous layout is kept here.', close: true }, escUi);
+            return P.undoBlockMarkup({ lead: (d.ok ? 'Replaced \'' + d.mem.name + '\' (' + d.mem.count + ' widgets).' : 'The replace did not finish cleanly. Its previous layout is kept here.') + (d.reload ? RELOAD : ''), close: true }, escUi);
         }
         var h = '<p class="dzw-lead">Choose how to save. A new dashboard is never made your default; replacing keeps the open dashboard\'s name, link and default setting.</p>' +
             P.saveChoicesMarkup(v, escUi);
@@ -2838,6 +2850,7 @@
         next.disabled = busy || !ready || (S.step === 3 && !S.result.layout.widgets.length) ||
                         (S.step === 1 && P.roomsRequired(S.goal) && !S.summary.plans.some(function (p) { return planOn(p.idx); }) && !S.unassigned);
         if (x) x.disabled = busy;
+        /* markup-disabled controls must carry data-off="1" or this pass re-enables them */
         Array.prototype.forEach.call(root.querySelectorAll('[data-act="save"],[data-act="download"],[data-act="replace"],[data-act="replace-confirm"],[data-act="replace-cancel"],[data-act="undo"],[data-act="download-old"],[data-act="done-close"],[data-act="savemode"],#dzw-name'), function (b) { b.disabled = busy || b.getAttribute('data-off') === '1'; });
     }
 
@@ -2972,6 +2985,7 @@
         return false;
     }
 
+    var RELOAD = ' Reload the page before editing this dashboard.';
     function doReplace() {
         if (S.busy || !S.target || !S.baseline) return;
         S.busy = true; S.msg = { kind: 'info', text: 'Replacing...' }; renderStatus();
@@ -2993,7 +3007,9 @@
                 lastReplace[tgt.id] = mem;
                 S.done = { ok: !!r.ok, r: r, mem: mem }; S.confirm = false;
                 var shown = showLayout({ id: tgt.id });
-                S.msg = r.ok ? { kind: 'info', text: shown ? 'Dashboard replaced.' : 'Dashboard replaced. Reload the page to see it.' } : { kind: 'error', text: P.failureText(r, tgt.name) };
+                S.done.reload = !shown;
+                S.msg = r.ok ? { kind: shown ? 'info' : 'error', text: shown ? 'Dashboard replaced.' : 'Dashboard replaced.' + RELOAD } : { kind: 'error', text: P.failureText(r, tgt.name) + (shown ? '' : RELOAD) };
+                if (!shown) toast('device', 'fa-wand-magic-sparkles', 'Reload the page', RELOAD.trim());
                 render();
                 var u = root && root.querySelector('[data-k="undo"]'); if (u) u.focus();
                 return;
@@ -3015,7 +3031,8 @@
             if (!r.ok) { S.msg = { kind: 'error', text: P.failureText(r, mem.name) }; render(); return; }
             delete lastReplace[mem.id]; S.done = null; S.confirm = false;
             if (r.nothing) S.msg = { kind: 'info', text: P.MESSAGES.undo_nothing };
-            else S.msg = { kind: 'info', text: showLayout({ id: mem.id }) ? 'The previous layout was restored.' : 'The previous layout was restored. Reload the page to see it.' };
+            else if (showLayout({ id: mem.id })) S.msg = { kind: 'info', text: 'The previous layout was restored.' };
+            else { S.msg = { kind: 'error', text: 'The previous layout was restored.' + RELOAD }; toast('device', 'fa-wand-magic-sparkles', 'Reload the page', RELOAD.trim()); }
             loadBaseline();
             render();
         });
