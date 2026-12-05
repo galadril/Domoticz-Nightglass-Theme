@@ -2187,10 +2187,12 @@
        An env without leaveEdit has nothing to leave. */
     function leaveFlow(env) {
         if (typeof env.leaveEdit !== 'function') return Promise.resolve({ ok: true });
-        return attempt(function () { return env.leaveEdit(); }).then(function (l) {
+        var dirty = false;
+        return attempt(function () {
+            return Promise.resolve(env.leaveEdit()).catch(function (e) { if (e && e.error === 'dirty') dirty = true; throw e; });
+        }).then(function (l) {
             if (l.ok) return { ok: true };
-            if (l.err && l.err.error === 'dirty') return { dirty: true };
-            return { ok: false };
+            return dirty ? { dirty: true } : { ok: false };
         });
     }
     /* Browser leaveEdit as a factory so it can be driven with a fake DD scope. getScope() -> DD scope or null,
