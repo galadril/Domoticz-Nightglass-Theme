@@ -2183,6 +2183,7 @@
     function repFail(reason, extra) { var r = fail(reason, extra); r.mode = 'replace'; return r; }
     function undoFail(reason, extra) { var r = fail(reason, extra); r.mode = 'undo'; return r; }
     function editingNow(env) { try { return typeof env.isEditing === 'function' && !!env.isEditing(); } catch (e) { return false; } }
+    function rawString(v) { return typeof v === 'string' ? v : JSON.stringify(v); }
     function inList(list, id) {
         return (Array.isArray(list) ? list : []).some(function (l) { return l && String(l.id) === String(id); });
     }
@@ -2193,7 +2194,9 @@
     function updateFlow(env, target, layout, baseline) {
         if (!target || !target.id) return Promise.resolve(repFail('no_target'));
         if (editingNow(env)) return Promise.resolve(repFail('dd_editing', { target: target }));
-        var count = layout.widgets.length;
+        var count;
+        try { count = layout.widgets.length; } catch (e) { count = undefined; }
+        if (typeof count !== 'number') return Promise.resolve(repFail('bad_layout', { target: target }));
         return attempt(function () { return env.listLayouts(); }).then(function (r) {
             if (!r.ok) return repFail(reasonOf(r.err, 'update_precheck'), { detail: r.err.message, target: target });
             if (!inList(r.value, target.id)) return repFail('target_gone', { target: target });
@@ -2203,17 +2206,19 @@
                 if (!sameBase(fresh, baseline)) return repFail('conflict', { fresh: fresh, target: target });
                 var backup = { id: target.id, name: fresh.name, isDefault: isTrue(fresh.isDefault), layout: fresh.layout };
                 var meta = { id: target.id, name: fresh.name, isDefault: backup.isDefault };
+                if (editingNow(env)) return repFail('dd_editing', { target: target });
+                var sent = JSON.stringify(layout);
                 return attempt(function () { return env.updateLayout(meta, layout); }).then(function (w) {
                     if (!w.ok) {
-                        if (w.err.type === 'network') return repFail('update_unknown', { written: 'unknown', backup: backup, target: target });
+                        if (w.err.type === 'network') return repFail('update_unknown', { written: 'unknown', backup: backup, target: target, sent: sent, wrote: sent });
                         return repFail(reasonOf(w.err, 'update_refused'), { written: false, detail: w.err.message, target: target });
                     }
                     return attempt(function () { return env.readBack(target.id); }).then(function (b) {
-                        if (!b.ok) return repFail('update_readback_failed', { written: true, backup: backup, detail: b.err.message, target: target });
-                        var got = widgetCount(b.value);
-                        if (got !== count) return repFail('update_mismatch', { written: true, backup: backup, expected: count, got: got, target: target });
+                        if (!b.ok) return repFail('update_readback_failed', { written: true, backup: backup, detail: b.err.message, target: target, sent: sent, wrote: sent });
+                        var got = widgetCount(b.value), back = rawString(b.value);
+                        if (got !== count) return repFail('update_mismatch', { written: true, backup: backup, expected: count, got: got, target: target, sent: sent, wrote: back });
                         return { ok: true, mode: 'replace', id: target.id, name: fresh.name, count: count, backup: backup,
-                                 written: JSON.stringify(layout) };
+                                 written: back, wrote: back, sent: sent };
                     });
                 });
             });
@@ -2221,7 +2226,7 @@
     }
 
     /* Put the backup back. Writes only when the server still holds what the replace wrote. */
-    function undoFlow(env, backup, written) {
+    function undoFlow(env, backup, written, sent) {
         if (!backup || !backup.id) return Promise.resolve(undoFail('no_target'));
         if (editingNow(env)) return Promise.resolve(undoFail('dd_editing'));
         return attempt(function () { return env.listLayouts(); }).then(function (r) {
@@ -2231,8 +2236,9 @@
                 if (!f.ok) return undoFail(reasonOf(f.err, 'update_precheck'), { detail: f.err.message });
                 var fresh = f.value, now = canon(fresh.layout);
                 if (now === canon(backup.layout)) return { ok: true, mode: 'undo', nothing: true, id: backup.id, name: fresh.name };
-                if (now !== canon(written)) return undoFail('undo_conflict');
+                if (now !== canon(written) && (sent == null || now !== canon(sent))) return undoFail('undo_conflict');
                 var meta = { id: backup.id, name: fresh.name, isDefault: isTrue(fresh.isDefault) };
+                if (editingNow(env)) return undoFail('dd_editing');
                 return attempt(function () { return env.updateLayout(meta, backup.layout); }).then(function (w) {
                     if (!w.ok) return undoFail(reasonOf(w.err, 'undo_refused'), { detail: w.err.message });
                     return attempt(function () { return env.readBack(backup.id); }).then(function (b) {
@@ -2262,13 +2268,14 @@
         dd_editing: 'The dashboard is in edit mode. Save or cancel your edits there first. Nothing was written.',
         target_gone: 'The dashboard to replace no longer exists. Nothing was written. Save it as a new dashboard instead.',
         update_precheck: 'Could not read the current dashboard, so nothing was written. You can still download the JSON.',
-        conflict: 'This dashboard was changed elsewhere after you opened this step. Nothing was written. Check the new widget count and confirm again.',
+        conflict: 'This dashboard was changed elsewhere after you opened this step. Nothing was written. The widget count below is updated: confirm again to replace it.',
         update_refused: 'Domoticz refused to update the dashboard. Nothing was changed.',
         update_unknown: 'The connection dropped while writing. The dashboard may or may not have been replaced. Its previous layout is kept here: use Undo or download it.',
         update_mismatch: 'The dashboard was replaced, but Domoticz stored a different number of widgets than expected. Use Undo to restore the previous layout.',
         update_readback_failed: 'The dashboard was replaced, but it could not be read back to verify it. Check it, or use Undo.',
         undo_conflict: 'The dashboard changed again after the replace, so Undo wrote nothing. Download the previous layout to keep it.',
         undo_refused: 'Domoticz refused to restore the previous layout. The dashboard still has the new one; download the previous layout to keep it.',
+        bad_layout: 'The generated layout is not valid, so nothing was written. Go back and try again.',
         undo_nothing: 'The dashboard already has its previous layout; nothing was written.'
     };
 
@@ -2276,10 +2283,10 @@
        or did not match) it names the new dashboard, so a retry does not create a duplicate. */
     function failureText(r, name) {
         var t = MESSAGES[r.reason] || 'Saving failed.';
-        if (r.reason === 'refused' && r.detail) t += ' (' + r.detail + ')';
+        if (r.reason === 'refused' && r.detail && r.mode !== 'replace' && r.mode !== 'undo') t += ' (' + r.detail + ')';
         if (r.mode === 'replace' || r.mode === 'undo') {
             var tn = (r.target && r.target.name != null) ? r.target.name : name;
-            if (r.reason === 'refused' || r.reason === 'update_refused' || r.reason === 'undo_refused') { if (r.detail) t += ' (' + r.detail + ')'; }
+            if ((r.reason === 'update_refused' || r.reason === 'undo_refused') && r.detail) t += ' (' + r.detail + ')';
             if (tn) t += ' Dashboard: "' + String(tn) + '".';
             if (r.mode === 'replace' && (r.written === true || r.written === 'unknown')) t += ' Undo is available below.';
             return t;
@@ -2514,6 +2521,7 @@
                         if (meta.name == null) meta.name = e.name;
                         if (meta.isDefault === undefined) meta.isDefault = e.isDefault;
                         if (meta.updated === undefined) meta.updated = e.updated;
+                        if (meta.name == null || meta.isDefault === undefined) throw { error: 'no_meta' };
                         meta.isDefault = isTrue(meta.isDefault);
                         return meta;
                     });
@@ -2732,14 +2740,14 @@
 
     /* the last replace of this page session, kept in memory so Undo survives closing the wizard:
        { id, name, backup, written, count }. Never stored. */
-    var lastReplace = null;
+    var lastReplace = {};
 
     function saveView() {
         return { target: S.target, saveMode: S.saveMode, baseState: S.baseState, baseline: S.baseline, baseErr: S.baseErr, editing: isEditing(),
                  count: S.result ? S.result.layout.widgets.length : 0, name: S.name };
     }
     function undoOffer() {
-        return S.target && lastReplace && lastReplace.id === S.target.id ? lastReplace : null;
+        return S.target && lastReplace[S.target.id] ? lastReplace[S.target.id] : null;
     }
     function stepSave() {
         var v = saveView(), mode = P.saveModeOf(v);
@@ -2761,7 +2769,7 @@
             h += '<div class="dzw-actions"><button type="button" class="dzw-btn" data-act="save" data-k="save">' +
                 '<i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> Save as new dashboard</button></div>';
         }
-        if (offer) h += P.undoBlockMarkup({ lead: 'Undo last replace of \'' + offer.name + '\'?', close: false }, escUi);
+        if (offer) h += P.undoBlockMarkup({ lead: 'Undo restores the layout of \'' + offer.name + '\' from before your first replace this session.', close: false }, escUi);
         return h;
     }
 
@@ -2934,13 +2942,18 @@
             if (!S) return;
             S.busy = false;
             if (r.reason === 'conflict' && r.fresh) {
-                S.baseline = r.fresh; S.confirm = false;
+                S.baseline = r.fresh; S.confirm = true;
                 S.msg = { kind: 'error', text: P.failureText(r, tgt.name) };
-                render(); return;
+                render();
+                var cc = root && root.querySelector('[data-k="replace-cancel"]'); if (cc) cc.focus();
+                return;
             }
             if (r.ok || r.written === true || r.written === 'unknown') {
-                lastReplace = { id: tgt.id, name: r.ok ? r.name : tgt.name, backup: r.backup, written: written, count: layout.widgets.length };
-                S.done = { ok: !!r.ok, r: r, mem: lastReplace }; S.confirm = false;
+                var prev = lastReplace[tgt.id];
+                var mem = { id: tgt.id, name: r.ok ? r.name : tgt.name, backup: prev ? prev.backup : r.backup,
+                            written: r.wrote || written, sent: r.sent || written, count: layout.widgets.length };
+                lastReplace[tgt.id] = mem;
+                S.done = { ok: !!r.ok, r: r, mem: mem }; S.confirm = false;
                 var shown = showLayout({ id: tgt.id });
                 S.msg = r.ok ? { kind: 'info', text: shown ? 'Dashboard replaced.' : 'Dashboard replaced. Reload the page to see it.' } : { kind: 'error', text: P.failureText(r, tgt.name) };
                 render();
@@ -2950,18 +2963,19 @@
             S.confirm = false;
             S.msg = { kind: 'error', text: P.failureText(r, tgt.name) };
             render();
+            var fb = root && (root.querySelector('[data-k="replace"]') || root.querySelector('.dzw-title')); if (fb) fb.focus();
         });
     }
 
     function doUndo() {
-        var mem = lastReplace;
+        var mem = undoOffer() || (S.done && S.done.mem);
         if (S.busy || !mem) return;
         S.busy = true; S.msg = { kind: 'info', text: 'Restoring the previous layout...' }; renderStatus();
-        P.undoFlow(makeEnv(), mem.backup, mem.written).then(function (r) {
+        P.undoFlow(makeEnv(), mem.backup, mem.written, mem.sent).then(function (r) {
             if (!S) return;
             S.busy = false;
             if (!r.ok) { S.msg = { kind: 'error', text: P.failureText(r, mem.name) }; render(); return; }
-            lastReplace = null; S.done = null; S.confirm = false;
+            delete lastReplace[mem.id]; S.done = null; S.confirm = false;
             if (r.nothing) S.msg = { kind: 'info', text: P.MESSAGES.undo_nothing };
             else S.msg = { kind: 'info', text: showLayout({ id: mem.id }) ? 'The previous layout was restored.' : 'The previous layout was restored. Reload the page to see it.' };
             loadBaseline();
@@ -2970,7 +2984,7 @@
     }
 
     function doDownloadOld() {
-        var mem = lastReplace;
+        var mem = undoOffer() || (S.done && S.done.mem);
         if (!mem) return;
         getRevision().then(function (rev) {
             var text;
@@ -3033,8 +3047,8 @@
         else if (act === 'undo') doUndo();
         else if (act === 'download-old') doDownloadOld();
         else if (act === 'done-close') {
-            var nm = S.done && S.done.mem ? S.done.mem.name : '';
-            if (P.mayClose(S)) { close(); toast('device', 'fa-wand-magic-sparkles', 'Dashboard replaced', nm); }
+            var nm = S.done && S.done.mem ? S.done.mem.name : '', ok = !!(S.done && S.done.ok);
+            if (P.mayClose(S)) { close(); if (ok) toast('device', 'fa-wand-magic-sparkles', 'Dashboard replaced', nm); }
         }
         else if (act === 'save') doSave();
         else if (act === 'download') doDownload();
@@ -3141,8 +3155,8 @@
         var b = el('button', 'btn btn-default btn-sm dzw-wand-btn',
                    '<i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i><span class="dzw-wand-label">Wizard</span>');
         b.type = 'button';
-        b.title = 'Create a new dashboard with the wizard';
-        b.setAttribute('aria-label', 'Create a new dashboard with the wizard');
+        b.title = 'Open the dashboard wizard';
+        b.setAttribute('aria-label', 'Open the dashboard wizard');
         b.addEventListener('click', open);
         host.insertBefore(b, host.firstChild);
         return true;

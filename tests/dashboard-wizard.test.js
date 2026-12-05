@@ -1049,7 +1049,7 @@ later('update: success', function () {
         ok(r.ok && r.mode === 'replace' && r.id === 'dash-1' && r.count === LAY.widgets.length);
         eq(env.calls, ['list', 'read', 'update', 'read']);
         eq(env.updates[0].meta, { id: 'dash-1', name: 'Home', isDefault: false });
-        eq(r.backup.layout, OLD_LAYOUT); eq(r.backup.name, 'Home'); eq(r.written, JSON.stringify(LAY));
+        eq(r.backup.layout, OLD_LAYOUT); eq(r.backup.name, 'Home'); eq(r.written, JSON.stringify(LAY)); eq(r.sent, JSON.stringify(LAY));
         eq(env.calls.indexOf('DELETE') + env.calls.indexOf('COPY'), -2);
     });
 });
@@ -1125,7 +1125,7 @@ later('undo: restores verbatim and keeps isDefault', function () {
     env.server.layout = oldRaw;
     return P.updateFlow(env, TARGET, LAY, baselineOf(env)).then(function (r) {
         ok(r.ok); env.calls.length = 0; env.updates.length = 0;
-        return P.undoFlow(env, r.backup, r.written).then(function (u) {
+        return P.undoFlow(env, r.backup, r.written, r.sent).then(function (u) {
             ok(u.ok && !u.nothing); eq(env.calls, ['list', 'read', 'update', 'read']);
             eq(env.updates[0].layout, oldRaw); eq(env.updates[0].meta, { id: 'dash-1', name: 'Home', isDefault: true }); eq(u.count, 3);
         });
@@ -1146,6 +1146,70 @@ later('undo: nothing, conflict and refused', function () {
             return P.undoFlow(env, r.backup, r.written);
         }).then(function (u3) { eq(u3.reason, 'undo_refused'); eq(u3.mode, 'undo'); });
     });
+});
+later('undo: server normalises the layout on save, undo still restores', function () {
+    var env = makeUpdateEnv(), upd = env.updateLayout;
+    env.updateLayout = function (m, l) {   /* the server reorders keys and adds one */
+        return upd(m, l).then(function (x) { var o = JSON.parse(env.server.layout); o.extra = 1; o.widgets = o.widgets.reverse(); env.server.layout = JSON.stringify(o); return x; });
+    };
+    return P.updateFlow(env, TARGET, LAY, baselineOf(env)).then(function (r) {
+        ok(r.ok); ok(r.written !== r.sent, 'read-back differs from what was sent'); eq(r.written, env.server.layout);
+        env.updates.length = 0;
+        return P.undoFlow(env, r.backup, r.written, r.sent).then(function (u) { ok(u.ok && !u.nothing); eq(env.updates.length, 1); eq(env.updates[0].layout, OLD_LAYOUT); });
+    });
+});
+later('undo: accepts either the read-back or the sent layout', function () {
+    var env = makeUpdateEnv();
+    return P.updateFlow(env, TARGET, LAY, baselineOf(env)).then(function (r) {
+        env.server.layout = JSON.stringify({ other: 1, widgets: [] });
+        return P.undoFlow(env, r.backup, 'zzz', JSON.stringify(env.server.layout && JSON.parse(env.server.layout))).then(function (u) { ok(u.ok); eq(env.server.layout, OLD_LAYOUT); });
+    });
+});
+later('undo: after update_unknown (server holds the sent layout, or the old one)', function () {
+    var env = makeUpdateEnv(), upd = env.updateLayout;
+    var dropped = false;
+    env.updateLayout = function (m, l) { if (dropped) return upd(m, l); dropped = true; return upd(m, l).then(function () { return Promise.reject(new TypeError('Failed to fetch')); }); };
+    return P.updateFlow(env, TARGET, LAY, baselineOf(env)).then(function (r) {
+        eq([r.reason, r.written], ['update_unknown', 'unknown']); eq(r.sent, JSON.stringify(LAY));
+        return P.undoFlow(env, r.backup, r.wrote, r.sent).then(function (u) {
+            ok(u.ok && !u.nothing); eq(env.server.layout, OLD_LAYOUT);
+            return P.undoFlow(env, r.backup, r.wrote, r.sent);   /* the old layout is already there */
+        }).then(function (u2) { ok(u2.ok && u2.nothing); });
+    });
+});
+later('undo and update: edit mode flips after the read, nothing is written', function () {
+    var env = makeUpdateEnv(), rl = env.readLayout, st = { e: false };
+    env.isEditing = function () { return st.e; };
+    env.readLayout = function (id) { return rl(id).then(function (x) { st.e = true; return x; }); };
+    return P.updateFlow(env, TARGET, LAY, baselineOf(env)).then(function (r) {
+        eq(r.reason, 'dd_editing'); eq(env.updates.length, 0);
+        var e2 = makeUpdateEnv(), rl2 = e2.readLayout, s2 = { e: false };
+        e2.isEditing = function () { return s2.e; };
+        e2.readLayout = function (id) { return rl2(id).then(function (x) { s2.e = true; return x; }); };
+        e2.server.layout = JSON.stringify(LAY);
+        return P.undoFlow(e2, { id: 'dash-1', name: 'Home', isDefault: false, layout: OLD_LAYOUT }, JSON.stringify(LAY), null).then(function (u) {
+            eq([u.reason, u.mode], ['dd_editing', 'undo']); eq(e2.updates.length, 0);
+            return P.undoFlow(makeUpdateEnv({ editing: true }), { id: 'dash-1', layout: OLD_LAYOUT }, 'x');
+        }).then(function (u2) { eq(u2.reason, 'dd_editing'); });
+    });
+});
+later('update: an unparsable layout fails without throwing', function () {
+    var env = makeUpdateEnv();
+    return Promise.all([P.updateFlow(env, TARGET, null, baselineOf(env)), P.updateFlow(env, TARGET, {}, baselineOf(env)), P.updateFlow(env, TARGET, 'x', baselineOf(env))]).then(function (rs) {
+        rs.forEach(function (r) { eq([r.ok, r.reason, r.mode], [false, 'bad_layout', 'replace']); });
+        eq(env.updates.length, 0); eq(env.calls, []);
+    });
+});
+later('readLayout: no meta anywhere rejects, string isDefault is read as true', function () {
+    var w = updateWorld({ list: [{ id: 'dash-1', name: 'Home', isDefault: 'true', updated: 'u0', layout: OLD_LAYOUT }] }), env = P.io.makeEnv();
+    return env.readLayout('dash-1').then(function (b) {
+        eq([b.name, b.isDefault], ['Home', true]);
+        fetchImpl = function (u) { return /param=getdashboardlayout&/.test(u) ? reply(200, { status: 'OK', result: { id: 'dash-1', layout: OLD_LAYOUT } }) : reply(200, { status: 'OK', result: [{ id: 'dash-1' }] }); };
+        return env.readLayout('dash-1').then(function () { throw new Error('should reject'); }, function (e) {
+            eq(e.error, 'no_meta');
+            return P.updateFlow(env, TARGET, LAY, b);
+        });
+    }).then(function (r) { eq(r.reason, 'update_precheck'); ok(!w.writes); });
 });
 later('replace markup: choices, confirm, escaping', function () {
     var esc = win.ngEsc, hostile = '<img src=x onerror=1> "q" \'s\'';
@@ -1211,6 +1275,15 @@ later('replace through the fake Domoticz: missing helper', function () {
     return env.readLayout('dash-1').then(function (base) { return P.updateFlow(env, { id: 'dash-1', name: 'Home', isDefault: true }, LAY, base); }).then(function (r) {
         eq([r.reason, r.written], ['no_helper', false]); ok(!w.writes);
     });
+});
+later('wiring: per-id undo memory, conflict keeps the confirm, toast only on success', function () {
+    var src = fs.readFileSync(path.join(__dirname, '..', 'src', 'js', 'dashboard-wizard.js'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    ok(/var lastReplace = \{\};/.test(src) && /lastReplace\[tgt\.id\]/.test(src) && /delete lastReplace\[mem\.id\]/.test(src), 'undo memory keyed by id');
+    ok(/backup: prev \? prev\.backup : r\.backup/.test(src), 'first backup kept');
+    ok(/S\.baseline = r\.fresh; S\.confirm = true;/.test(src), 'conflict keeps the confirm open');
+    ok(/if \(ok\) toast\(/.test(src), 'close toast only after a clean replace');
+    ok(/if \(S\.busy \|\| !S\.target \|\| !S\.baseline\) return;/.test(src), 'double submit guarded');
+    return Promise.resolve();
 });
 later('message table', function () {
     ['noname', 'no_identity', 'network', 'precheck', 'refused', 'no_helper', 'name_taken', 'id_clash', 'mismatch', 'readback_failed', 'create_unknown', 'no_target', 'dd_editing', 'target_gone', 'update_precheck', 'conflict', 'update_refused', 'update_unknown', 'update_mismatch', 'update_readback_failed', 'undo_conflict', 'undo_refused', 'undo_nothing'].forEach(function (k) { ok(P.MESSAGES[k], k); });
