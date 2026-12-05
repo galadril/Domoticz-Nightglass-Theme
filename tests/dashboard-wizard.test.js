@@ -197,9 +197,22 @@ function ownerDevices() {
     eq(one.layout.widgets.filter(function (w) { return w.type !== 'text-note'; }).map(function (w) { return [w.type, w.config]; }),
        [['combo-thermostat', { tempDeviceIdx: '1', setpointDeviceIdx: '2' }]]);
     var amb = gen([dev(1, 'T1', 'Temp', 'x', null, [2]), dev(3, 'T2', 'Temp', 'x', null, [2]), dev(2, 'SP', 'Setpoint', 'SetPoint', null, [2])]);
-    eq(amb.layout.widgets.filter(function (w) { return w.type !== 'text-note'; }).map(function (w) { return w.type; }).sort(), ['dz-device', 'dz-device', 'setpoint']);
+    eq(amb.layout.widgets.filter(function (w) { return w.type !== 'text-note'; }).map(function (w) { return w.type; }).sort(), ['dial', 'dz-device', 'dz-device'], 'a lone setpoint (ambiguous temps) is a dial in climate');
     var other = gen([dev(1, 'T1', 'Temp', 'x', null, [3]), dev(2, 'SP', 'Setpoint', 'SetPoint', null, [2])]);
-    ok(other.layout.widgets.some(function (w) { return w.type === 'setpoint'; }));
+    var dl = other.layout.widgets.filter(function (w) { return w.type === 'dial'; });
+    eq(dl.map(function (w) { return w.config; }), [{ deviceIdx: '2' }], 'a lone setpoint (no combo) becomes a dial');
+    ok(!other.layout.widgets.some(function (w) { return w.type === 'setpoint'; }));
+    /* without a dial widget in the registry it stays a setpoint */
+    var noDial = P.generate({ plans: PLANS, devices: [dev(2, 'SP', 'Setpoint', 'SetPoint', null, [2])], scenes: [], registry: registryOf({}, ['dial']) }, { template: 'climate' });
+    ok(noDial.layout.widgets.some(function (w) { return w.type === 'setpoint'; }), 'setpoint without dial in the registry');
+    /* the overview keeps the setpoint widget */
+    ok(P.generate({ plans: PLANS, devices: [dev(2, 'SP', 'Setpoint', 'SetPoint', null, [2])], scenes: [], registry: REG }, { template: 'overview' }).layout.widgets.some(function (w) { return w.type === 'setpoint'; }));
+    /* Thermostat 6 */
+    var t6 = gen([dev(7, 'Heating', 'Thermostat 6', 'Thermostat 6', null, [2])]);
+    eq(t6.layout.widgets.filter(function (w) { return w.type !== 'text-note'; }).map(function (w) { return [w.type, w.config]; }), [['thermostat6', { deviceIdx: '7' }]], 'a Thermostat 6 device gets thermostat6');
+    eq(P.classify(dev(7, 'H', 'Thermostat 6', 'Thermostat 6')).role, 'thermostat6');
+    var t6n = P.generate({ plans: PLANS, devices: [dev(7, 'Heating', 'Thermostat 6', 'Thermostat 6', null, [2])], scenes: [], registry: registryOf({}, ['thermostat6']) }, { template: 'climate' });
+    ok(t6n.layout.widgets.some(function (w) { return w.type === 'dz-device'; }) && !t6n.layout.widgets.some(function (w) { return w.type === 'thermostat6'; }), 'a tile when the registry lacks thermostat6');
     var shared = gen([dev(1, 'T1', 'Temp', 'x', null, [2]), dev(2, 'SP', 'Setpoint', 'SetPoint', null, [2]), dev(3, 'SP2', 'Setpoint', 'SetPoint', null, [2])]);
     eq(shared.layout.widgets.filter(function (w) { return w.type === 'combo-thermostat'; }).length, 0, 'one temp claimed twice stays ambiguous');
 })();
@@ -408,7 +421,8 @@ eq(P.generate({ plans: [], devices: [], scenes: [], registry: REG }, {}).layout.
     eq(at('p1-electricity').config, { deviceIdx: '1417', showPrice: true });
     eq(at('kwh-summary', '1661').config, { deviceIdx: '1661', colorToken: 'solar' });
     eq(at('gas-summary').config, { deviceIdx: '1434' });
-    eq(at('stat-counter', '1536').config.label, 'Water');
+    eq(at('water-summary', '1536').config, { deviceIdx: '1536' }, 'water meter that DD_FILTER.water lists gets water-summary');
+    ok(!at('stat-counter', '1536'), 'no stat-counter for it');
     ok(at('dz-device', '1535'), 'waterflow device is a tile');
     eq(at('stat-counter', '2174').config, { deviceIdx: '2174', label: 'EV charging', showGraph: true });
     eq(at('stat-counter', '1685').config, { deviceIdx: '1685', label: 'Heat pump', showGraph: true });
@@ -484,10 +498,17 @@ eq(P.generate({ plans: [], devices: [], scenes: [], registry: REG }, {}).layout.
     ok(typesOf(allOff).indexOf('energy-dashboard') < 0 && typesOf(allOff).indexOf('battery-status') < 0);
     checkInvariants(rx, REG, 'excluded');
 
-    /* registry without battery-status, stat-counter and gauge */
-    var lean = registryOf({}, ['battery-status', 'stat-counter', 'gauge']);
+    /* registry without water-summary: the water counter is a stat-counter as before */
+    var noWs = gen(owner(), ES_FULL, {}, registryOf({}, ['water-summary']));
+    eq(noWs.layout.widgets.filter(function (x) { return x.config.deviceIdx === '1536' && x.type !== 'energy-chart'; }).map(function (x) { return [x.type, x.config]; }),
+       [['stat-counter', { deviceIdx: '1536', label: 'Water', showGraph: false }]], 'water-summary missing from the registry: stat-counter fallback');
+    /* a water counter (RFXMeter, SwitchTypeVal 0) DD's water picker would not list stays a stat-counter */
+    var oddWater = owner().map(function (d) { return d.idx === '1536' ? Object.assign({}, d, { SwitchTypeVal: 0 }) : d; });
+    ok(gen(oddWater, ES_FULL).layout.widgets.some(function (x) { return x.type === 'stat-counter' && x.config.deviceIdx === '1536'; }), 'DD_FILTER.water gate');
+    /* registry without battery-status, stat-counter, gauge and water-summary */
+    var lean = registryOf({}, ['battery-status', 'stat-counter', 'gauge', 'water-summary']);
     var rl = gen(owner(), ES_FULL, {}, lean);
-    ok(['battery-status', 'stat-counter', 'gauge'].every(function (t) { return typesOf(rl).indexOf(t) < 0; }));
+    ok(['battery-status', 'stat-counter', 'gauge', 'water-summary'].every(function (t) { return typesOf(rl).indexOf(t) < 0; }));
     ['2170', '2169', '2174', '1685', '1686', '1536'].forEach(function (i) {
         var t = rl.layout.widgets.filter(function (x) { return x.config.deviceIdx === i && x.type !== 'energy-chart'; });
         ok(t.length === 1 && t[0].type === 'dz-device', i + ' falls back to a device tile');
@@ -702,6 +723,7 @@ eq(P.generate({ plans: [], devices: [], scenes: [], registry: REG }, {}).layout.
         if (band === 'hero') return dens === 'dense' ? [specH('hero', dens), SPEC.hero.hTall] : [SPEC.hero.h];
         if (band === 'feature') return [specH('feature', dens), 4];            /* never below h4 (energy-dashboard floor) */
         if (band === 'pair') return [specH('pair', dens), SPEC.pair.hFallback];
+        if (band === 'list') return [specH('list', dens), 2, 3, 4, 5, 6, 7, 8];   /* a quick-stat row is ceil(n / 2) high, clamped to 2..8 */
         return [specH(band, dens)];
     }
     Object.keys(FIXTURES).forEach(function (fx) {
@@ -818,9 +840,11 @@ function totalRows(res) { return res.layout.widgets.reduce(function (a, w) { ret
 (function () {
     var hf = houseFixture(), input = { plans: hf.plans, devices: hf.devices, scenes: hf.scenes, registry: REG };
     /* no density option means dense */
-    eq(P.generate(input, {}), P.generate(input, { density: 'dense' }), 'dense is the default');
-    ok(JSON.stringify(P.generate(input, {})) !== JSON.stringify(P.generate(input, { density: 'comfortable' })), 'comfortable differs');
-    var dflt = P.generate(input, {}), ws = dflt.layout.widgets;
+    /* the pre-summary layout: Summary lists off (the new default adds an "At a glance" row, tested below) */
+    function g(o) { return P.generate(input, Object.assign({ summaryLists: false }, o)); }
+    eq(g({}), g({ density: 'dense' }), 'dense is the default');
+    ok(JSON.stringify(g({})) !== JSON.stringify(g({ density: 'comfortable' })), 'comfortable differs');
+    var dflt = g({}), ws = dflt.layout.widgets;
     var top = ws.filter(function (w) { return w.y === 0; });
     eq(top.length, 4, 'hero row of 4');
     eq(top.map(function (w) { return w.h; }), [3, 3, 3, 3], 'hero with p1 and a combo is h3');
@@ -831,7 +855,7 @@ function totalRows(res) { return res.layout.widgets.reduce(function (a, w) { ret
     ok(!ws.some(function (w) { return w.type === 'text-note' && dflt.labels[w.id] === 'Office'; }), 'a room-only section has no header');
     eq(dflt.layout.widgets.filter(function (w) { return w.type === 'text-note'; }).length, 5, 'headers for the 4 other rooms and Unassigned');
     ok(totalRows(dflt) <= 30, 'a typical house stays compact: ' + totalRows(dflt));
-    ok(totalRows(dflt) < totalRows(P.generate(input, { density: 'comfortable' })));
+    ok(totalRows(dflt) < totalRows(g({ density: 'comfortable' })));
     /* hero height: h2 without combo / setpoint / gauge / p1, h3 with one of them */
     var plain = [dev(1, 'Buiten temp', 'Temp', 'x', null, [4]), dev(2, 'Lamp', 'Light/Switch', 'Switch', 'Dimmer', [2]), dev(3, 'Dim 2', 'Light/Switch', 'Switch', 'Dimmer', [2])];
     function heroOf(devs, o) { var r = P.generate({ plans: PLANS, devices: devs, scenes: [], registry: REG }, o || {}); return r.layout.widgets.filter(function (w) { return w.y === 0; }); }
@@ -869,7 +893,7 @@ function totalRows(res) { return res.layout.widgets.reduce(function (a, w) { ret
     var mixed = rd.slice(0, 13).concat([dev(900, 'Solo', 'Light/Switch', 'Switch', 'Dimmer', [2])]);
     eq(P.generate({ plans: rp, devices: mixed, scenes: [], registry: REG }, { template: 'lights' }).layout.widgets.map(function (w) { return w.type; }), ['dz-room', 'text-note', 'dz-device']);
     /* comfortable: no spacers either, old heights */
-    var cmf = P.generate(input, { density: 'comfortable' });
+    var cmf = g({ density: 'comfortable' });
     ok(cmf.layout.widgets.every(function (w) { return w.type !== 'text-note' || cmf.labels[w.id]; }), 'comfortable has no spacers');
     eq(cmf.layout.widgets.filter(function (w) { return w.type === 'dz-room'; })[0].h, 8);
     /* the preview shows headers and skips nothing else */
@@ -1119,7 +1143,7 @@ Promise.all(pending).then(function () {
     ok(!by['1kwh-summary'] && by['1stat-counter'], 'Energy type: kwh picker would reject it, stat-counter instead');
     ok(!by['3gas-summary'] && by['3stat-counter'], 'Type Gas: gas picker rejects it, stat-counter instead');
     ok(!by['2text-sensor'] && by['2dz-device'], 'Alert: text-sensor rejects it, device tile instead');
-    ok(by['4stat-counter'] && by['4energy-chart'], 'water counter: stat-counter and chart');
+    ok(by['4water-summary'] && !by['4stat-counter'] && by['4energy-chart'], 'water counter: water-summary and chart');
     ok(!by['1energy-chart'] && !by['3energy-chart'], 'chart picker lists counters only');
 
     /* a grid meter of Type Energy: kwh picker rejects it, stat-counter instead */
@@ -1269,6 +1293,7 @@ eq(P.pruneExclude(null, ['p1']), []);
     /* energy template golden snapshot: the owner-like fixture with full ESettings, dense and comfortable (locks the energy output against refactors) */
     var ES_GOLD = { idP1: 1417, idSolar: '1661', idGas: 1434, idWater: 1536, idOutsideTempSensor: 1452, idBatterySoc: 2170, idBatteryWatt: 2169, idBatteryEnergyIn: -1, idBatteryEnergyOut: 0, idBatteryVolt: '',
                     idExtra1: 2174, Extra1Icon: 'car', idExtra2: 1685, Extra2Icon: 'heater', idExtra3: -1, idTextSensor: 1672, idAirco: [] };
+    /* deliberate golden update (commit a): the water meter is a water-summary now (DD_FILTER.water matches); nothing else moved */
     var GOLDEN_DENSE = {
             version: 2, columns: 24, rowHeight: 60, margin: 8, animate: true,
             widgets: [
@@ -1284,7 +1309,7 @@ eq(P.pruneExclude(null, ['p1']), []);
                 {"id": "w-0006syrwg", "type": "energy-chart", "x": 16, "y": 6, "w": 8, "h": 3, "config": {"deviceIdx": "1661", "chartType": "day", "title": "Solar, today"}},
                 {"id": "w-0008iswxp", "type": "gas-summary", "x": 0, "y": 9, "w": 4, "h": 3, "config": {"deviceIdx": "1434"}},
                 {"id": "w-00065n9v3", "type": "energy-chart", "x": 4, "y": 9, "w": 8, "h": 3, "config": {"deviceIdx": "1434", "chartType": "week", "title": "Gas, last 7 days"}},
-                {"id": "w-0015kzoaf", "type": "stat-counter", "x": 12, "y": 9, "w": 4, "h": 3, "config": {"deviceIdx": "1536", "label": "Water", "showGraph": false}},
+                {"id": "w-0014w0vb2", "type": "water-summary", "x": 12, "y": 9, "w": 4, "h": 3, "config": {"deviceIdx": "1536"}},
                 {"id": "w-000ecsa3m", "type": "energy-chart", "x": 16, "y": 9, "w": 8, "h": 3, "config": {"deviceIdx": "1536", "chartType": "week", "title": "Water, last 7 days"}},
                 {"id": "w-000oi8tgn", "type": "text-note", "x": 0, "y": 12, "w": 24, "h": 1, "config": {"content": "<span style=\"font-variant:small-caps;letter-spacing:.06em;font-weight:600\">Consumers</span>", "fontSize": 14, "textAlign": "left", "verticalAlign": "bottom", "showDivider": true}},
                 {"id": "w-001273rng", "type": "stat-counter", "x": 0, "y": 13, "w": 6, "h": 2, "config": {"deviceIdx": "2169", "label": "Battery power", "showGraph": true}},
@@ -1312,7 +1337,7 @@ eq(P.pruneExclude(null, ['p1']), []);
                 {"id": "w-0006syrwg", "type": "energy-chart", "x": 8, "y": 10, "w": 16, "h": 3, "config": {"deviceIdx": "1661", "chartType": "day", "title": "Solar, today"}},
                 {"id": "w-0008iswxp", "type": "gas-summary", "x": 0, "y": 13, "w": 8, "h": 3, "config": {"deviceIdx": "1434"}},
                 {"id": "w-00065n9v3", "type": "energy-chart", "x": 8, "y": 13, "w": 16, "h": 3, "config": {"deviceIdx": "1434", "chartType": "week", "title": "Gas, last 7 days"}},
-                {"id": "w-0015kzoaf", "type": "stat-counter", "x": 0, "y": 16, "w": 8, "h": 3, "config": {"deviceIdx": "1536", "label": "Water", "showGraph": false}},
+                {"id": "w-0014w0vb2", "type": "water-summary", "x": 0, "y": 16, "w": 8, "h": 3, "config": {"deviceIdx": "1536"}},
                 {"id": "w-000ecsa3m", "type": "energy-chart", "x": 8, "y": 16, "w": 16, "h": 3, "config": {"deviceIdx": "1536", "chartType": "week", "title": "Water, last 7 days"}},
                 {"id": "w-000oi8tgn", "type": "text-note", "x": 0, "y": 19, "w": 24, "h": 1, "config": {"content": "<span style=\"font-variant:small-caps;letter-spacing:.06em;font-weight:600\">Consumers</span>", "fontSize": 14, "textAlign": "left", "verticalAlign": "bottom", "showDivider": true}},
                 {"id": "w-001273rng", "type": "stat-counter", "x": 0, "y": 20, "w": 6, "h": 2, "config": {"deviceIdx": "2169", "label": "Battery power", "showGraph": true}},
@@ -1468,8 +1493,17 @@ eq(P.pruneExclude(null, ['p1']), []);
     ok(Object.keys(seen).length >= 8, 'several widget types generated: ' + Object.keys(seen).join(','));
     Object.keys(P.FALLBACK_LIMITS).forEach(function (t) { ok(P.familyOf(t, {}, null) !== 'generic', 'fallback type ' + t); });
     eq(P.familyOf('dz-device', { compact: true }), 'pill'); eq(P.familyOf('dz-device', {}), 'tile');
-    eq(['dz-scene', 'dz-room', 'favorites', 'text-note', 'clock', 'weather', 'forecast', 'sun-info', 'moon-phase', 'combo-thermostat', 'gauge', 'kwh-summary', 'gas-summary', 'p1-electricity', 'stat-counter', 'energy-dashboard', 'self-sufficiency', 'battery-status', 'energy-chart', 'custom-chart', 'temperature-graph', 'rain-chart', 'wind-chart', 'baro', 'domoticz-log', 'activity-log'].map(function (t) { return P.familyOf(t, {}); }),
+    eq(['dz-scene', 'dz-room', 'dz-favorites', 'text-note', 'clock', 'weather', 'weather-forecast', 'sun-info', 'moon-phase', 'combo-thermostat', 'gauge', 'kwh-summary', 'gas-summary', 'p1-electricity', 'stat-counter', 'energy-dashboard', 'self-sufficiency', 'battery-status', 'energy-chart', 'custom-chart', 'temperature-graph', 'rain-chart', 'wind-chart', 'baro', 'domoticz-log', 'activity-log'].map(function (t) { return P.familyOf(t, {}); }),
        ['scene', 'room', 'favorites', 'header', 'clock', 'weather', 'forecast', 'sunmoon', 'sunmoon', 'setpoint', 'gauge', 'energy-stat', 'energy-stat', 'energy-stat', 'energy-stat', 'energy-dash', 'energy-dash', 'energy-dash', 'chart', 'chart', 'chart', 'chart', 'chart', 'chart', 'log', 'log']);
+    /* the real DD ids resolve; the old short keys never matched a widget */
+    eq([P.familyOf('favorites', {}), P.familyOf('forecast', {})], ['generic', 'generic'], 'no stale favorites / forecast keys');
+    ['dz-favorites', 'weather-forecast'].forEach(function (t) {
+        ok(P.TYPE_LABEL[t], 'label for ' + t);
+        var c = P.previewCardHtml({ id: 'a', type: t, x: 0, y: 0, w: 6, h: 4, config: {} }, {}, { esc: win.ngEsc });
+        ok(c.indexOf('dzw-pv--generic') < 0 && c.indexOf('>' + P.TYPE_LABEL[t] + '<') >= 0 || c.indexOf(P.TYPE_LABEL[t]) >= 0, t + ' card shows its label');
+    });
+    eq(P.categoryOf({ type: 'weather-forecast' }, null), 'climate');
+    eq(P.categoryOf({ type: 'dz-favorites' }, null), 'light');
     eq(P.familyOf('nope', {}), 'generic');
     var g = P.previewCardHtml({ id: 'a', type: 'nope', x: 0, y: 0, w: 3, h: 2, config: {} }, {}, { esc: win.ngEsc });
     ok(g.indexOf('dzw-pv--generic') >= 0 && g.indexOf('>nope<') >= 0, 'generic card shows the type label');
@@ -1492,6 +1526,13 @@ eq(P.pruneExclude(null, ['p1']), []);
     /* entities in Data are decoded, then escaped */
     eq(P.valueText(dev(1, 'x', 'T', 'x', null, null, { Data: '21.5 &deg;C' })), '21.5 \u00b0C');
     eq(P.valueText(dev(1, 'x', 'T', 'x', null, null, { Data: '&lt;b&gt;1' })).indexOf('<'), -1);
+    /* numeric entities decode too (decimal and hex), then markup characters are dropped and quotes escaped */
+    eq(P.valueText(dev(1, 'x', 'T', 'x', null, null, { Data: '&#60;b&#62;1' })), 'b 1', 'decimal entities for < and >');
+    eq(P.valueText(dev(1, 'x', 'T', 'x', null, null, { Data: '&#x3c;i&#x3E;2' })), 'i 2', 'hex entities for < and >');
+    eq(P.valueText(dev(1, 'x', 'T', 'x', null, null, { Data: '5&#x22;' })), '5&quot;', 'a numeric quote is escaped, not left raw');
+    /* a double-encoded payload is decoded once only: it never turns into markup */
+    var dbl = P.valueText(dev(1, 'x', 'T', 'x', null, null, { Data: '&amp;lt;img src=x&amp;gt;' }));
+    ok(dbl.indexOf('<') < 0 && dbl.indexOf('>') < 0 && dbl === '&amp;lt;img src=x&amp;gt;', 'double encoding stays text: ' + dbl);
     /* quote-breaking name stays inside the aria-label; category name is in it; role img, no title */
     var qn = '" onmouseover="alert(1)" x="';
     var qc = P.previewCardHtml({ id: 'w', type: 'dz-device', w: 4, h: 3, config: { deviceIdx: '7' } }, { '7': { idx: '7', Name: qn, Type: 'Temp', SubType: 'x', Data: '1' } }, { esc: win.ngEsc, name: qn });
@@ -1517,6 +1558,150 @@ eq(P.pruneExclude(null, ['p1']), []);
     var rg = P.generate({ plans: PLANS, devices: [dev(5, 'Power', 'P1 Smart Meter', 'Energy', null, [3])], scenes: [], registry: REG }, { template: 'energy' });
     ok(rg.placed.some(function (p) { return p.guessed === true; }), 'guessed roles flagged');
     ok(P.previewHtml(rg, { esc: win.ngEsc, devices: [] }).indexOf('Guessed') >= 0);
+})();
+
+/* ── WIDGET_SPECS, summary lists, new energy / climate behaviour ── */
+(function () {
+    var SPECS = P.WIDGET_SPECS, BANDS = ['hero', 'kpi', 'tile', 'text', 'chart', 'list', 'feature', 'room', 'header'];
+    var DD = {   /* the registry descriptors of the DD types added after the wizard (12-column units, from the DD widget sources; no maxH means unbounded) */
+        'dz-favorites': { minW: 3, maxW: 12, minH: 4, maxH: 20 }, 'quick-actions': { minW: 2, maxW: 12, minH: 2 },
+        'quick-stat': { minW: 2, maxW: 12, minH: 2, maxH: 8 }, 'water-summary': { minW: 2, maxW: 4, minH: 2, maxH: 3 },
+        'kwh-top-consumers': { minW: 2, maxW: 6, minH: 3, maxH: 10 }, 'weather-forecast': { minW: 3, maxW: 12, minH: 2, maxH: 6 },
+        'sun-info': { minW: 1, maxW: 4, minH: 2, maxH: 3 }, 'moon-phase': { minW: 1, maxW: 4, minH: 2, maxH: 4 },
+        'camera-feed': { minW: 2, maxW: 6, minH: 2, maxH: 6 }, 'dial': { minW: 1, maxW: 4, minH: 2, maxH: 5 },
+        'thermostat6': { minW: 2, maxW: 6, minH: 2, maxH: 5 }, 'activity-log': { minW: 2, maxW: 8, minH: 3, maxH: 12 },
+        'domoticz-log': { minW: 4, maxW: 12, minH: 3, maxH: 10 }, 'system-status': { minW: 2, maxW: 6, minH: 2, maxH: 4 },
+        'battery-monitor': { minW: 2, maxW: 6, minH: 3, maxH: 10 }, 'timeout-monitor': { minW: 2, maxW: 6, minH: 3, maxH: 10 },
+        'google-calendar': { minW: 3, maxW: 8, minH: 3, maxH: 8 }, 'rss-feed': { minW: 3, maxW: 12, minH: 2, maxH: 10 },
+        'html-widget': { minW: 2, maxW: 12, minH: 2, maxH: 12 }, 'image-widget': { minW: 2, maxW: 12, minH: 2, maxH: 12 },
+        'iframe-embed': { minW: 2, maxW: 12, minH: 2, maxH: 16 }
+    };
+    eq(Object.keys(DD).length, 21);
+    eq(SPECS.map(function (s) { return s.type; }).filter(function (t, i, a) { return a.indexOf(t) !== i; }), [], 'spec types are unique');
+    SPECS.forEach(function (s) {
+        var t = s.type;
+        ok(P.FALLBACK_LIMITS[t], t + ' has a fallback limit');
+        var L = P.limitsFor(t, false, REG), F = P.FALLBACK_LIMITS[t];
+        eq([L.minW, L.maxW, L.minH, L.maxH], [P.scaleW(F.minW), P.scaleW(F.maxW), F.minH, F.maxH || 20], t + ' limits double the registry widths');
+        ok(BANDS.indexOf(s.band) >= 0, t + ' band');
+        ok(typeof s.needs === 'string' && s.needs, t + ' needs');
+        ok(s.filter === null || typeof P.DD_FILTER[s.filter] === 'function', t + ' filter is a DD_FILTER key or null');
+        ok(typeof s.ddCategory === 'string' && s.ddCategory && typeof s.label === 'string' && s.label, t + ' category and label');
+        ok(typeof s.build === 'function' && typeof s.max === 'number' && typeof s.custom === 'boolean', t + ' build, max, custom');
+        if (s.family !== 'generic') eq(P.familyOf(t, {}), s.family, t + ' preview family matches the spec');
+        eq(plain(s.build([], {})) !== undefined, true, t + ' builds from nothing');
+    });
+    Object.keys(DD).forEach(function (t) { eq(P.FALLBACK_LIMITS[t], DD[t], t + ' fallback equals the DD descriptor'); });
+    ok(SPECS.some(function (s) { return s.band === 'list'; }), 'a list band exists');
+    eq(SPECS.filter(function (s) { return s.band === 'list'; }).map(function (s) { return s.type; }).sort(),
+       ['activity-log', 'battery-monitor', 'domoticz-log', 'google-calendar', 'kwh-top-consumers', 'quick-stat', 'rss-feed', 'timeout-monitor']);
+    function spec(t) { return SPECS.filter(function (s) { return s.type === t; })[0]; }
+
+    /* build() shapes: values only, serialisable */
+    eq(spec('quick-actions').build([
+        { kind: 'scene', idx: 5, label: 'Movie' }, { kind: 'group', idx: '6', label: 'All' }, { kind: 'security', idx: '7', label: 'Alarm' },
+        { kind: 'selector', idx: '8', label: 'Mode' }, { kind: 'blind', idx: '9', label: 'Blind', hasStop: true, hasLevel: false },
+        { kind: 'dimmer', idx: '10', label: 'Dim' }, { kind: 'switch', idx: '11', label: 'Plug', switchcmd: 'Toggle' }, { kind: 'bogus', idx: '1' }, { kind: 'scene' }], {}),
+       { actions: [
+           { type: 'scene', idx: '5', label: 'Movie', icon: 'fa-solid fa-play' }, { type: 'group', idx: '6', label: 'All', icon: 'fa-solid fa-toggle-on' },
+           { type: 'security', idx: '7', label: 'Alarm', icon: 'fa-solid fa-shield-halved' }, { type: 'selector', idx: '8', label: 'Mode' },
+           { type: 'blind', idx: '9', label: 'Blind', hasStop: true, hasLevel: false },
+           { type: 'dimmer', idx: '10', label: 'Dim', icon: 'fa-solid fa-power-off' },
+           { type: 'switch', idx: '11', label: 'Plug', icon: 'fa-solid fa-power-off', switchcmd: 'Toggle' }], layout: true });
+    eq(spec('quick-actions').build([{ kind: 'scene', idx: '1', label: 'A' }], {}), { actions: [{ type: 'scene', idx: '1', label: 'A', icon: 'fa-solid fa-play' }] });
+    eq(spec('quick-actions').build([{ kind: 'scene', idx: '1', label: 'A' }], { layout: true }).layout, true);
+    eq(spec('quick-stat').build([{ idx: 4 }, '5'], {}), { devices: [{ idx: '4', label: '', icon: '' }, { idx: '5', label: '', icon: '' }] });
+    eq(spec('quick-stat').build(new Array(20).fill(0).map(function (_, i) { return String(i + 1); }), {}).devices.length, 16, 'capped at 16');
+    ['water-summary', 'dial', 'thermostat6', 'setpoint'].forEach(function (t) { eq(spec(t).build([{ idx: 9 }], {}), { deviceIdx: '9' }, t); });
+    ['google-calendar', 'rss-feed', 'image-widget', 'iframe-embed'].forEach(function (t) { eq(spec(t).build([], {}), {}, t + ' with no url is empty'); });
+    eq(spec('dz-scene').build([], {}), {}); eq(spec('combo-thermostat').build(['1'], {}), {});
+
+    /* DD pickers */
+    ok(P.DD_FILTER.setpoint({ SubType: 'SetPoint' }) && P.DD_FILTER.setpoint({ SubType: 'Set point' }) && !P.DD_FILTER.setpoint({ SubType: 'Temp' }));
+    ok(P.DD_FILTER.thermostat6({ Type: 'Thermostat 6' }) && !P.DD_FILTER.thermostat6({ Type: 'Thermostat' }));
+    ok(P.DD_FILTER['switch']({ SwitchType: 'On/Off' }) && !P.DD_FILTER['switch']({ SwitchType: '' }) && !P.DD_FILTER['switch']({ Type: 'Temp' }));
+    eq(P.classify(dev(7, 'Heat', 'Thermostat 6', 'Thermostat 6')).role, 'thermostat6');
+
+    /* every generated widget type has a spec, in every template */
+    var known = {}; SPECS.forEach(function (s) { known[s.type] = 1; });
+    var hf = houseFixture(), hin = { plans: hf.plans, devices: hf.devices, scenes: hf.scenes, registry: REG };
+    ['overview', 'lights', 'energy', 'climate', 'insights'].forEach(function (tpl) {
+        [{}, { density: 'comfortable' }, { summaryLists: false }].forEach(function (o) {
+            P.generate(hin, Object.assign({ template: tpl }, o)).layout.widgets.forEach(function (w) { ok(known[w.type], tpl + ' emits a known type: ' + w.type); });
+        });
+    });
+    P.generate({ plans: PLANS, devices: ownerDevices(), scenes: [], registry: REG }, { template: 'energy' }).layout.widgets.forEach(function (w) { ok(known[w.type], 'energy: ' + w.type); });
+
+    /* the preview keys are the real DD ids */
+    eq([P.TYPE_LABEL['dz-favorites'], P.TYPE_LABEL['weather-forecast']].every(Boolean), true);
+
+    /* Overview: summary lists */
+    function rowsOf(r) { return r.layout.widgets.reduce(function (a, w) { return Math.max(a, w.y + w.h); }, 0); }
+    function sigOf(r) { return P.fnv1a(JSON.stringify(r.layout.widgets.map(function (w) { return [w.type, w.x, w.y, w.w, w.h]; })) + JSON.stringify(r.labels)); }
+    var on = P.generate(hin, {}), off = P.generate(hin, { summaryLists: false });
+    var stat = on.layout.widgets.filter(function (w) { return w.type === 'quick-stat'; }), acts = on.layout.widgets.filter(function (w) { return w.type === 'quick-actions'; });
+    eq([stat.length, acts.length], [1, 1], 'At a glance and the scenes block');
+    ok(stat[0].config.devices.length >= 3 && stat[0].config.devices.length <= 16, 'stat list size');
+    eq(acts[0].config.actions.map(function (a) { return a.type; }), ['scene', 'scene']);
+    ok(Object.keys(on.labels).some(function (k) { return on.labels[k] === 'At a glance'; }), 'header');
+    ok(rowsOf(on) <= 24 && rowsOf(on) < rowsOf(off), 'summary lowers the rows: ' + rowsOf(on) + ' vs ' + rowsOf(off));
+    eq(rowsOf(off), 28);
+    /* a sensor listed in the summary is no longer a tile */
+    var inStat = {}; stat[0].config.devices.forEach(function (d) { inStat[d.idx] = 1; });
+    ok(on.layout.widgets.every(function (w) { return w.type === 'quick-stat' || !(w.config && inStat[w.config.deviceIdx]); }), 'no sensor twice');
+    ['dense', 'comfortable'].forEach(function (d) {
+        var r = P.generate(hin, { density: d }), ws = r.layout.widgets;
+        ws.forEach(function (w, i) {
+            var L = P.limitsFor(w.type, !!(w.config && w.config.compact), REG);
+            ok(w.w >= L.minW && w.w <= L.maxW && w.h >= L.minH && w.h <= L.maxH, d + ' ' + w.type + ' within limits');
+            ok(w.x >= 0 && w.x + w.w <= 24, d + ' inside the grid');
+            ws.slice(i + 1).forEach(function (v) { ok(w.x + w.w <= v.x || v.x + v.w <= w.x || w.y + w.h <= v.y || v.y + v.h <= w.y, d + ' no overlap ' + w.type + '/' + v.type); });
+        });
+    });
+    /* option off equals the layout from before the option existed (hash of the pre-change generator's output) */
+    eq(sigOf(P.generate(hin, { summaryLists: false })), 4105302028, 'dense output unchanged with the option off');
+    eq(sigOf(P.generate(hin, { summaryLists: false, density: 'comfortable' })), 3437921412, 'comfortable output unchanged with the option off');
+    /* a registry without the two widgets gives the same result as the option off */
+    var bare = { plans: hf.plans, devices: hf.devices, scenes: hf.scenes, registry: registryOf({}, ['quick-stat', 'quick-actions']) };
+    eq(sigOf(P.generate(bare, {})), 4105302028, 'no quick-stat / quick-actions in the registry: today\'s layout');
+    /* too few sensors: nothing is added */
+    var few = P.generate({ plans: PLANS, devices: small().devices, scenes: [], registry: REG }, {});
+    ok(!few.layout.widgets.some(function (w) { return w.type === 'quick-stat'; }), 'no stat list under 3 sensors');
+    ok(P.summaryOptionApplies('overview') && P.summaryOptionApplies('climate') && !P.summaryOptionApplies('lights'));
+    /* lights template ignores the option */
+    eq(sigOf(P.generate(hin, { template: 'lights' })), sigOf(P.generate(hin, { template: 'lights', summaryLists: false })));
+
+    /* Energy: top consumers need two qualifying kWh meters */
+    function plug(i, today, extra) { return dev(i, 'Plug ' + i, 'General', 'kWh', 'Energy', [0], Object.assign({ SwitchTypeVal: 0, CounterToday: today }, extra || {})); }
+    function en(extra) { return P.generate({ plans: PLANS, devices: ownerDevices().concat(extra), scenes: [], registry: REG }, { template: 'energy' }); }
+    function tops(r) { return r.layout.widgets.filter(function (w) { return w.type === 'kwh-top-consumers'; }); }
+    eq(tops(en([])).length, 0, 'none without plugs');
+    eq(tops(en([plug(901, '1.2 kWh')])).length, 0, 'one plug is not enough');
+    eq(tops(en([plug(901, '1.2 kWh'), plug(902, '0.4 kWh')])).length, 1, 'two plugs');
+    eq(tops(en([plug(901, '1.2 kWh'), plug(902, '0 kWh')])).length, 0, 'a plug with nothing counted today does not qualify');
+    eq(tops(en([plug(901, '1.2 kWh'), plug(902, '1 kWh', { HaveTimeout: true })])).length, 0, 'timed out');
+    eq(tops(en([plug(901, '1.2 kWh'), plug(902, '1 kWh', { SwitchTypeVal: 4 })])).length, 0, 'a return meter');
+    eq(tops(en([plug(901, '1.2 kWh'), plug(902, '1 kWh', { HardwareTypeVal: 4 })])).length, 0, 'P1 hardware');
+    var t2 = tops(en([plug(901, '1.2 kWh'), plug(902, '0.4 kWh')]))[0];
+    eq(t2.config, {}); ok(t2.h === 4 || t2.h === 5, 'list band height: ' + t2.h);
+    eq(tops(P.generate({ plans: PLANS, devices: ownerDevices().concat([plug(901, '1 kWh'), plug(902, '1 kWh')]), scenes: [], registry: registryOf({}, ['kwh-top-consumers']) }, { template: 'energy' })).length, 0, 'registry without it');
+
+    /* Climate: four temperature / humidity sensors become one Temperatures list */
+    function cl(devs, o) { return P.generate({ plans: PLANS, devices: devs, scenes: [], registry: REG }, Object.assign({ template: 'climate' }, o || {})); }
+    var temps = [1, 2, 3, 4].map(function (i) { return dev(i, 'T' + i, 'Temp', 'x', null, [2]); });
+    var cw = cl(temps), cs = cw.layout.widgets.filter(function (w) { return w.type === 'quick-stat'; });
+    eq(cs.length, 1); eq(cs[0].config.devices.map(function (d) { return d.idx; }).sort(), ['1', '2', '3', '4']);
+    ok(Object.keys(cw.labels).some(function (k) { return cw.labels[k] === 'Temperatures'; }), 'titled Temperatures');
+    ok(!cw.layout.widgets.some(function (w) { return w.type === 'dz-device'; }), 'it replaces the compact tiles');
+    ok(!cl(temps, { summaryLists: false }).layout.widgets.some(function (w) { return w.type === 'quick-stat'; }), 'option off');
+    ok(!cl(temps.slice(0, 3)).layout.widgets.some(function (w) { return w.type === 'quick-stat'; }), 'three sensors stay tiles');
+
+    /* preview cards of the new families render and escape */
+    ['quick-stat', 'quick-actions', 'dial', 'thermostat6', 'setpoint', 'water-summary', 'kwh-top-consumers', 'camera-feed', 'system-status',
+     'battery-monitor', 'timeout-monitor', 'activity-log', 'domoticz-log', 'rss-feed', 'google-calendar', 'image-widget', 'iframe-embed', 'html-widget'].forEach(function (t) {
+        var html = P.previewCardHtml({ id: 'w', type: t, x: 0, y: 0, w: 8, h: 4, config: { devices: [{ idx: '1' }], actions: [{ type: 'scene', label: '<img src=x>' }] } }, {}, { esc: win.ngEsc });
+        ok(html.indexOf('dzw-pv') >= 0 && html.indexOf('<img') < 0, t + ' card renders without raw markup');
+    });
 })();
 
 console.log('dashboard-wizard tests passed: ' + checks + ' checks');

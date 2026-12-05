@@ -247,14 +247,21 @@ input.dzw-input[type="text"] { width: 100%; }
 .dzw-pv-ctl { display: inline-flex; gap: var(--dz-sp-3); color: var(--dz-text-muted); }
 .dzw-pv-days { display: flex; gap: var(--dz-sp-1); width: 100%; height: 100%; max-height: 24px; }
 .dzw-pv-days span { flex: 1 1 0; background: var(--dz-surface-2); border: 1px solid var(--dz-border); border-radius: var(--dz-r-xs); }
+.dzw-pv-cells { display: flex; flex-wrap: wrap; gap: var(--dz-sp-1); width: 100%; }
+.dzw-pv-cells span { padding: 0 var(--dz-sp-1); background: var(--dz-surface-2); border: 1px solid var(--dz-border); border-radius: var(--dz-r-xs); color: var(--dz-text-soft); font-size: var(--dz-fs-xs); white-space: nowrap; }
+.dzw-pv-btns { display: flex; gap: var(--dz-sp-1); width: 100%; }
+.dzw-pv-btns span { flex: 1 1 0; height: var(--dz-sp-4); background: var(--dz-surface-2); border: 1px solid var(--dz-border); border-radius: var(--dz-r-pill); }
+.dzw-pv-cam, .dzw-pv-frame { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; min-height: 0; background: var(--dz-surface-2); border: 1px dashed var(--dz-border); border-radius: var(--dz-r-xs); color: var(--dz-text-muted); }
+.dzw-pv--monitor .dzw-pv-sub { flex-direction: column; align-items: stretch; gap: var(--dz-sp-1); justify-content: center; }
 .dzw-pv--header { border-color: transparent; border-left-color: transparent; background: transparent; }
 .dzw-pv--header .dzw-pv-in { flex-direction: row; align-items: center; gap: var(--dz-sp-2); }
 .dzw-pv-name--head { flex: 0 1 auto; font-variant: small-caps; letter-spacing: 0.06em; font-weight: 600; }
 .dzw-pv-rule { flex: 1 1 auto; height: 1px; background: var(--dz-border); }
-.dzw-pv--clock .dzw-pv-bigwrap, .dzw-pv--setpoint .dzw-pv-bigwrap { justify-content: center; }
-.dzw-pv--setpoint .dzw-pv-val { display: none; }
+.dzw-pv--clock .dzw-pv-bigwrap, .dzw-pv--setpoint .dzw-pv-bigwrap, .dzw-pv--thermostat6 .dzw-pv-bigwrap { justify-content: center; }
+.dzw-pv--setpoint .dzw-pv-val, .dzw-pv--thermostat6 .dzw-pv-val { display: none; }
 
 /* Degradation as the card shrinks: type label, then sub-lines and controls, then name, then value, then the icon alone */
+/* 57px threshold: 2 rows = 58px content box (2 x 28px + 4px gap - 2px border), so a 2 row card keeps its type label and only a 1 row card drops it */
 @container (max-height: 57px), (max-width: 119px) { .dzw-pv-type { display: none; } .dzw-pv-cat { display: inline-block; } }
 @container (max-height: 43px), (max-width: 89px) { .dzw-pv-sub, .dzw-pv-bigwrap { display: none; } }
 @container (max-width: 69px) { .dzw-pv-name { display: none; } }
