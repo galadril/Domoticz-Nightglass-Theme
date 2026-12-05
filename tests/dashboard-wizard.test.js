@@ -1016,6 +1016,7 @@ function makeUpdateEnv(o) {
     var env = {
         calls: calls, server: server, updates: [],
         isEditing: function () { return !!o.editing; },
+        leaveEdit: function () { calls.push('leave'); return o.leaveFail ? Promise.reject(o.leaveFail) : Promise.resolve(true); },
         listLayouts: function () { calls.push('list'); return Promise.resolve(list.slice()); },
         readLayout: function (id) {
             calls.push('read');
@@ -1047,7 +1048,7 @@ later('update: success', function () {
     var env = makeUpdateEnv();
     return P.updateFlow(env, TARGET, LAY, baselineOf(env)).then(function (r) {
         ok(r.ok && r.mode === 'replace' && r.id === 'dash-1' && r.count === LAY.widgets.length);
-        eq(env.calls, ['list', 'read', 'update', 'read']);
+        eq(env.calls, ['list', 'read', 'leave', 'update', 'read']);
         eq(env.updates[0].meta, { id: 'dash-1', name: 'Home', isDefault: false });
         eq(r.backup.layout, OLD_LAYOUT); eq(r.backup.name, 'Home'); eq(r.written, JSON.stringify(LAY)); eq(r.sent, JSON.stringify(LAY));
         eq(env.calls.indexOf('DELETE') + env.calls.indexOf('COPY'), -2);
@@ -1079,7 +1080,7 @@ later('update: key spacing alone is not a conflict', function () {
 later('update: write failures', function () {
     var env1 = makeUpdateEnv({ updateFail: { status: 'ERR', message: 'db locked' } });
     return P.updateFlow(env1, TARGET, LAY, baselineOf(env1)).then(function (r) {
-        eq([r.ok, r.reason, r.written], [false, 'update_refused', false]); eq(env1.calls, ['list', 'read', 'update']);
+        eq([r.ok, r.reason, r.written], [false, 'update_refused', false]); eq(env1.calls, ['list', 'read', 'leave', 'update']);
         var env2 = makeUpdateEnv({ updateFail: { httpStatus: 403 } });
         return P.updateFlow(env2, TARGET, LAY, baselineOf(env2));
     }).then(function (r) {
@@ -1090,7 +1091,7 @@ later('update: write failures', function () {
         eq([r.reason, r.written], ['no_helper', false]);
         var env4 = makeUpdateEnv({ updateFail: new TypeError('Failed to fetch') });
         return P.updateFlow(env4, TARGET, LAY, baselineOf(env4)).then(function (r4) {
-            eq([r4.reason, r4.written], ['update_unknown', 'unknown']); eq(r4.backup.layout, OLD_LAYOUT); eq(env4.calls, ['list', 'read', 'update']);
+            eq([r4.reason, r4.written], ['update_unknown', 'unknown']); eq(r4.backup.layout, OLD_LAYOUT); eq(env4.calls, ['list', 'read', 'leave', 'update']);
             ok(/Undo is available below/.test(P.failureText(r4, 'Home')) && /Home/.test(P.failureText(r4, 'Home')));
         });
     });
@@ -1099,10 +1100,32 @@ later('update: read-back mismatch and failure keep the backup, no auto undo', fu
     var env = makeUpdateEnv({ readCount: 1 });
     return P.updateFlow(env, TARGET, LAY, baselineOf(env)).then(function (r) {
         eq([r.ok, r.reason, r.written, r.expected, r.got], [false, 'update_mismatch', true, LAY.widgets.length, 1]); eq(r.backup.layout, OLD_LAYOUT);
-        eq(env.updates.length, 1); eq(env.calls, ['list', 'read', 'update', 'read']);
+        eq(env.updates.length, 1); eq(env.calls, ['list', 'read', 'leave', 'update', 'read']);
         ok(/Undo is available below/.test(P.failureText(r, 'Home')));
         var env2 = makeUpdateEnv({ readBackFail: new TypeError('x') });
         return P.updateFlow(env2, TARGET, LAY, baselineOf(env2)).then(function (r2) { eq([r2.reason, r2.written], ['update_readback_failed', true]); eq(env2.updates.length, 1); });
+    });
+});
+later('update and undo: edit mode is left before the write, or nothing is written', function () {
+    var env = makeUpdateEnv();
+    return P.updateFlow(env, TARGET, LAY, baselineOf(env)).then(function (r) {
+        ok(r.ok); eq(env.calls, ['list', 'read', 'leave', 'update', 'read']);
+        var e2 = makeUpdateEnv({ leaveFail: { error: 'stuck' } });
+        return P.updateFlow(e2, TARGET, LAY, baselineOf(e2)).then(function (r2) {
+            eq([r2.ok, r2.reason, r2.mode], [false, 'dd_edit_stuck', 'replace']); eq(e2.updates.length, 0); eq(e2.calls, ['list', 'read', 'leave']);
+            ok(/Could not leave the dashboard's edit mode, so nothing was written/.test(P.MESSAGES.dd_edit_stuck));
+            ok(P.MESSAGES.dd_edit_stuck !== P.MESSAGES.dd_editing);
+        });
+    }).then(function () {
+        var e3 = makeUpdateEnv({ editing: true });
+        return P.updateFlow(e3, TARGET, LAY, baselineOf(e3)).then(function (r3) { eq(r3.reason, 'dd_editing'); eq(e3.calls.indexOf('leave'), -1); eq(e3.updates.length, 0); });
+    }).then(function () {
+        var e4 = makeUpdateEnv(); e4.server.layout = JSON.stringify(LAY);
+        return P.undoFlow(e4, { id: 'dash-1', name: 'Home', isDefault: false, layout: OLD_LAYOUT }, JSON.stringify(LAY), null).then(function (u) {
+            ok(u.ok); eq(e4.calls, ['list', 'read', 'leave', 'update', 'read']);
+            var e5 = makeUpdateEnv({ leaveFail: { error: 'stuck' } }); e5.server.layout = JSON.stringify(LAY);
+            return P.undoFlow(e5, { id: 'dash-1', name: 'Home', isDefault: false, layout: OLD_LAYOUT }, JSON.stringify(LAY), null);
+        }).then(function (u2) { eq([u2.reason, u2.mode], ['dd_edit_stuck', 'undo']); });
     });
 });
 later('update: no target, editing, target gone and precheck errors', function () {
@@ -1126,7 +1149,7 @@ later('undo: restores verbatim and keeps isDefault', function () {
     return P.updateFlow(env, TARGET, LAY, baselineOf(env)).then(function (r) {
         ok(r.ok); env.calls.length = 0; env.updates.length = 0;
         return P.undoFlow(env, r.backup, r.written, r.sent).then(function (u) {
-            ok(u.ok && !u.nothing); eq(env.calls, ['list', 'read', 'update', 'read']);
+            ok(u.ok && !u.nothing); eq(env.calls, ['list', 'read', 'leave', 'update', 'read']);
             eq(env.updates[0].layout, oldRaw); eq(env.updates[0].meta, { id: 'dash-1', name: 'Home', isDefault: true }); eq(u.count, 3);
         });
     });
@@ -1216,7 +1239,7 @@ later('replace markup: choices, confirm, escaping', function () {
     var base = { target: { id: 'd', name: hostile, isDefault: false }, saveMode: 'replace', baseState: 'ready', baseline: { layout: OLD_LAYOUT }, editing: false, count: 7, name: 'N' };
     var h = P.saveChoicesMarkup(base, esc);
     ok(!/<img/.test(h) && h.indexOf('&lt;img') > 0, 'name escaped in the choice');
-    ok(/Now 3 widgets; becomes 7\. Name, link and default setting are kept; you can undo\./.test(h));
+    ok(/Now 3 widgets; becomes 7\. Name, link and default setting are kept; edit mode is closed; you can undo\./.test(h));
     ok(/role="radiogroup"/.test(h) && /How to save/.test(h)); ok(!/id="dzw-name"/.test(h), 'name field only for new');
     ok(/value="replace"[^>]* checked/.test(h));
     var c = P.replaceConfirmMarkup(base, esc);
@@ -1286,7 +1309,7 @@ later('wiring: per-id undo memory, conflict keeps the confirm, toast only on suc
     return Promise.resolve();
 });
 later('message table', function () {
-    ['noname', 'no_identity', 'network', 'precheck', 'refused', 'no_helper', 'name_taken', 'id_clash', 'mismatch', 'readback_failed', 'create_unknown', 'no_target', 'dd_editing', 'target_gone', 'update_precheck', 'conflict', 'update_refused', 'update_unknown', 'update_mismatch', 'update_readback_failed', 'undo_conflict', 'undo_refused', 'undo_nothing'].forEach(function (k) { ok(P.MESSAGES[k], k); });
+    ['noname', 'no_identity', 'network', 'precheck', 'refused', 'no_helper', 'name_taken', 'id_clash', 'mismatch', 'readback_failed', 'create_unknown', 'no_target', 'dd_editing', 'dd_edit_stuck', 'target_gone', 'update_precheck', 'conflict', 'update_refused', 'update_unknown', 'update_mismatch', 'update_readback_failed', 'undo_conflict', 'undo_refused', 'undo_nothing'].forEach(function (k) { ok(P.MESSAGES[k], k); });
     var seen = {}; Object.keys(P.MESSAGES).forEach(function (k) { ok(!seen[P.MESSAGES[k]], 'distinct message'); seen[P.MESSAGES[k]] = 1; });
     return Promise.resolve();
 });
@@ -2352,6 +2375,9 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     ok(/data-act="savemode"/.test(nav) && /getAttribute\('data-off'\)/.test(nav) && !/b\.disabled = busy; \}\);/.test(nav), 'applyNav keeps markup-disabled controls off');
     ok(/act === 'savemode'\) \{\s*if \(v === 'replace' && !P\.replaceAvail\(saveView\(\)\)\.ok\) return;/.test(src), 'an unavailable radio never sets the mode');
     ok(/sc\.editMode && sc\.isDirty/.test(src), 'edit mode alone does not block a replace');
+    var le = src.slice(src.indexOf('function leaveEdit()'), src.indexOf('function mutate('));
+    ok(/cancelEdit/.test(le) && !/saveCurrentLayout/.test(le) && /isDirty/.test(le), 'leaveEdit cancels, never saves');
+    ok(/leaveEdit: leaveEdit/.test(src) && !/saveCurrentLayout/.test(src.slice(src.indexOf('function showLayout'), src.indexOf('function doReplace'))), 'env exposes leaveEdit');
 })();
 
 console.log('dashboard-wizard tests passed: ' + checks + ' checks');

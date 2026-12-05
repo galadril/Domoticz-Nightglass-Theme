@@ -2183,6 +2183,12 @@
     function repFail(reason, extra) { var r = fail(reason, extra); r.mode = 'replace'; return r; }
     function undoFail(reason, extra) { var r = fail(reason, extra); r.mode = 'undo'; return r; }
     function editingNow(env) { try { return typeof env.isEditing === 'function' && !!env.isEditing(); } catch (e) { return false; } }
+    /* Leave DD's edit mode (no save) right before a write, so DD does not keep an old snapshot that Cancel would restore.
+       An env without leaveEdit has nothing to leave. */
+    function leaveFlow(env) {
+        if (typeof env.leaveEdit !== 'function') return Promise.resolve(true);
+        return attempt(function () { return env.leaveEdit(); }).then(function (l) { return l.ok; });
+    }
     function rawString(v) { return typeof v === 'string' ? v : JSON.stringify(v); }
     function inList(list, id) {
         return (Array.isArray(list) ? list : []).some(function (l) { return l && String(l.id) === String(id); });
@@ -2208,7 +2214,9 @@
                 var meta = { id: target.id, name: fresh.name, isDefault: backup.isDefault };
                 if (editingNow(env)) return repFail('dd_editing', { target: target });
                 var sent = JSON.stringify(layout);
-                return attempt(function () { return env.updateLayout(meta, layout); }).then(function (w) {
+                return leaveFlow(env).then(function (left) {
+                  if (!left) return repFail('dd_edit_stuck', { target: target });
+                  return attempt(function () { return env.updateLayout(meta, layout); }).then(function (w) {
                     if (!w.ok) {
                         if (w.err.type === 'network') return repFail('update_unknown', { written: 'unknown', backup: backup, target: target, sent: sent, wrote: sent });
                         return repFail(reasonOf(w.err, 'update_refused'), { written: false, detail: w.err.message, target: target });
@@ -2221,6 +2229,7 @@
                                  written: back, wrote: back, sent: sent };
                     });
                 });
+                  });
             });
         });
     }
@@ -2239,7 +2248,9 @@
                 if (now !== canon(written) && (sent == null || now !== canon(sent))) return undoFail('undo_conflict');
                 var meta = { id: backup.id, name: fresh.name, isDefault: isTrue(fresh.isDefault) };
                 if (editingNow(env)) return undoFail('dd_editing');
-                return attempt(function () { return env.updateLayout(meta, backup.layout); }).then(function (w) {
+                return leaveFlow(env).then(function (left) {
+                  if (!left) return undoFail('dd_edit_stuck');
+                  return attempt(function () { return env.updateLayout(meta, backup.layout); }).then(function (w) {
                     if (!w.ok) return undoFail(reasonOf(w.err, 'undo_refused'), { detail: w.err.message });
                     return attempt(function () { return env.readBack(backup.id); }).then(function (b) {
                         if (!b.ok) return undoFail(reasonOf(b.err, 'undo_refused'), { written: true, detail: b.err.message });
@@ -2248,6 +2259,7 @@
                         return { ok: true, mode: 'undo', id: backup.id, name: fresh.name, count: got };
                     });
                 });
+                  });
             });
         });
     }
@@ -2266,6 +2278,7 @@
         create_unknown: 'The connection dropped while saving. The dashboard may have been created; check the dashboard list before saving again.',
         no_target: 'No dashboard is open, so there is nothing to replace. Save it as a new dashboard instead.',
         dd_editing: 'The dashboard has unsaved edits. Save or cancel them there first. Nothing was written.',
+        dd_edit_stuck: "Could not leave the dashboard's edit mode, so nothing was written. Close edit mode and try again.",
         target_gone: 'The dashboard to replace no longer exists. Nothing was written. Save it as a new dashboard instead.',
         update_precheck: 'Could not read the current dashboard, so nothing was written. You can still download the JSON.',
         conflict: 'This dashboard was changed elsewhere after you opened this step. Nothing was written. The widget count below is updated: confirm again to replace it.',
@@ -2346,7 +2359,7 @@
         if (st.baseState === 'failed') return { shown: true, ok: false, hint: st.baseErr || MESSAGES.update_precheck };
         if (st.baseState !== 'ready' || !st.baseline) return { shown: true, ok: false, hint: 'Reading the current dashboard...' };
         var n = widgetCount(st.baseline.layout);
-        return { shown: true, ok: true, hint: 'Now ' + (n >= 0 ? n : '?') + ' widgets; becomes ' + st.count + '. Name, link and default setting are kept; you can undo.' };
+        return { shown: true, ok: true, hint: 'Now ' + (n >= 0 ? n : '?') + ' widgets; becomes ' + st.count + '. Name, link and default setting are kept; edit mode is closed; you can undo.' };
     }
     /* the choice that is really in force: Replace falls back to New while it is not available */
     function saveModeOf(st) {
@@ -2498,6 +2511,27 @@
     /* The wizard button sits in DD's edit toolbar, so the wizard is normally opened IN edit mode. Edit mode alone is
        harmless (the server copy is what the baseline reads); only unsaved edits (isDirty) would be lost or clash. */
     function isEditing() { var sc = ddScope(); return !!(sc && sc.editMode && sc.isDirty); }
+    /* Before a write: if DD is in edit mode (it is clean here, isEditing() was checked), leave it WITHOUT saving.
+       DD keeps a snapshot from entering edit mode; Cancel would restore it and a later save would write the old
+       layout back over the replace. cancelEdit drops the snapshot and clears editMode/isDirty (it clears them in
+       $evalAsync, so wait for editMode to go false). Never saveCurrentLayout. With no cancelEdit, toggleEditMode
+       only when not dirty. After this, switchLayout -> confirmIfDirty sees editMode false and shows no prompt. */
+    function leaveEdit() {
+        var sc = ddScope();
+        if (!sc || !sc.editMode) return Promise.resolve(true);
+        if (sc.isDirty) return Promise.reject({ error: 'dirty' });
+        var fn = typeof sc.cancelEdit === 'function' ? 'cancelEdit' : (typeof sc.toggleEditMode === 'function' ? 'toggleEditMode' : '');
+        if (!fn) return Promise.reject({ error: 'no_leave' });
+        return new Promise(function (resolve, reject) {
+            try { digest(function () { sc[fn](); }); } catch (e) { reject(e); return; }
+            /* cancelEdit clears editMode in $evalAsync, which the digest above drains; the $timeout re-check
+               covers a digest that was already running. */
+            if (!sc.editMode) { resolve(true); return; }
+            var inj = injector(), to = inj && inj.get('$timeout');
+            if (!to) { reject({ error: 'stuck' }); return; }
+            to(function () { if (sc.editMode) reject({ error: 'stuck' }); else resolve(true); }, 50);
+        });
+    }
     function mutate(params) {
         if (typeof window.ngApiMutate !== 'function') {
             return Promise.reject({ error: 'no_helper', message: 'ngApiMutate is not available' });
@@ -2510,6 +2544,7 @@
     function makeEnv() {
         return {
             isEditing: isEditing,
+            leaveEdit: leaveEdit,
             readLayout: function (id) {
                 return getJson('type=command&param=getdashboardlayout&id=' + encodeURIComponent(id)).then(function (d) {
                     if (!(d && d.status === 'OK' && d.result)) throw d || {};
