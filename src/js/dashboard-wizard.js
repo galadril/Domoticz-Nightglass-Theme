@@ -2979,7 +2979,8 @@
     }
     function summaryOpts() { return { favoritesOnly: S.favoritesOnly }; }
     function genData() {
-        return { devices: S.data.devices, scenes: S.data.scenes, plans: S.data.plans, cameras: S.data.cameras, registry: S.registry, energySettings: S.energySettings };
+        return { devices: S.data.devices, scenes: S.data.scenes, plans: S.data.plans, cameras: S.data.cameras, forecastLocation: S.data.forecastLocation === true,
+                 isAdmin: S.data.isAdmin === true, registry: S.registry, energySettings: S.energySettings };
     }
     function refreshSummary() {
         S.summary = P.summarize({ devices: S.data.devices, scenes: S.data.scenes, plans: S.data.plans }, summaryOpts());
@@ -2995,16 +2996,20 @@
             getResult('type=command&param=getplans'),
             /* cameras for the camera widget; read-only, and a failed read is just no cameras */
             getResult('type=command&param=getcameras').then(camerasFrom, function () { return []; }),
+            /* is a location set (for the sun and the forecast)? Only a yes or no is kept, never the coordinates */
+            getJson('type=command&param=getforecastconfig').then(forecastLocationFrom, function () { return false; }),
             /* Setup > Settings > Energy Dashboard; read-only. A failed read is told apart from empty settings */
             getJson('type=command&param=getenergydashboarddevices').then(function (d) {
                 return P.energyLoadState(d, false);
             }, function () { return P.energyLoadState(null, true); })
         ]).then(function (r) {
             if (!S) return;
-            S.data = { devices: r[0], scenes: r[1], plans: r[2], cameras: r[3] };
-            S.energySettings = r[4].settings;
-            S.energyState = r[4].state;
+            S.data = { devices: r[0], scenes: r[1], plans: r[2], cameras: r[3], forecastLocation: r[4] === true, isAdmin: isAdmin(window.my_config) };
+            S.energySettings = r[5].settings;
+            S.energyState = r[5].state;
             S.registry = getService('widgetRegistry');
+            /* a goal this Domoticz cannot fill is not offered */
+            if (P.goalAvailable(S.goal, genData())) S.goal = 'overview';
             refreshSummary();
             S.load = 'ready';
             render();
@@ -3020,21 +3025,20 @@
 
     function stepGoal() {
         return '<p class="dzw-lead">What should the dashboard be for? Nothing is saved until the last step. You can save it as a new dashboard, or replace the open one after a confirm (the old layout is kept so you can undo it).</p>' +
-            '<div class="dzw-goals" role="group" aria-label="Goal">' + P.GOALS.map(function (g) {
-                var on = g.id === S.goal;
-                return '<button type="button" aria-pressed="' + on + '" class="dzw-goal' + (on ? ' dzw-goal--on' : '') +
-                       '" data-act="goal" data-v="' + escUi(g.id) + '" data-k="goal-' + escUi(g.id) + '"><i class="fa-solid ' + g.icon + '" aria-hidden="true"></i>' +
-                       '<span class="dzw-goal-name">' + escUi(g.label) + '</span><span class="dzw-goal-desc">' + escUi(g.desc) + '</span></button>';
-            }).join('') + '</div>';
+            '<div class="dzw-goals" role="group" aria-label="Goal">' + P.goalCardsMarkup(S.goal, genData(), escUi) + '</div>';
     }
 
     function stepRooms() {
         var sm = S.summary, h = '';
+        var noRooms = S.goal === 'energy' || S.goal === 'weather' || S.goal === 'system';
         h += '<p class="dzw-lead">' + (S.goal === 'energy'
             ? 'The energy dashboard uses all your meters, whatever room they are in.'
+            : S.goal === 'weather' ? 'The weather dashboard uses your outdoor sensors, whatever room they are in.'
+            : S.goal === 'system' ? 'The system dashboard does not depend on rooms.'
+            : S.goal === 'wallpanel' ? 'Pick the rooms for the side panel. Favourites, scenes, cameras and the weather do not depend on rooms.'
             : (S.goal === 'insights' ? 'Pick the rooms (plans) to chart temperatures for. Energy and weather charts use all your sensors.'
                 : 'Pick the rooms (plans) to include. Devices are grouped by their first selected room.')) + '</p>';
-        if (S.goal !== 'energy') {
+        if (!noRooms) {
             h += '<div class="dzw-chips" role="group" aria-label="Rooms">' + sm.plans.map(function (p) {
                 return chip('data-act="plan" data-v="' + escUi(p.idx) + '" data-k="plan-' + escUi(p.idx) + '"', planOn(p.idx),
                             escUi(p.name) + ' <span class="dzw-chip-n">' + (+p.count | 0) + '</span>');
@@ -3103,20 +3107,24 @@
             return '<label class="dzw-check"><input type="checkbox" data-opt="' + key + '" data-k="opt-' + key + '"' + (on ? ' checked' : '') +
                    (disabled ? ' disabled' : '') + '> <span>' + label + '</span></label>';
         }
+        var wall = S.goal === 'wallpanel';
         var h = '<div class="dzw-field"><span class="dzw-label" id="dzw-dens">Density</span><div class="dzw-chips" role="group" aria-labelledby="dzw-dens">' +
-            chip('data-act="density" data-v="comfortable" data-k="dens-c"', S.density === 'comfortable', 'Comfortable') +
-            chip('data-act="density" data-v="dense" data-k="dens-d"', S.density === 'dense', 'Dense') + '</div></div>' +
+            chip('data-act="density" data-v="comfortable" data-k="dens-c"', S.density === 'comfortable' || wall, 'Comfortable', wall) +
+            chip('data-act="density" data-v="dense" data-k="dens-d"', S.density === 'dense' && !wall, 'Dense', wall) + '</div></div>' +
             '<div class="dzw-field">' +
             check('compact', 'Compact tiles for plain on/off switches, push buttons, contacts, motion sensors and sensors (temperature, weather, meters)', S.compact) +
-            check('headers', 'Section headers (room names)', S.headers) +
+            check('headers', 'Section headers (room names)', S.headers && !wall, wall) +
             check('hero', 'Hero row (clock, outdoor temperature, power, thermostat; Overview only)', S.hero, S.goal !== 'overview') +
-            check('summaryLists', 'Summary lists (an "At a glance" list of sensors and a scenes block; Overview and Climate only)', S.summaryLists, !P.summaryOptionApplies(S.goal)) +
+            check('summaryLists', 'Summary lists (a list of sensors and a scenes block; Overview and Temperature only)', S.summaryLists, !P.summaryOptionApplies(S.goal)) +
             '</div>' + panelOptionsHtml(S) +
             '<div class="dzw-field"><label class="dzw-label" for="dzw-cap">Widget limit (24 to 48)</label>' +
             '<input type="number" id="dzw-cap" class="dzw-input dzw-input--num" min="' + P.MIN_CAP + '" max="' + P.MAX_CAP + '" step="1" value="' + (+S.cap | 0) + '" data-opt="cap" data-k="opt-cap">' +
             '<span class="dzw-hint">A dashboard never has more than ' + P.MAX_CAP + ' widgets and a section never more than ' + P.ROOM_CAP + '. A room over that becomes one room widget; anything else over a limit is listed as not placed.</span></div>';
         h = P.periodChipsFor(S.goal, S.period, chip, escUi) + h;
         if (S.goal === 'energy' || S.goal === 'insights') h += energyRolesHtml();
+        if (S.goal === 'wallpanel') h += '<p class="dzw-hint" role="note">The wall panel always uses large tiles and no headers. The forecast comes from api.open-meteo.com using the location in Domoticz. Cameras need an admin account.</p>';
+        if (S.goal === 'weather') h += '<p class="dzw-hint" role="note">The forecast comes from api.open-meteo.com using the location set in Domoticz (Setup &gt; Settings &gt; Themes / Location).</p>';
+        if (S.goal === 'system') h += '<p class="dzw-hint" role="note">The Domoticz log needs an admin account, for you and for whoever views the dashboard.</p>';
         return h;
     }
 
@@ -3138,7 +3146,7 @@
         var h = '<p class="dzw-lead">' + n + ' widget' + (n === 1 ? '' : 's') + ' on a 24 column grid' +
             (ir.length ? ', ' + ir.length + ' shown inside room and list widgets' : '') +
             (sk.length ? ', ' + sk.length + ' not placed' : '') + '. This is a scaled preview.</p>';
-        if (!n) return h + '<p class="dzw-note">' + escUi(P.emptyText(S.goal)) + '</p>';
+        if (P.resultEmpty(r, S.goal)) return h + '<p class="dzw-note">' + escUi(P.emptyText(S.goal)) + '</p>';
         var ph = P.panelHintText(r, { roomPanel: S.roomPanel, goal: S.goal });
         if (ph) h += '<p class="dzw-hint" role="note">' + escUi(ph) + '</p>';
         h += P.previewLegendHtml({ esc: escUi }) + '<div class="dzw-preview-wrap" tabindex="0" role="region" aria-label="Dashboard preview"><div class="dzw-preview">' + P.previewHtml(r, { esc: escUi, icon: iconFor, devices: S.data ? S.data.devices : [] }) + '</div></div>';
@@ -3212,7 +3220,7 @@
         var back = root.querySelector('.dzw-back'), next = root.querySelector('.dzw-next'), x = root.querySelector('.dzw-x');
         back.disabled = busy || S.step === 0;
         next.hidden = S.step === STEPS.length - 1;
-        next.disabled = busy || !ready || (S.step === 3 && !S.result.layout.widgets.length) ||
+        next.disabled = busy || !ready || (S.step === 3 && P.resultEmpty(S.result, S.goal)) ||
                         (S.step === 1 && P.roomsRequired(S.goal) && !S.summary.plans.some(function (p) { return planOn(p.idx); }) && !S.unassigned);
         if (x) x.disabled = busy;
         /* markup-disabled controls must carry data-off="1" or this pass re-enables them */
@@ -3447,7 +3455,7 @@
         else if (act === 'back') go(S.step - 1);
         else if (act === 'next') go(S.step + 1);
         else if (act === 'retry') loadData();
-        else if (act === 'goal') { S.goal = v; S.nameTouched = false; render(); }
+        else if (act === 'goal') { if (t.getAttribute('data-off') === '1' || P.goalAvailable(v, genData())) return; S.goal = v; S.nameTouched = false; render(); }
         else if (act === 'plan') {
             var all = allPlanIdx(), cur = S.plans ? S.plans.slice() : all.slice(), i = cur.indexOf(v);
             if (i >= 0) cur.splice(i, 1); else cur.push(v);
