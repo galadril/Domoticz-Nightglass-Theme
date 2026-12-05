@@ -109,7 +109,11 @@ var FIXTURES = {
     eq(C(dev(1, 'Zonnepanelen', 'General', 'kWh')).config.colorToken, 'solar');
     eq(C(dev(1, 'PV total', 'General', 'kWh')).config.colorToken, 'solar');
     eq(C(dev(1, 'Grid', 'General', 'kWh')).config.colorToken, 'import');
-    eq(C(dev(1, 'Teruglevering', 'General', 'kWh')).config.colorToken, 'export');
+    /* overview/other templates: classify keeps the old rule (export names are import); only the energy path knows 'export' */
+    eq(C(dev(1, 'Teruglevering', 'General', 'kWh')).config.colorToken, 'import');
+    eq(C(dev(1, 'PV inverter', 'General', 'kWh')).config.colorToken, 'solar');
+    eq([P.guessKwhToken('Teruglevering'), P.energyKwhToken('Teruglevering'), P.energyKwhToken('Delivered'), P.energyKwhToken('Inverter 2'), P.energyKwhToken('Grid')],
+       ['import', 'export', 'export', 'solar', 'import']);
     eq(w(['Setpoint', 'SetPoint']).widget, 'setpoint');
     eq(w(['Baro', '']).widget, 'baro');
     ['Temp', 'Temp + Humidity', 'Temp + Humidity + Baro', 'Wind', 'Rain', 'UV'].forEach(function (t) {
@@ -318,7 +322,7 @@ eq(P.generate({ plans: [], devices: [], scenes: [], registry: REG }, {}).layout.
     function owner() {
         return [
             dev(1417, 'Power', 'P1 Smart Meter', 'Energy', null, [0]),
-            dev(1434, 'Gas', 'P1 Smart Meter', 'Gas', null, [0]),
+            dev(1434, 'Gas', 'P1 Smart Meter', 'Gas', null, [0], { SwitchTypeVal: 1 }),
             dev(1661, 'Solar - AC Power + YieldTotal', 'General', 'kWh', null, [0], { SwitchTypeVal: 4 }),
             dev(1536, 'Watermeter - Total usage', 'RFXMeter', 'RFXMeter counter', null, [0], { SwitchTypeVal: 2 }),
             dev(1535, 'Watermeter - Current usage', 'General', 'Waterflow', null, [0]),
@@ -415,7 +419,7 @@ eq(P.generate({ plans: [], devices: [], scenes: [], registry: REG }, {}).layout.
 
     /* empty ESettings: heuristics, marked guessed, no energy-dashboard */
     var devs = [
-        dev(10, 'Power', 'P1 Smart Meter', 'Energy'), dev(11, 'Gas', 'P1 Smart Meter', 'Gas'),
+        dev(10, 'Power', 'P1 Smart Meter', 'Energy'), dev(11, 'Gas', 'P1 Smart Meter', 'Gas', null, [0], { SwitchTypeVal: 1 }),
         dev(12, 'PV inverter', 'General', 'kWh'), dev(13, 'Wallbox power', 'Usage', 'Electric'),
         dev(14, 'Warmtepomp', 'Usage', 'Electric'), dev(15, 'Accu level', 'General', 'Percentage'),
         dev(16, 'Accu power', 'Usage', 'Electric'), dev(17, 'Quatt COP', 'General', 'Custom Sensor'),
@@ -755,5 +759,76 @@ later('revision', function () {
 });
 
 Promise.all(pending).then(function () {
-    console.log('dashboard-wizard tests passed: ' + checks + ' checks');
+    /* ── energy template: widget keys and device filters verified against Domoticz's dd widget sources ──
+   Verified (Dynamic Dashboard widget modules + ddWidgetSettings.controller):
+   gauge: deviceIdx, title, min, max, unit, ranges [{from,to,color}] - no deviceFilter (any device)
+   stat-counter: deviceIdx, label, showGraph - no deviceFilter
+   energy-chart: deviceIdx, chartType (shortlog|day|week|month|year|compare), title; filter 'counter'
+   energy-dashboard: showWeather/Solar/Gas/House/Water/Battery/Balance, refreshInterval
+   battery-status: useEnergyDashboard; self-sufficiency: showGauge; energy-weather: mode heat|hp|cool
+   text-sensor: deviceIdx, showTitle; filter 'text' (SubType Text only)
+   p1-electricity: deviceIdx, showPrice; filter 'p1'; kwh-summary: deviceIdx, colorToken; filter 'kwh'; gas-summary: filter 'gas' */
+(function () {
+    var F = P.DD_FILTER;
+    function d(type, sub, extra) { return Object.assign({ Type: type, SubType: sub }, extra || {}); }
+    ok(F.p1(d('P1 Smart Meter', 'Energy')) && !F.p1(d('General', 'kWh')));
+    ok(F.kwh(d('General', 'kWh')) && !F.kwh(d('Energy', 'CM119')), 'kwh picker rejects Type Energy');
+    ok(F.gas(d('P1 Smart Meter', 'Gas', { SwitchTypeVal: 1 })) && !F.gas(d('P1 Smart Meter', 'Gas')) && !F.gas(d('Gas', '')));
+    ok(F.text(d('General', 'Text')) && !F.text(d('General', 'Alert')));
+    ok(F.counter(d('RFXMeter', 'RFXMeter counter')) && F.counter(d('General', 'Managed Counter')) && !F.counter(d('Energy', 'CM119')) && !F.counter(d('Usage', 'Electric')));
+
+    var devs = [
+        dev(1, 'CM119', 'Energy', 'CM119 / CM160'), dev(2, 'Alerts', 'General', 'Alert'),
+        dev(3, 'Gas old', 'Gas', ''), dev(4, 'Water', 'RFXMeter', 'RFXMeter counter', null, [0], { SwitchTypeVal: 2 })
+    ];
+    var es = { idP1: 1, idSolar: 1, idGas: 3, idWater: 4, idTextSensor: 2 };
+    var r = P.generate({ plans: PLANS, devices: devs, scenes: [], registry: REG, energySettings: { idP1: 1, idGas: 3, idWater: 4, idTextSensor: 2 } }, { template: 'energy' });
+    var by = {}; r.layout.widgets.forEach(function (w) { if (w.config.deviceIdx) by[w.config.deviceIdx + w.type] = w.config; });
+    ok(!by['1kwh-summary'] && by['1stat-counter'], 'Energy type: kwh picker would reject it, stat-counter instead');
+    ok(!by['3gas-summary'] && by['3stat-counter'], 'Type Gas: gas picker rejects it, stat-counter instead');
+    ok(!by['2text-sensor'] && by['2dz-device'], 'Alert: text-sensor rejects it, device tile instead');
+    ok(by['4stat-counter'] && by['4energy-chart'], 'water counter: stat-counter and chart');
+    ok(!by['1energy-chart'] && !by['3energy-chart'], 'chart picker lists counters only');
+    void es;
+})();
+
+/* ── loader feedback: failed read vs no settings ── */
+(function () {
+    var L = P.energyLoadState;
+    eq(L(null, true), { settings: null, state: 'failed' }, 'network error');
+    eq(L({ status: 'ERR' }, false).state, 'failed', 'ERR');
+    eq(L({ status: 'ERR', error: 'no_identity', httpStatus: 403 }, false).state, 'failed', '403');
+    eq(L('x', false).state, 'failed');
+    eq(L({ status: 'OK', result: {} }, false).state, 'empty');
+    eq(L({ status: 'OK', result: { ESettings: { idP1: -1, idSolar: '' } } }, false).state, 'empty');
+    var ok1 = L({ status: 'OK', result: { ESettings: { idP1: 5 } } }, false);
+    eq([ok1.state, ok1.settings.idP1], ['ok', 5]);
+    /* the options step wording */
+    var src = fs.readFileSync(path.join(__dirname, '..', 'src', 'js', 'dashboard-wizard.js'), 'utf8');
+    ok(src.indexOf("Couldn\\'t read your Energy Dashboard settings, so the devices below are guessed") >= 0);
+    ok(/S\.energyState === 'empty'/.test(src), 'the set-up hint only for empty settings');
+})();
+
+/* ── mismatched settings device: note on the guessed role ── */
+(function () {
+    var devs = [dev(10, 'Power', 'P1 Smart Meter', 'Energy'), dev(11, 'Gas', 'P1 Smart Meter', 'Gas', null, [0], { SwitchTypeVal: 1 }), dev(12, 'Lamp', 'Light/Switch', 'Switch', 'On/Off'),
+                dev(13, 'Solar', 'General', 'kWh'), dev(14, 'Hidden', 'General', 'Percentage')];
+    var res = P.resolveEnergyRoles(devs, { idP1: 99, idGas: 12, idSolar: 10, idBatterySoc: 14 });
+    ok(/settings device 99 not usable/.test(res.by.p1.note) && res.by.p1.source === 'guessed', 'missing id');
+    ok(/settings device 12 not usable/.test(res.by.gas.note), 'lamp is not gas');
+    eq(res.by.solar.idx, '13'); ok(/settings device 10 not usable/.test(res.by.solar.note), 'device taken by another role');
+    ok(res.by.batSoc.source === 'settings' && !res.by.batSoc.note, 'a good settings device has no note');
+    /* nothing to guess: the note survives in lost */
+    var r2 = P.resolveEnergyRoles([devs[2]], { idWater: 12 });
+    eq(r2.lost.map(function (l) { return l.key; }), ['water']); ok(/not usable/.test(r2.lost[0].note));
+    /* escaped in the options markup */
+    var src = fs.readFileSync(path.join(__dirname, '..', 'src', 'js', 'dashboard-wizard.js'), 'utf8');
+    ok(/escUi\(r\.note\)/.test(src) && /escUi\(l\.note\)/.test(src));
+})();
+
+/* ── stale opt-outs are pruned ── */
+eq(P.pruneExclude(['solar', 'gone', 'text'], ['solar', 'p1', 'text']), ['solar', 'text']);
+eq(P.pruneExclude(null, ['p1']), []);
+
+console.log('dashboard-wizard tests passed: ' + checks + ' checks');
 }, function (e) { console.error('FAIL ' + (e && e.stack || e)); process.exit(1); });

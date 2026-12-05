@@ -134,10 +134,31 @@
 
     /* kwh-summary colour, derived (never asked): solar, export, gas or import */
     var RE_SOLAR = /solar|pv|zon|inverter/i, RE_EXPORT = /export|deliv|terug/i;
-    function guessKwhToken(name) {
+    function guessKwhToken(name) { return RE_SOLAR.test(String(name || '')) ? 'solar' : 'import'; }
+    /* energy template only: a meter used as the grid meter and named like an export meter */
+    function energyKwhToken(name) {
         var n = String(name || '');
-        return /solar|pv|zon/i.test(n) ? 'solar' : (RE_EXPORT.test(n) ? 'export' : 'import');
+        return RE_SOLAR.test(n) ? 'solar' : (RE_EXPORT.test(n) ? 'export' : 'import');
     }
+
+    /* The device lists the Dynamic Dashboard pickers offer per widget (ddWidgetSettings.controller,
+       field.deviceFilter), verified against Domoticz's own sources. A widget configured with a device
+       its picker would reject shows nothing useful, so the energy template checks these first.
+       gauge and stat-counter have no deviceFilter: any device. */
+    var DD_FILTER = {
+        kwh: function (d) {
+            var t = String(d.Type || ''), st = String(d.SubType || '');
+            return (t === 'General' && st === 'kWh') || (t.indexOf('Meter') >= 0 && (d.SwitchTypeVal === 0 || d.SwitchTypeVal === 4));
+        },
+        gas: function (d) { return String(d.Type || '').indexOf('Meter') >= 0 && d.SwitchTypeVal === 1; },
+        p1: function (d) { return d.Type === 'P1 Smart Meter'; },
+        text: function (d) { return String(d.SubType || '') === 'Text'; },
+        counter: function (d) {
+            var t = String(d.Type || ''), st = String(d.SubType || '');
+            return t.indexOf('Meter') >= 0 || t === 'Cube Electric' ||
+                   (t === 'General' && (st === 'kWh' || st === 'Counter Incremental' || st === 'Managed Counter'));
+        }
+    };
 
     function classify(d) {
         d = d || {};
@@ -436,7 +457,8 @@
 
     /* devices: raw Domoticz device objects (eligible ones only). esettings: ESettings or null.
        exclude: role keys the user left out (kept in the list with excluded: true).
-       Returns { list, by, extras, configured }. Every entry: { key, label, idx, name, dev, source, excluded }.
+       Returns { list, by, extras, configured, lost }. Every entry: { key, label, idx, name, dev, source, excluded, note? }
+       (note: why the ESettings device was not used when a guess took its place; lost: the same for roles nothing replaced).
        ESettings win when the id is a listed device of the right type; heuristics (Type plus name)
        only fill roles ESettings left unset, on devices no role has taken. */
     function resolveEnergyRoles(devices, esettings, exclude) {
@@ -446,10 +468,11 @@
         devs.forEach(function (d) { byIdx[String(d.idx)] = d; });
         var es = esettings && typeof esettings === 'object' ? esettings : {};
         var excl = Array.isArray(exclude) ? exclude : [];
-        var used = {}, list = [], by = {};
+        var used = {}, list = [], by = {}, notes = {};
         function add(key, label, d, source) {
             var e = { key: key, label: label, idx: String(d.idx), name: String(d.Name == null ? '' : d.Name) || ('#' + d.idx),
                       dev: d, source: source, excluded: excl.indexOf(key) >= 0 };
+            if (source === 'guessed' && notes[key]) e.note = notes[key];
             used[e.idx] = 1; list.push(e); by[key] = e;
             return e;
         }
@@ -457,10 +480,12 @@
         ES_ROLES.forEach(function (r) {
             var raw = es[r.field];
             if (isUnsetId(raw)) return;
-            var d = byIdx[String(parseInt(String(raw).trim(), 10))];
-            if (!d || used[String(d.idx)]) return;
+            var sid = String(parseInt(String(raw).trim(), 10));
+            var d = byIdx[sid];
+            if (!d) { notes[r.key] = 'settings device ' + sid + ' not usable (unused, hidden or not listed)'; return; }
+            if (used[String(d.idx)]) { notes[r.key] = 'settings device ' + sid + ' not usable (already used by another role)'; return; }
             var label = r.extra ? extraLabel(es['Extra' + r.extra + 'Icon']) : r.label;
-            if (r.fit && !r.fit(d)) return;
+            if (r.fit && !r.fit(d)) { notes[r.key] = 'settings device ' + sid + ' not usable (wrong device type)'; return; }
             add(r.key, label, d, 'settings');
             configured = true;
         });
@@ -486,7 +511,25 @@
         guess('ev', 'EV charging', isPowerLike, RE_EV);
         guess('heatpump', 'Heat pump', isPowerLike, RE_HP);
         var extras = list.filter(function (e) { return /^extra\d$/.test(e.key) || e.key === 'ev' || e.key === 'heatpump'; });
-        return { list: list, by: by, extras: extras, configured: configured };
+        /* roles ESettings named but could not use and no guess replaced */
+        var lost = [];
+        ES_ROLES.forEach(function (r) { if (notes[r.key] && !by[r.key]) lost.push({ key: r.key, label: r.extra ? extraLabel(es['Extra' + r.extra + 'Icon']) : r.label, note: notes[r.key] }); });
+        return { list: list, by: by, extras: extras, configured: configured, lost: lost };
+    }
+
+    /* getenergydashboarddevices reply -> { settings, state }. state: 'ok' (settings read; they may still be
+       empty), 'failed' (network error, ERR, 403, unreadable reply) or 'empty' (read fine, nothing configured). */
+    function energyLoadState(reply, failed) {
+        if (failed || !reply || typeof reply !== 'object' || reply.status !== 'OK') return { settings: null, state: 'failed' };
+        var es = reply.result && reply.result.ESettings;
+        if (!es || typeof es !== 'object' || Array.isArray(es)) return { settings: null, state: 'empty' };
+        var any = ES_ROLES.some(function (r) { return !isUnsetId(es[r.field]); });
+        return { settings: es, state: any ? 'ok' : 'empty' };
+    }
+
+    /* drop opt-out keys for roles that no longer exist in the current role list */
+    function pruneExclude(exclude, roleKeys) {
+        return (Array.isArray(exclude) ? exclude : []).filter(function (k) { return roleKeys.indexOf(k) >= 0; });
     }
 
     /* The role list the options step shows: eligible devices only (hidden, unused and, with
@@ -599,17 +642,17 @@
         var now = [], p1 = live('p1'), solar = live('solar'), gas = live('gas'), water = live('water');
         if (p1) {
             var it1 = null;
-            if (isP1Energy(p1.dev) && has('p1-electricity')) it1 = mk('p1-electricity', 'p1', p1, { deviceIdx: p1.idx, showPrice: true }, 3);
-            else if (isKwhMeter(p1.dev) && has('kwh-summary')) it1 = mk('kwh-summary', 'p1', p1, { deviceIdx: p1.idx, colorToken: RE_EXPORT.test(p1.name) ? 'export' : 'import' }, 3);
-            else if (has('dz-device')) it1 = tile('p1', p1);
+            if (isP1Energy(p1.dev) && DD_FILTER.p1(p1.dev) && has('p1-electricity')) it1 = mk('p1-electricity', 'p1', p1, { deviceIdx: p1.idx, showPrice: true }, 3);
+            else if (isKwhMeter(p1.dev) && DD_FILTER.kwh(p1.dev) && has('kwh-summary')) it1 = mk('kwh-summary', 'p1', p1, { deviceIdx: p1.idx, colorToken: energyKwhToken(p1.name) }, 3);
+            else it1 = statOr('p1', p1, 'Grid', false);
             if (it1) now.push(it1);
         }
         if (solar) {
-            var it2 = has('kwh-summary') ? mk('kwh-summary', 'solar', solar, { deviceIdx: solar.idx, colorToken: 'solar' }, 3) : (has('dz-device') ? tile('solar', solar) : null);
+            var it2 = DD_FILTER.kwh(solar.dev) && has('kwh-summary') ? mk('kwh-summary', 'solar', solar, { deviceIdx: solar.idx, colorToken: 'solar' }, 3) : statOr('solar', solar, 'Solar', false);
             if (it2) now.push(it2);
         }
         if (gas) {
-            var it3 = has('gas-summary') ? mk('gas-summary', 'gas', gas, { deviceIdx: gas.idx }, 3) : (has('dz-device') ? tile('gas', gas) : null);
+            var it3 = DD_FILTER.gas(gas.dev) && has('gas-summary') ? mk('gas-summary', 'gas', gas, { deviceIdx: gas.idx }, 3) : statOr('gas', gas, 'Gas', false);
             if (it3) now.push(it3);
         }
         if (water) {
@@ -645,7 +688,7 @@
         var consGroups = rowsOf(cons, 4);
         var txt = live('text');
         if (txt) {
-            var ct = pick('text', txt, ['text-sensor', 'dz-device'], function (t) {
+            var ct = pick('text', txt, DD_FILTER.text(txt.dev) ? ['text-sensor', 'dz-device'] : ['dz-device'], function (t) {
                 return t === 'text-sensor' ? { deviceIdx: txt.idx, showTitle: true } : { deviceIdx: txt.idx };
             }, 2);
             if (ct) { size(ct, COLS); consGroups.push([ct]); }
@@ -658,7 +701,7 @@
         if (has('energy-chart')) {
             [['p1', p1, 'day', 'Grid, today'], ['solar', solar, 'day', 'Solar, today'],
              ['gas', gas, 'week', 'Gas, last 7 days'], ['water', water, 'week', 'Water, last 7 days']].forEach(function (c) {
-                if (!c[1]) return;
+                if (!c[1] || !DD_FILTER.counter(c[1].dev)) return;   /* the chart's picker only lists counters */
                 var ch = mk('energy-chart', 'chart', c[1], { deviceIdx: c[1].idx, chartType: c[2], title: c[3] }, 4);
                 charts.push(ch);
             });
@@ -1052,7 +1095,7 @@
         classify: classify, generate: generate, summarize: summarize, limitsFor: limitsFor, scaleW: scaleW,
         uniqueName: uniqueName, defaultName: defaultName, headerText: headerText, makeId: makeId, fnv1a: fnv1a,
         buildExport: buildExport, previewHtml: previewHtml, saveFlow: saveFlow, classifyError: classifyError,
-        guessKwhToken: guessKwhToken, failureText: failureText, revisionFrom: revisionFrom, mayClose: mayClose,
+        guessKwhToken: guessKwhToken, energyKwhToken: energyKwhToken, DD_FILTER: DD_FILTER, energyLoadState: energyLoadState, pruneExclude: pruneExclude, failureText: failureText, revisionFrom: revisionFrom, mayClose: mayClose,
         reasonOf: reasonOf
     };
     window._ngDashWizardPure = P;
@@ -1195,15 +1238,15 @@
             getResult('type=command&param=getdevices&filter=all&used=true&order=Name'),
             getResult('type=command&param=getscenes'),
             getResult('type=command&param=getplans'),
-            /* Setup > Settings > Energy Dashboard; read-only, and an ERR reply just means "no settings" */
+            /* Setup > Settings > Energy Dashboard; read-only. A failed read is told apart from empty settings */
             getJson('type=command&param=getenergydashboarddevices').then(function (d) {
-                var es = d && d.status === 'OK' && d.result && d.result.ESettings;
-                return es && typeof es === 'object' ? es : null;
-            }, function () { return null; })
+                return P.energyLoadState(d, false);
+            }, function () { return P.energyLoadState(null, true); })
         ]).then(function (r) {
             if (!S) return;
             S.data = { devices: r[0], scenes: r[1], plans: r[2] };
-            S.energySettings = r[3];
+            S.energySettings = r[3].settings;
+            S.energyState = r[3].state;
             S.registry = getService('widgetRegistry');
             refreshSummary();
             S.load = 'ready';
@@ -1249,14 +1292,20 @@
     function energyRolesHtml() {
         var res = P.energyRoles({ devices: S.data.devices, scenes: S.data.scenes, plans: S.data.plans, energySettings: S.energySettings },
                                 { favoritesOnly: S.favoritesOnly, energyExclude: S.exclude });
+        S.exclude = P.pruneExclude(S.exclude, res.list.map(function (r) { return r.key; }));
         var h = '<div class="dzw-field"><span class="dzw-label" id="dzw-roles">Using your Energy Dashboard settings</span>';
-        if (!res.configured) {
+        if (S.energyState === 'failed') {
+            h += '<span class="dzw-hint">Couldn\'t read your Energy Dashboard settings, so the devices below are guessed.</span>';
+        } else if (!res.configured && S.energyState === 'empty') {
             h += '<span class="dzw-hint">No Energy Dashboard settings found. Setup &gt; Settings &gt; Energy Dashboard gives better results.</span>';
         }
+        (res.lost || []).forEach(function (l) {
+            h += '<span class="dzw-hint">' + escUi(l.label) + ': ' + escUi(l.note) + '</span>';
+        });
         if (!res.list.length) return h + '<span class="dzw-hint">No energy devices were found.</span></div>';
         h += '<div role="group" aria-labelledby="dzw-roles">' + res.list.map(function (r) {
             return '<label class="dzw-check"><input type="checkbox" data-role="' + escUi(r.key) + '" data-k="role-' + escUi(r.key) + '"' + (r.excluded ? '' : ' checked') + '> ' +
-                   '<span>' + escUi(r.label) + ': ' + escUi(r.name) + (r.source === 'guessed' ? ' <span class="dzw-hint">(guessed)</span>' : '') + '</span></label>';
+                   '<span>' + escUi(r.label) + ': ' + escUi(r.name) + (r.source === 'guessed' ? ' <span class="dzw-hint">(guessed' + (r.note ? ', ' + escUi(r.note) : '') + ')</span>' : '') + '</span></label>';
         }).join('') + '</div></div>';
         return h;
     }
