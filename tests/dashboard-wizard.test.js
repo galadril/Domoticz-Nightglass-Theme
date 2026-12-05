@@ -34,7 +34,7 @@ function registryOf(extra, drop) {
     return { get: function (t) { return d[t] || null; } };
 }
 var REG = registryOf();
-var ALL = ['overview', 'lights', 'energy', 'climate', 'insights'];
+var ALL = ['overview', 'lights', 'energy', 'temperature', 'weather', 'wallpanel', 'system', 'insights'];
 
 /* ── fixtures ── */
 function dev(idx, name, type, sub, sw, plans, extra) {
@@ -94,8 +94,12 @@ var FIXTURES = {
     big: { plans: PLANS, devices: many(200, ['2', '3', '4', '0']), scenes: [{ idx: '1', Name: 'S1', Type: 'Scene' }] },
     room40: { plans: PLANS, devices: lights40(), scenes: [] },
     house: houseFixture(),
-    ownerish: { plans: PLANS, devices: ownerDevices(), scenes: [] }
+    ownerish: { plans: PLANS, devices: ownerDevices(), scenes: [] },
+    outdoor: outdoorFixture(),
+    outdoorES: Object.assign(outdoorFixture(), { energySettings: { idOutsideTempSensor: '111' }, forecastLocation: false, isAdmin: false })
 };
+/* what the wizard reads besides the devices: cameras, a configured forecast location, an admin account, ESettings */
+function extraOf(fx) { return { cameras: fx.cameras, forecastLocation: fx.forecastLocation, isAdmin: fx.isAdmin, energySettings: fx.energySettings }; }
 /* the owner-like energy fixture (shared by the energy tests and Insights); ESettings are passed separately */
 function ownerDevices() {
     return [
@@ -180,9 +184,9 @@ function ownerDevices() {
     /* lights template: lights, dimmers, scenes only */
     var r3 = P.generate({ plans: PLANS, devices: small().devices, scenes: small().scenes, registry: REG }, { template: 'lights' });
     eq(r3.placed.map(function (p) { return p.role; }).filter(function (v, i, a) { return a.indexOf(v) === i; }).sort(), ['dimmer', 'light', 'scene']);
-    /* climate */
-    var r4 = P.generate({ plans: PLANS, devices: small().devices, scenes: small().scenes, registry: REG }, { template: 'climate' });
-    ok(r4.placed.every(function (p) { return ['combo', 'setpoint', 'temp', 'weather', 'baro'].indexOf(p.role) >= 0; }));
+    /* temperature */
+    var r4 = P.generate({ plans: PLANS, devices: small().devices, scenes: small().scenes, registry: REG }, { template: 'temperature' });
+    ok(r4.placed.every(function (p) { return ['combo', 'setpoint', 'temp', 'thermostat6', 'chart'].indexOf(p.role) >= 0; }));
     /* rooms and favourites */
     var r5 = P.generate({ plans: PLANS, devices: small().devices, scenes: small().scenes, registry: REG }, { template: 'lights', plans: ['3'], unassigned: false });
     ok(r5.placed.every(function (p) { return p.section === '3'; }));
@@ -192,26 +196,26 @@ function ownerDevices() {
 
 /* ── combo-thermostat pairing ── */
 (function () {
-    function gen(devs) { return P.generate({ plans: PLANS, devices: devs, scenes: [], registry: REG }, { template: 'climate' }); }
+    function gen(devs) { return P.generate({ plans: PLANS, devices: devs, scenes: [], registry: REG }, { template: 'temperature' }); }
     var one = gen([dev(1, 'T', 'Temp', 'x', null, [2]), dev(2, 'SP', 'Setpoint', 'SetPoint', null, [2])]);
-    eq(one.layout.widgets.filter(function (w) { return w.type !== 'text-note'; }).map(function (w) { return [w.type, w.config]; }),
+    eq(one.layout.widgets.filter(function (w) { return !/^(text-note|temperature-graph|custom-chart)$/.test(w.type); }).map(function (w) { return [w.type, w.config]; }),
        [['combo-thermostat', { tempDeviceIdx: '1', setpointDeviceIdx: '2' }]]);
     var amb = gen([dev(1, 'T1', 'Temp', 'x', null, [2]), dev(3, 'T2', 'Temp', 'x', null, [2]), dev(2, 'SP', 'Setpoint', 'SetPoint', null, [2])]);
-    eq(amb.layout.widgets.filter(function (w) { return w.type !== 'text-note'; }).map(function (w) { return w.type; }).sort(), ['dial', 'dz-device', 'dz-device'], 'a lone setpoint (ambiguous temps) is a dial in climate');
+    eq(amb.layout.widgets.filter(function (w) { return !/^(text-note|temperature-graph|custom-chart)$/.test(w.type); }).map(function (w) { return w.type; }).sort(), ['dial', 'dz-device', 'dz-device'], 'a lone setpoint (ambiguous temps) is a dial in temperature');
     var other = gen([dev(1, 'T1', 'Temp', 'x', null, [3]), dev(2, 'SP', 'Setpoint', 'SetPoint', null, [2])]);
     var dl = other.layout.widgets.filter(function (w) { return w.type === 'dial'; });
     eq(dl.map(function (w) { return w.config; }), [{ deviceIdx: '2' }], 'a lone setpoint (no combo) becomes a dial');
     ok(!other.layout.widgets.some(function (w) { return w.type === 'setpoint'; }));
     /* without a dial widget in the registry it stays a setpoint */
-    var noDial = P.generate({ plans: PLANS, devices: [dev(2, 'SP', 'Setpoint', 'SetPoint', null, [2])], scenes: [], registry: registryOf({}, ['dial']) }, { template: 'climate' });
+    var noDial = P.generate({ plans: PLANS, devices: [dev(2, 'SP', 'Setpoint', 'SetPoint', null, [2])], scenes: [], registry: registryOf({}, ['dial']) }, { template: 'temperature' });
     ok(noDial.layout.widgets.some(function (w) { return w.type === 'setpoint'; }), 'setpoint without dial in the registry');
     /* the overview keeps the setpoint widget */
     ok(P.generate({ plans: PLANS, devices: [dev(2, 'SP', 'Setpoint', 'SetPoint', null, [2])], scenes: [], registry: REG }, { template: 'overview' }).layout.widgets.some(function (w) { return w.type === 'setpoint'; }));
     /* Thermostat 6 */
     var t6 = gen([dev(7, 'Heating', 'Thermostat 6', 'Thermostat 6', null, [2])]);
-    eq(t6.layout.widgets.filter(function (w) { return w.type !== 'text-note'; }).map(function (w) { return [w.type, w.config]; }), [['thermostat6', { deviceIdx: '7' }]], 'a Thermostat 6 device gets thermostat6');
+    eq(t6.layout.widgets.filter(function (w) { return !/^(text-note|temperature-graph|custom-chart)$/.test(w.type); }).map(function (w) { return [w.type, w.config]; }), [['thermostat6', { deviceIdx: '7' }]], 'a Thermostat 6 device gets thermostat6');
     eq(P.classify(dev(7, 'H', 'Thermostat 6', 'Thermostat 6')).role, 'thermostat6');
-    var t6n = P.generate({ plans: PLANS, devices: [dev(7, 'Heating', 'Thermostat 6', 'Thermostat 6', null, [2])], scenes: [], registry: registryOf({}, ['thermostat6']) }, { template: 'climate' });
+    var t6n = P.generate({ plans: PLANS, devices: [dev(7, 'Heating', 'Thermostat 6', 'Thermostat 6', null, [2])], scenes: [], registry: registryOf({}, ['thermostat6']) }, { template: 'temperature' });
     ok(t6n.layout.widgets.some(function (w) { return w.type === 'dz-device'; }) && !t6n.layout.widgets.some(function (w) { return w.type === 'thermostat6'; }), 'a tile when the registry lacks thermostat6');
     var shared = gen([dev(1, 'T1', 'Temp', 'x', null, [2]), dev(2, 'SP', 'Setpoint', 'SetPoint', null, [2]), dev(3, 'SP2', 'Setpoint', 'SetPoint', null, [2])]);
     eq(shared.layout.widgets.filter(function (w) { return w.type === 'combo-thermostat'; }).length, 0, 'one temp claimed twice stays ambiguous');
@@ -760,12 +764,12 @@ eq(P.generate({ plans: [], devices: [], scenes: [], registry: REG }, {}).layout.
                         [REG, null].forEach(function (reg) {
                           [['off', 'right'], ['auto', 'right'], ['auto', 'left'], ['all', 'right'], ['all', 'left']].forEach(function (rp) {
                             var label = fx + '/' + tpl + '/' + dens + '/' + compact + '/' + cap + (reg ? '/reg' : '/fb') + '/' + rp.join('-');
-                            var input = { plans: FIXTURES[fx].plans, devices: FIXTURES[fx].devices, scenes: FIXTURES[fx].scenes, registry: reg };
+                            var input = Object.assign({ plans: FIXTURES[fx].plans, devices: FIXTURES[fx].devices, scenes: FIXTURES[fx].scenes, registry: reg }, extraOf(FIXTURES[fx]));
                             var opts = { template: tpl, density: dens, compact: compact, cap: cap, roomPanel: rp[0], panelSide: rp[1] };
                             var res = P.generate(input, opts);
                             eq(P.generate(input, opts), res, label + ' deterministic');
                             invariants(res, reg, { cap: cap }, label);
-                            if (rp[0] === 'off' || /^(energy|insights|climate)$/.test(tpl)) eq(res.panel, null, label + ' no panel');
+                            if (rp[0] === 'off' || /^(energy|insights|temperature|weather|system)$/.test(tpl)) eq(res.panel, null, label + ' no panel');
                             var R = regionsOf(res), ws = R.main, rows = {};
                             ws.forEach(function (w) { (rows[w.y] = rows[w.y] || []).push(w); });
                             ws.forEach(function (w) {
@@ -790,7 +794,7 @@ eq(P.generate({ plans: [], devices: [], scenes: [], registry: REG }, {}).layout.
                                     var degraded = res.warnings.some(function (w) { return w.y === +y && w.degraded; });
                                     var tags = row.map(function (w) { return res.bands[w.id]; });
                                     ok(tags.every(function (t) { return t && t === tags[0]; }), label + ' one band per row: ' + tags.join());
-                                    ok(degraded || bandHs(tags[0], dens).indexOf(h) >= 0, label + ' band ' + tags[0] + ' height ' + h + ' ' + row.map(function (w) { return w.type; }).join());
+                                    ok(degraded || bandHs(tags[0], tpl === 'wallpanel' ? 'comfortable' : dens).indexOf(h) >= 0, label + ' band ' + tags[0] + ' height ' + h + ' ' + row.map(function (w) { return w.type; }).join());
                                     if (row.some(function (w) { return w.type === 'energy-dashboard'; })) ok(h >= 4, label + ' energy-dashboard at h4 or more');
                                 }
                                 checked++;
@@ -853,6 +857,34 @@ eq(P.generate({ plans: [], devices: [], scenes: [], registry: REG }, {}).layout.
 })();
 
 /* ── compact dashboards: dense default, band heights, merged rows, hero, sensors, feature row ── */
+/* a house with the outdoor sensors a weather station and an indoor Netatmo-style sensor bring: Living has a Temp+Humidity+Baro
+   (indoor), 700 is an unnamed 'Temperature' with no plan on Buienradar hardware 7, shared with a Wind device (outdoor by hardware),
+   UV, a Baro, an indoor lux sensor, favourites, four cameras (one disabled), two kWh plugs, batteries */
+function outdoorFixture() {
+    var plans = [{ idx: '2', Name: 'Living', Order: '1' }, { idx: '3', Name: 'Kitchen', Order: '2' }, { idx: '6', Name: 'Hall', Order: '3' }];
+    var devs = [
+        dev(101, 'Living lamp', 'Light/Switch', 'Switch', 'Dimmer', [2], { Favorite: 1 }),
+        dev(102, 'Living sofa', 'Light/Switch', 'Switch', 'On/Off', [2], { Favorite: 1 }),
+        dev(103, 'Kitchen lamp', 'Light/Switch', 'Switch', 'Dimmer', [3]),
+        dev(104, 'Kitchen plug', 'Light/Switch', 'Switch', 'On/Off', [3], { Favorite: 1 }),
+        dev(110, 'Living climate', 'Temp + Humidity + Baro', 'THB1 - BTHR918', null, [2]),
+        dev(111, 'Kitchen temp', 'Temp', 'LaCrosse TX3', null, [3]),
+        dev(112, 'Living setpoint', 'Setpoint', 'SetPoint', null, [2]),
+        dev(120, 'Hall lux', 'Lux', 'Lux', null, [6]),
+        dev(700, 'Temperature', 'Temp', 'LaCrosse TX3', null, [0], { HardwareType: 'Buienradar', HardwareID: 7 }),
+        dev(701, 'Wind', 'Wind', 'TFA', null, [0], { HardwareType: 'Buienradar', HardwareID: 7 }),
+        dev(702, 'UV', 'UV', 'UVN800', null, [0], { HardwareType: 'Buienradar', HardwareID: 7 }),
+        dev(703, 'Barometer', 'General', 'Barometer', null, [0], { HardwareType: 'Buienradar', HardwareID: 7 }),
+        dev(704, 'Rain', 'Rain', 'TFA', null, [0], { HardwareType: 'Buienradar', HardwareID: 7 }),
+        dev(710, 'Plug A', 'General', 'kWh', 'Energy', [0], { SwitchTypeVal: 0, CounterToday: '1.2 kWh' }),
+        dev(711, 'Plug B', 'General', 'kWh', 'Energy', [0], { SwitchTypeVal: 0, CounterToday: '0.4 kWh' }),
+        dev(720, 'Door sensor', 'Light/Switch', 'Switch', 'Contact', [2], { BatteryLevel: 20 }),
+        dev(721, 'Motion', 'Light/Switch', 'Switch', 'Motion Sensor', [3], { BatteryLevel: 90, HaveTimeout: true })
+    ];
+    return { plans: plans, devices: devs, scenes: [{ idx: '1', Name: 'Movie', Type: 'Scene' }, { idx: '2', Name: 'Night', Type: 'Scene' }, { idx: '3', Name: 'Away', Type: 'Group' }],
+             cameras: [{ idx: '4', Name: 'Garage', Enabled: 'true' }, { idx: '1', Name: 'Door', Enabled: 'true' }, { idx: '3', Name: 'Old', Enabled: 'false' }, { idx: '2', Name: 'Back', Enabled: 'true' }, { idx: '5', Name: 'Zed', Enabled: 'true' }],
+             forecastLocation: true, isAdmin: true };
+}
 function houseFixture() {
     var plans = [{ idx: '2', Name: 'Living', Order: '1' }, { idx: '3', Name: 'Kitchen', Order: '2' }, { idx: '4', Name: 'Bedroom', Order: '3' },
                  { idx: '5', Name: 'Buiten', Order: '4' }, { idx: '6', Name: 'Office', Order: '5' }], devs = [], n = 1;
@@ -1793,7 +1825,7 @@ eq(P.pruneExclude(null, ['p1']), []);
     ok(rns.skipped.some(function (s) { return s.idx === '10' && s.reason; }), 'unshowable meter is listed as skipped');
 
     /* step 1: Insights needs no room; without rooms Climate is dropped */
-    ok(P.roomsRequired('overview') && P.roomsRequired('lights') && P.roomsRequired('climate') && !P.roomsRequired('energy') && !P.roomsRequired('insights'));
+    ok(P.roomsRequired('overview') && P.roomsRequired('lights') && P.roomsRequired('temperature') && !P.roomsRequired('energy') && !P.roomsRequired('insights'));
     var rnr = P.generate({ plans: FIXTURES.house.plans, devices: FIXTURES.house.devices, scenes: [], registry: REG }, { template: 'insights', plans: [], unassigned: false });
     ok(rnr.sections.every(function (x) { return x.key !== 'insights-climate'; }) && rnr.layout.widgets.length > 0, 'no rooms: Climate dropped, the rest stays');
     ok(byType(rnr, 'temperature-graph').length === 0 && byType(rnr, 'custom-chart').length === 0);
@@ -1807,9 +1839,10 @@ eq(P.pruneExclude(null, ['p1']), []);
     ['batSoc', 'batWatt', 'text', 'cop'].forEach(function (k) { ok(mIns.indexOf('data-role="' + k + '"') < 0, 'insights hides ' + k); });
     ok(/No energy devices were found/.test(P.energyRolesMarkup(P.resolveEnergyRoles([], null), 'empty', win.ngEsc, 'insights')));
 
-    /* the period chips are for Insights only */
+    /* the period chips are for Insights, Temperature and Weather */
     var chipF = function (a, on, h) { return '[' + a + '|' + on + '|' + h + ']'; };
-    ['overview', 'lights', 'energy', 'climate'].forEach(function (g) { eq(P.periodChipsFor(g, 'month', chipF, win.ngEsc), '', g + ' has no period chips'); });
+    ['overview', 'lights', 'energy', 'wallpanel', 'system'].forEach(function (g) { eq(P.periodChipsFor(g, 'month', chipF, win.ngEsc), '', g + ' has no period chips'); });
+    ['temperature', 'weather', 'insights'].forEach(function (g) { ok(P.periodChipsFor(g, 'month', chipF, win.ngEsc).indexOf('data-act="period"') >= 0, g + ' has period chips'); });
     var pci = P.periodChipsFor('insights', 'year', chipF, win.ngEsc);
     ok(/data-v="year"[^\]]*\|true\|Year/.test(pci) && /data-v="day"[^\]]*\|false\|Day/.test(pci) && pci === P.periodChips('year', chipF, win.ngEsc));
 
@@ -1886,7 +1919,7 @@ eq(P.pruneExclude(null, ['p1']), []);
         dev(9, 'Outside', 'Temp', 'LaCrosse', null, [4]), dev(10, 'Wind', 'Wind', 'TFA', null, [4]), dev(11, 'Rain', 'Rain', 'TFA', null, [4]), dev(12, 'Baro', 'General', 'Barometer', null, [4]),
         dev(13, 'Kitchen temp', 'Temp', 'LaCrosse', null, [3]), dev(14, 'Meter', 'RFXMeter', 'Counter', 'Energy', [3], { SwitchTypeVal: 0 }), dev(15, 'Battery', 'General', 'Percentage', null, [3], { Data: '80 %' })];
     var seen = {};
-    ['overview', 'lights', 'energy', 'climate', 'insights'].forEach(function (t) {
+    ['overview', 'lights', 'energy', 'temperature', 'insights'].forEach(function (t) {
         var r = P.generate({ plans: PLANS, devices: big, scenes: [{ idx: '1', Name: 'Movie', Type: 'Scene', PlanIDs: [2] }], registry: REG, energySettings: { idP1: 5, idGas: 6, idSolar: 7, idBatteryLevel: 15 } }, { template: t });
         var html = P.previewHtml(r, { esc: win.ngEsc, devices: big });
         var cards = html.match(/<div class="dzw-pv /g) || [];
@@ -2034,7 +2067,7 @@ eq(P.pruneExclude(null, ['p1']), []);
     /* every generated widget type has a spec, in every template */
     var known = {}; SPECS.forEach(function (s) { known[s.type] = 1; });
     var hf = houseFixture(), hin = { plans: hf.plans, devices: hf.devices, scenes: hf.scenes, registry: REG };
-    ['overview', 'lights', 'energy', 'climate', 'insights'].forEach(function (tpl) {
+    ['overview', 'lights', 'energy', 'temperature', 'insights'].forEach(function (tpl) {
         [{}, { density: 'comfortable' }, { summaryLists: false }].forEach(function (o) {
             P.generate(hin, Object.assign({ template: tpl }, o)).layout.widgets.forEach(function (w) { ok(known[w.type], tpl + ' emits a known type: ' + w.type); });
         });
@@ -2099,7 +2132,7 @@ eq(P.pruneExclude(null, ['p1']), []);
         var only = P.generate({ plans: PLANS, devices: [], scenes: sc(3), registry: REG }, { roomPanel: 'off' });
         ok(!only.layout.widgets.some(function (w) { return w.type === 'quick-actions'; }), 'no lone actions block');
     })();
-    ok(P.summaryOptionApplies('overview') && P.summaryOptionApplies('climate') && !P.summaryOptionApplies('lights'));
+    ok(P.summaryOptionApplies('overview') && P.summaryOptionApplies('temperature') && !P.summaryOptionApplies('lights'));
     /* lights template ignores the option */
     eq(sigOf(P.generate(hin, { template: 'lights' })), sigOf(P.generate(hin, { template: 'lights', summaryLists: false })));
 
@@ -2119,8 +2152,8 @@ eq(P.pruneExclude(null, ['p1']), []);
     eq(tops(P.generate({ plans: PLANS, devices: ownerDevices().concat([plug(901, '1 kWh'), plug(902, '1 kWh')]), scenes: [], registry: registryOf({}, ['kwh-top-consumers']) }, { template: 'energy' })).length, 0, 'registry without it');
 
     /* Climate: four temperature / humidity sensors become one Temperatures list */
-    function cl(devs, o) { return P.generate({ plans: PLANS, devices: devs, scenes: [], registry: REG }, Object.assign({ template: 'climate' }, o || {})); }
-    var temps = [1, 2, 3, 4].map(function (i) { return dev(i, 'T' + i, 'Temp', 'x', null, [2 + (i % 3)]); });   /* spread over rooms: the list is shorter */
+    function cl(devs, o) { return P.generate({ plans: PLANS, devices: devs, scenes: [], registry: REG }, Object.assign({ template: 'temperature' }, o || {})); }
+    var temps = [1, 2, 3, 4].map(function (i) { return dev(i, 'T' + i, 'Temp', 'x', null, [2 + (i % 2)]); });   /* spread over rooms: the list is shorter */
     var cw = cl(temps), cs = cw.layout.widgets.filter(function (w) { return w.type === 'quick-stat'; });
     eq(cs.length, 1); eq(cs[0].config.devices.map(function (d) { return d.idx; }).sort(), ['1', '2', '3', '4']);
     ok(Object.keys(cw.labels).some(function (k) { return cw.labels[k] === 'Temperatures'; }), 'titled Temperatures');
@@ -2138,18 +2171,18 @@ eq(P.pruneExclude(null, ['p1']), []);
        fixture has a lone setpoint or a Thermostat 6, so they are not part of this comparison. */
     var OFF_ES = { idP1: 1417, idSolar: '1661', idGas: 1434, idWater: 1536, idOutsideTempSensor: 1452, idBatterySoc: 2170, idBatteryWatt: 2169, idBatteryEnergyIn: -1, idBatteryEnergyOut: 0, idBatteryVolt: '' };
     var OFF_GOLD = {
-        'climate/house/comfortable/hero': 1604145452,
-        'climate/house/comfortable/nohero': 1604145452,
-        'climate/house/dense/hero': 1604145452,
-        'climate/house/dense/nohero': 1604145452,
-        'climate/mixed/comfortable/hero': 3725155387,
-        'climate/mixed/comfortable/nohero': 3725155387,
-        'climate/mixed/dense/hero': 3725155387,
-        'climate/mixed/dense/nohero': 3725155387,
-        'climate/ownerish/comfortable/hero': 2791377750,
-        'climate/ownerish/comfortable/nohero': 2791377750,
-        'climate/ownerish/dense/hero': 2791377750,
-        'climate/ownerish/dense/nohero': 2791377750,
+        'temperature/house/comfortable/hero': 114001294,
+        'temperature/house/comfortable/nohero': 114001294,
+        'temperature/house/dense/hero': 831961566,
+        'temperature/house/dense/nohero': 831961566,
+        'temperature/mixed/comfortable/hero': 1569956170,
+        'temperature/mixed/comfortable/nohero': 1569956170,
+        'temperature/mixed/dense/hero': 2514726645,
+        'temperature/mixed/dense/nohero': 2514726645,
+        'temperature/ownerish/comfortable/hero': 940309088,
+        'temperature/ownerish/comfortable/nohero': 940309088,
+        'temperature/ownerish/dense/hero': 940309088,
+        'temperature/ownerish/dense/nohero': 940309088,
         'energy/house/comfortable/hero': 3707731671,
         'energy/house/comfortable/nohero': 3707731671,
         'energy/house/dense/hero': 2233282185,
@@ -2206,10 +2239,10 @@ eq(P.pruneExclude(null, ['p1']), []);
     /* Climate: the Temperatures list only wins when strictly shorter (the big fixture collapses rooms; the list would not) */
     function rowsMax(r) { return r.layout.widgets.reduce(function (a, w) { return Math.max(a, w.y + w.h); }, 0); }
     var bigIn = { plans: FIXTURES.big.plans, devices: FIXTURES.big.devices, scenes: FIXTURES.big.scenes, registry: REG };
-    var bigOn = P.generate(bigIn, { template: 'climate', density: 'dense' }), bigOff = P.generate(bigIn, { template: 'climate', density: 'dense', summaryLists: false });
-    ok(rowsMax(bigOn) <= rowsMax(bigOff), 'climate big: ' + rowsMax(bigOn) + ' vs ' + rowsMax(bigOff));
-    eq(rowsMax(bigOn), 9, 'climate big stays at 9 rows (it was 28 with the list always taken)');
-    ok(!bigOn.layout.widgets.some(function (w) { return w.type === 'quick-stat'; }), 'no list when it is longer');
+    var bigOn = P.generate(bigIn, { template: 'temperature', density: 'dense' }), bigOff = P.generate(bigIn, { template: 'temperature', density: 'dense', summaryLists: false });
+    ok(rowsMax(bigOn) <= rowsMax(bigOff), 'temperature big: ' + rowsMax(bigOn) + ' vs ' + rowsMax(bigOff));
+    eq([rowsMax(bigOn), rowsMax(bigOff)], [16, 19], 'temperature big: the list is shorter, so it wins (the graphs add the same rows to both)');
+    ok(bigOn.layout.widgets.some(function (w) { return w.type === 'quick-stat'; }), 'the list is taken when strictly shorter');
 
     /* sensors and scenes folded into a list are reported, with the list named; the invariant holds */
     var fh = FIXTURES.house, fin = { plans: fh.plans, devices: fh.devices, scenes: fh.scenes, registry: REG };
@@ -2225,8 +2258,8 @@ eq(P.pruneExclude(null, ['p1']), []);
     fr.inRoomWidget.concat(fr.skipped).forEach(function (e) { if (e.idx) seenIdx[kk(e)] = (seenIdx[kk(e)] || 0) + 1; });
     ok(Object.keys(seenIdx).every(function (i) { return seenIdx[i] === 1; }), 'each device appears once across placed, in-list and skipped');
     eq(P.generate(fin, { summaryLists: false }).inRoomWidget.filter(function (e) { return /^in /.test(e.room); }), [], 'nothing folded with the option off');
-    var cwF = P.generate({ plans: PLANS, devices: temps, scenes: [], registry: REG }, { template: 'climate' });
-    ok(cwF.inRoomWidget.length === 4 && cwF.inRoomWidget.every(function (e) { return e.room === 'in Temperatures'; }), 'climate list members reported');
+    var cwF = P.generate({ plans: PLANS, devices: temps, scenes: [], registry: REG }, { template: 'temperature' });
+    ok(cwF.inRoomWidget.length === 4 && cwF.inRoomWidget.every(function (e) { return e.room === 'in Temperatures'; }), 'temperature list members reported');
 
     /* getcameras: sorted by Name client-side, a bad reply is no cameras */
     eq(P.camerasFrom([{ Name: 'b', idx: '2' }, { Name: 'A', idx: '1' }, null, 5]).map(function (c) { return c.idx; }), ['1', '2']);
@@ -2322,7 +2355,7 @@ eq(P.pruneExclude(null, ['p1']), []);
     eq(left.layout.widgets[0].type, 'dz-room', 'left panel first in the list');
     ok(P.previewHtml(left, { esc: win.ngEsc }).indexOf('grid-column:1 / span 8') >= 0);
     eq(gen(hf, { panelW: 7 }).panel.w, 6, 'panelW is 6 or 8'); eq(gen(hf, { panelSide: 'up' }).panel.side, 'right');
-    ['energy', 'insights', 'climate'].forEach(function (t) { eq(gen(hf, { template: t, roomPanel: 'all' }).panel, null, t + ' never gets a panel'); });
+    ['energy', 'insights', 'temperature'].forEach(function (t) { eq(gen(hf, { template: t, roomPanel: 'all' }).panel, null, t + ' never gets a panel'); });
 
     /* a registry without dz-room, or the main area empty (one big room): no panel */
     eq(gen(hf, {}, registryOf({}, ['dz-room'])).panel, null);
@@ -2396,7 +2429,7 @@ eq(P.pruneExclude(null, ['p1']), []);
         var off = P.panelOptionsHtml({ goal: 'lights', roomPanel: 'off', panelSide: 'left', panelW: 8 });
         eq((off.match(/ disabled/g) || []).length, 4, 'side and width chips disabled when off');
         ok(/disabled data-act="pside"/.test(off) && /disabled data-act="pwidth"/.test(off) && !/disabled data-act="rpanel"/.test(off));
-        ['energy', 'climate', 'insights'].forEach(function (g) { eq(P.panelOptionsHtml({ goal: g, roomPanel: 'auto', panelSide: 'right', panelW: 6 }), '', g + ' has no panel options'); });
+        ['energy', 'temperature', 'insights'].forEach(function (g) { eq(P.panelOptionsHtml({ goal: g, roomPanel: 'auto', panelSide: 'right', panelW: 6 }), '', g + ' has no panel options'); });
     })();
 
     /* scaleSplit / fitRow at 18 and 16 columns: sums, and every widget at least its minW */
@@ -2475,6 +2508,289 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     ok(/var shown = showLayout\(/.test(dRep) && /'Dashboard replaced\.' \+ RELOAD/.test(dRep) && /\(shown \? '' : RELOAD\)/.test(dRep) && /S\.done\.reload = !shown/.test(dRep), 'doReplace: RELOAD when showLayout fails');
     ok(/else if \(showLayout\(\{ id: mem\.id \}\)\)[^\n]*\n\s*else \{ S\.msg = \{ kind: 'error', text: [^\n]*\+ RELOAD \}/.test(dUndo), 'doUndo: RELOAD when showLayout fails');
     ok(/leaveEdit: leaveEdit/.test(src) && !/saveCurrentLayout/.test(src.slice(src.indexOf('function showLayout'), src.indexOf('function doReplace'))), 'env exposes leaveEdit');
+})();
+
+/* ── Temperature, Weather, Wall panel and System goals ── */
+(function () {
+    function gen(fx, o, reg) { return P.generate(Object.assign({ plans: fx.plans, devices: JSON.parse(JSON.stringify(fx.devices)), scenes: fx.scenes || [], registry: reg === undefined ? REG : reg }, extraOf(fx)), o || {}); }
+    function types(r) { return r.layout.widgets.map(function (w) { return w.type; }); }
+    function count(r, t) { return types(r).filter(function (x) { return x === t; }).length; }
+    function boxes(r) { return r.layout.widgets.map(function (w) { return [w.type, w.x, w.y, w.w, w.h]; }); }
+    function idxOf(r) {   /* every device index a widget refers to */
+        var out = [];
+        r.layout.widgets.forEach(function (w) {
+            var c = w.config || {};
+            ['deviceIdx', 'tempIdx', 'windIdx', 'baroIdx', 'tempDeviceIdx', 'setpointDeviceIdx'].forEach(function (k) { if (c[k] != null) out.push(String(c[k])); });
+            Object.keys(c).forEach(function (k) { if (/^device\d+$/.test(k)) out.push(String(c[k])); });
+            (c.devices || []).forEach(function (d) { out.push(String(d.idx)); });
+        });
+        return out;
+    }
+    var OX = FIXTURES.outdoor, OES = FIXTURES.outdoorES;
+
+    /* the goal list */
+    eq(P.GOALS.map(function (g) { return g.id; }), ['overview', 'lights', 'energy', 'temperature', 'weather', 'wallpanel', 'system', 'insights']);
+    eq(P.TEMPLATES, ['overview', 'lights', 'energy', 'temperature', 'weather', 'wallpanel', 'system', 'insights']);
+    eq(P.TEMPLATES.indexOf('climate'), -1, 'Temperature replaces Climate');
+    eq(gen(OX, { template: 'climate' }), gen(OX, { template: 'temperature' }), 'the old template name is an alias');
+
+    /* outdoorOf: one table of devices and why they are outdoor */
+    (function () {
+        var planById = { '4': { name: 'Buiten' }, '2': { name: 'Living' } };
+        function it(idx, name, d, plans) { return { kind: 'device', idx: String(idx), name: name, plans: plans || [], dev: d }; }
+        var items = [
+            it(1, 'Garden temp', dev(1, 'Garden temp', 'Temp', 'x')),
+            it(2, 'Probe', dev(2, 'Probe', 'Temp', 'x'), ['4']),
+            it(3, 'Wind', dev(3, 'Wind', 'Wind', 'TFA')),
+            it(4, 'Rain', dev(4, 'Rain', 'Rain', 'TFA')),
+            it(5, 'UV', dev(5, 'UV', 'UV', 'UVN800')),
+            it(6, 'Visibility', dev(6, 'Visibility', 'General', 'Visibility')),
+            it(7, 'Solar', dev(7, 'Solar', 'General', 'Solar Radiation')),
+            it(8, 'Temperature', dev(8, 'Temperature', 'Temp', 'x', null, null, { HardwareType: 'OpenWeatherMap' })),
+            it(9, 'Temperature', dev(9, 'Temperature', 'Temp', 'x', null, null, { HardwareID: 12 })),
+            it(10, 'Gust', dev(10, 'Gust', 'Wind', 'TFA', null, null, { HardwareID: 12 })),
+            it(11, 'Living climate', dev(11, 'Living climate', 'Temp + Humidity + Baro', 'THB1 - BTHR918'), ['2']),
+            it(12, 'Hall lux', dev(12, 'Hall lux', 'Lux', 'Lux')),
+            it(13, 'Study temp', dev(13, 'Study temp', 'Temp', 'x', null, null, { HardwareID: 99 })),
+            it(14, 'Probe 2', dev(14, 'Probe 2', 'Temp', 'x', null, null, { HardwareID: '' })),
+            { kind: 'scene', idx: '15', name: 'Garden scene', plans: [], dev: { Name: 'Garden scene' } }
+        ];
+        var res = P.outdoorOf(items, planById, null);
+        eq(Object.keys(res).sort(function (a, b) { return a - b; }), ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10']);
+        ok(/name/i.test(res['1']) && /name/i.test(res['2']) && /type/i.test(res['3']) && /hardware/i.test(res['8']) && /same hardware/i.test(res['9']), 'reasons: ' + JSON.stringify(res));
+        eq(P.outdoorOf(items, planById, { idOutsideTempSensor: '13' })['13'] != null, true, 'the Energy Dashboard outside sensor');
+        eq(P.outdoorOf(items, planById, { idOutsideTempSensor: '999' })['999'], undefined, 'an ESettings id that is no device is ignored');
+        eq(P.outdoorOf(null, null, null), {}); eq(P.outdoorOf([], {}, {}), {}); eq(P.outdoorOf([null, {}], undefined, undefined), {});
+    })();
+
+    /* forecastLocationFrom keeps a yes or no, never the coordinates */
+    eq([{ Latitude: '52.1', Longitude: '4.3' }, { Latitude: 52.1, Longitude: 4.3 }].map(P.forecastLocationFrom), [true, true]);
+    eq([null, undefined, 'x', 5, [], {}, { status: 'ERR' }, { Latitude: '', Longitude: '4' }, { Latitude: '1', Longitude: '1' }, { Latitude: 'a', Longitude: '4' }, { Latitude: '52', Longitude: 'NaN' }].map(P.forecastLocationFrom),
+       [false, false, false, false, false, false, false, false, false, false, false]);
+    eq(P.forecastLocationFrom({ Latitude: '0', Longitude: '0' }), true, '0,0 is a set location (only a missing value, NaN and 1,1 are not)');
+    eq(typeof P.forecastLocationFrom({ Latitude: '52.1', Longitude: '4.3' }), 'boolean');
+    eq(P.isAdmin({ userrights: 2 }), true); eq(P.isAdmin({ userrights: '2' }), true);
+    eq([{ userrights: 1 }, { userrights: 0 }, {}, null, undefined, 'x', { userrights: 'a' }].map(P.isAdmin), [false, false, false, false, false, false, false]);
+    eq(P.camerasUsable([{ idx: '2', Name: 'b' }, { idx: '1', Name: 'A' }, { idx: '3', Name: 'c', Enabled: 'false' }, { idx: '4', Name: 'd', Enabled: 'true' }, null, 5, {}]).map(function (c) { return c.idx; }), ['1', '2', '4']);
+    eq(P.camerasUsable(undefined), []); eq(P.camerasUsable({ status: 'ERR' }), []);
+
+    /* goalAvailable and the goal cards */
+    function dataOf(fx, extra) { return Object.assign({ plans: fx.plans, devices: fx.devices, scenes: fx.scenes || [], registry: REG }, extraOf(fx), extra || {}); }
+    ['overview', 'lights', 'energy', 'temperature', 'insights'].forEach(function (g) { eq(P.goalAvailable(g, dataOf(FIXTURES.empty)), null, g + ' is always offered'); });
+    ok(P.goalAvailable('weather', dataOf(FIXTURES.empty)), 'weather needs something');
+    eq(P.goalAvailable('weather', dataOf(FIXTURES.empty, { forecastLocation: true })), null, 'a location is enough');
+    eq(P.goalAvailable('weather', dataOf(OX)), null);
+    eq(P.goalAvailable('weather', dataOf({ plans: [], devices: [dev(1, 'Pressure', 'General', 'Barometer')], scenes: [] })), null, 'a barometer is enough');
+    ok(P.goalAvailable('weather', dataOf({ plans: PLANS, devices: [dev(1, 'Living temp', 'Temp', 'x', null, [2]), dev(2, 'Lamp', 'Light/Switch', 'Switch', 'Dimmer', [2])], scenes: [] })), 'an indoor sensor is not weather');
+    ok(P.goalAvailable('wallpanel', dataOf(FIXTURES.empty)), 'wall panel on nothing');
+    ok(P.goalAvailable('wallpanel', dataOf({ plans: PLANS, devices: [dev(1, 'Lamp', 'Light/Switch', 'Switch', 'Dimmer', [2])], scenes: [{ idx: '1', Name: 'S', Type: 'Scene' }] })), 'one scene is not enough');
+    eq(P.goalAvailable('wallpanel', dataOf({ plans: PLANS, devices: [dev(1, 'Lamp', 'Light/Switch', 'Switch', 'Dimmer', [2], { Favorite: 1 })], scenes: [] })), null, 'a favourite');
+    eq(P.goalAvailable('wallpanel', dataOf({ plans: PLANS, devices: [], scenes: [{ idx: '1', Name: 'S', Type: 'Scene' }, { idx: '2', Name: 'T', Type: 'Group' }] })), null, 'two scenes');
+    eq(P.goalAvailable('wallpanel', dataOf({ plans: [], devices: [], scenes: [], cameras: [{ idx: '1', Name: 'c' }] })), null, 'a camera');
+    ok(P.goalAvailable('wallpanel', dataOf({ plans: [], devices: [], scenes: [], cameras: [{ idx: '1', Name: 'c', Enabled: 'false' }] })), 'a disabled camera does not count');
+    eq(P.goalAvailable('system', dataOf(FIXTURES.empty)), null);
+    ok(P.goalAvailable('system', dataOf(FIXTURES.empty, { registry: registryOf({}, ['system-status']) })), 'no system-status in the registry');
+    var cards = P.goalCardsMarkup('weather', dataOf(FIXTURES.empty, { registry: registryOf({}, ['system-status']) }), win.ngEsc);
+    eq((cards.match(/<button/g) || []).length, 8, 'a card per goal');
+    ok(/<button[^>]*aria-pressed="false"[^>]*disabled data-off="1"[^>]*data-v="system"/.test(cards), 'system card disabled with data-off');
+    ok(/<button[^>]*aria-pressed="false"[^>]*disabled data-off="1"[^>]*data-v="weather"/.test(P.goalCardsMarkup('overview', dataOf(FIXTURES.empty), win.ngEsc)), 'weather card disabled');
+    ok(cards.indexOf('This Domoticz has no system status widget') >= 0, 'the reason is shown');
+    P.GOALS.forEach(function (g) { ok(P.goalCardsMarkup('overview', dataOf(OX), win.ngEsc).indexOf('data-k="goal-' + g.id + '"') >= 0); });
+    eq(P.goalCardsMarkup('overview', dataOf(OX), win.ngEsc).indexOf('disabled'), -1, 'nothing disabled on the outdoor house');
+
+    /* an empty result */
+    eq([P.resultEmpty({ layout: { widgets: [] } }, 'overview'), P.resultEmpty({ layout: { widgets: [{ type: 'clock' }] } }, 'overview'),
+        P.resultEmpty({ layout: { widgets: [{ type: 'clock' }] } }, 'wallpanel'), P.resultEmpty({ layout: { widgets: [{ type: 'clock' }, { type: 'weather' }] } }, 'wallpanel'), P.resultEmpty(null, 'weather')], [true, false, true, false, true]);
+    P.TEMPLATES.forEach(function (t) { ok(/\S/.test(P.emptyText(t)), 'empty text ' + t); });
+    ok(P.emptyText('weather') !== P.emptyText('lights') && P.emptyText('wallpanel') !== P.emptyText('system') && P.emptyText('temperature') !== P.emptyText('insights'));
+
+    /* option rules per goal */
+    eq(P.TEMPLATES.map(function (t) { return P.roomsRequired(t); }), [true, true, false, true, false, false, false, false]);
+    eq(P.TEMPLATES.map(function (t) { return P.periodChipsFor(t, 'month', function (a) { return a; }, win.ngEsc) !== ''; }), [false, false, false, true, true, false, false, true]);
+    eq(P.TEMPLATES.map(function (t) { return P.summaryOptionApplies(t); }), [true, false, false, true, false, false, false, false]);
+    eq(P.TEMPLATES.map(function (t) { return P.panelOptionsHtml({ goal: t, roomPanel: 'auto', panelSide: 'right', panelW: 6 }) !== ''; }), [true, true, false, false, false, true, false, false]);
+    ok(P.panelOptionsHtml({ goal: 'wallpanel', roomPanel: 'off', panelSide: 'right', panelW: 6 }).indexOf('No rooms') >= 0 && P.panelOptionsHtml({ goal: 'overview', roomPanel: 'off', panelSide: 'right', panelW: 6 }).indexOf('No rooms') < 0);
+
+    /* forbidden widget types and outdoor sensors, over every fixture, template and option */
+    Object.keys(FIXTURES).forEach(function (fx) {
+        P.TEMPLATES.forEach(function (t) {
+            [{}, { density: 'comfortable' }, { density: 'dense', compact: false }, { cap: 24 }, { roomPanel: 'all' }, { roomPanel: 'off', headers: false }].forEach(function (o) {
+                var f = FIXTURES[fx], variants = [f, Object.assign({}, f, { forecastLocation: true, isAdmin: true }), Object.assign({}, f, { forecastLocation: false, isAdmin: false, cameras: [] })];
+                variants.forEach(function (v, vi) {
+                    var r = gen(v, Object.assign({ template: t }, o)), ts = types(r), label = fx + '/' + t + '/' + JSON.stringify(o) + '/' + vi;
+                    if (!/^(weather|wallpanel)$/.test(t)) ok(ts.indexOf('weather-forecast') < 0, label + ' no forecast');
+                    if (t !== 'system') ok(ts.indexOf('domoticz-log') < 0, label + ' no log');
+                    if (t !== 'wallpanel') ok(ts.indexOf('camera-feed') < 0, label + ' no cameras');
+                    if (t === 'weather' || t === 'system') ok(ts.indexOf('dz-room') < 0, label + ' no rooms');
+                    if (t === 'weather' || t === 'system') ok(r.panel === null, label + ' no panel');
+                    if (vi === 2) { ok(ts.indexOf('weather-forecast') < 0, label + ' no location, no forecast'); ok(ts.indexOf('domoticz-log') < 0, label + ' not admin, no log'); ok(ts.indexOf('camera-feed') < 0, label + ' no cameras'); }
+                    if (t === 'temperature') {
+                        var out = P.outdoorOf(prepItems(v), planMap(v), v.energySettings || null);
+                        idxOf(r).forEach(function (i) { ok(!out[i], label + ' outdoor sensor ' + i + ' in Temperature'); });
+                    }
+                    if (t === 'overview') ok(ts.indexOf('sun-info') < 0 && ts.indexOf('moon-phase') < 0 && ts.indexOf('camera-feed') < 0, label + ' overview untouched');
+                });
+            });
+        });
+    });
+    function prepItems(fx) {
+        var pb = planMap(fx);
+        return fx.devices.map(function (d) { return { kind: 'device', idx: String(d.idx), name: d.Name, plans: (d.PlanIDs || []).map(String).filter(function (p) { return pb[p]; }), dev: d }; });
+    }
+    function planMap(fx) { var m = {}; fx.plans.forEach(function (p) { m[p.idx] = { name: p.Name }; }); return m; }
+})();
+
+/* Temperature, Weather, Wall panel, System: what each one builds on the outdoor house */
+(function () {
+    function gen(fx, o, reg) { return P.generate(Object.assign({ plans: fx.plans, devices: JSON.parse(JSON.stringify(fx.devices)), scenes: fx.scenes || [], registry: reg === undefined ? REG : reg }, extraOf(fx)), o || {}); }
+    function types(r) { return r.layout.widgets.map(function (w) { return w.type; }); }
+    function count(r, t) { return types(r).filter(function (x) { return x === t; }).length; }
+    function boxes(r) { return r.layout.widgets.map(function (w) { return [w.type, w.x, w.y, w.w, w.h]; }); }
+    function noNotes(r) { return boxes(r).filter(function (b) { return b[0] !== 'text-note'; }); }
+    function of(r, t) { return r.layout.widgets.filter(function (w) { return w.type === t; }); }
+    var OX = FIXTURES.outdoor, OES = FIXTURES.outdoorES;
+    var RE = { registry: REG };
+
+    /* ── Temperature ── */
+    var tm = gen(OX, { template: 'temperature' });
+    ok(tm.skipped.some(function (s) { return s.idx === '700' && s.reason === 'Outdoor sensor (see Weather)'; }), 'the outdoor sensor is skipped with its reason');
+    ok(!tm.layout.widgets.some(function (w) { return ['700', '701', '702', '703', '704'].indexOf(String(w.config.deviceIdx)) >= 0; }), 'no outdoor device');
+    eq(of(tm, 'dial').map(function (w) { return w.config.deviceIdx; }), ['112'], 'a setpoint without a sensor to pair with is a dial');
+    var tg = of(tm, 'temperature-graph');
+    eq(tg.map(function (w) { return [w.config.deviceIdx, w.config.title]; }), [['110', 'Living'], ['111', 'Kitchen']], 'a graph per room with an indoor sensor');
+    var cc = of(tm, 'custom-chart')[0];
+    eq([cc.config.device1, cc.config.device2, cc.config.title, cc.config.device3], ['110', '111', 'Temperatures', undefined], 'one chart over the indoor sensors');
+    ok(!tm.skipped.some(function (s) { return s.idx === '110' || s.idx === '111'; }));
+    var sec = tm.sections.map(function (s) { return s.key; });
+    eq(sec[sec.length - 1], 'temperature-graphs', 'the graphs come after the rooms');
+    eq(tm.layout.widgets.filter(function (w) { return w.type === 'text-note'; }).map(function (w) { return tm.labels[w.id]; }), ['Living', 'Kitchen', 'Graphs']);
+    ok(of(tm, 'temperature-graph').concat(of(tm, 'custom-chart')).every(function (w) { return w.h === 3; }), 'chart band height');
+    /* period chips drive the charts */
+    eq(of(gen(OX, { template: 'temperature', period: 'week' }), 'temperature-graph')[0].config.chartType, P.PERIOD_MAP.temp.week);
+    eq(of(gen(OX, { template: 'temperature', period: 'week' }), 'custom-chart')[0].config.range, P.PERIOD_MAP.custom.week);
+    /* one sensor: no overlay; no sensor: no Graphs section; no registry entry: no graphs */
+    var one = { plans: OX.plans, devices: [dev(1, 'Living temp', 'Temp', 'x', null, [2])], scenes: [] };
+    eq(count(gen(one, { template: 'temperature' }), 'temperature-graph'), 1); eq(count(gen(one, { template: 'temperature' }), 'custom-chart'), 0);
+    eq(gen({ plans: OX.plans, devices: [dev(1, 'Lamp', 'Light/Switch', 'Switch', 'Dimmer', [2])], scenes: [] }, { template: 'temperature' }).layout.widgets, [], 'nothing to show');
+    eq(count(gen(OX, { template: 'temperature' }, registryOf({}, ['temperature-graph'])), 'temperature-graph'), 0);
+    /* a room filter keeps graphs to the picked rooms */
+    eq(of(gen(OX, { template: 'temperature', plans: ['3'], unassigned: false }), 'temperature-graph').map(function (w) { return w.config.deviceIdx; }), ['111']);
+    /* a plain Temp and a setpoint in one room still pair into a combo, and the pair is not an outdoor sensor */
+    var pair = gen({ plans: OX.plans, devices: [dev(1, 'T', 'Temp', 'x', null, [2]), dev(2, 'SP', 'Setpoint', 'SetPoint', null, [2])], scenes: [] }, { template: 'temperature' });
+    eq(of(pair, 'combo-thermostat').map(function (w) { return w.config; }), [{ tempDeviceIdx: '1', setpointDeviceIdx: '2' }]);
+    eq(P.generate({ plans: OX.plans, devices: [dev(1, 'Buiten T', 'Temp', 'x', null, [2]), dev(2, 'SP', 'Setpoint', 'SetPoint', null, [2])], scenes: [], registry: REG }, { template: 'temperature' }).layout.widgets.filter(function (w) { return w.type === 'combo-thermostat'; }), [], 'an outdoor sensor is not paired');
+
+    /* ── Weather ── */
+    var wx = gen(OX, { template: 'weather' });
+    eq(boxes(wx), [
+        ['text-note', 0, 0, 24, 1], ['weather', 0, 1, 8, 3], ['sun-info', 8, 1, 8, 3], ['moon-phase', 16, 1, 8, 3],
+        ['text-note', 0, 4, 24, 1], ['weather-forecast', 0, 5, 24, 3],
+        ['text-note', 0, 8, 24, 1], ['dz-device', 0, 9, 12, 2],
+        ['text-note', 0, 11, 24, 1], ['temperature-graph', 0, 12, 12, 3], ['rain-chart', 12, 12, 12, 3], ['wind-chart', 0, 15, 12, 3], ['baro', 12, 15, 12, 3]
+    ], 'weather layout (comfortable-independent, dense default)');
+    eq(of(wx, 'weather')[0].config, { tempIdx: '700', windIdx: '701', baroIdx: '703', displayStyle: 'compact' });
+    eq(of(wx, 'weather-forecast')[0].config, { days: 7 });
+    eq(of(wx, 'baro')[0].config.showGraph, true);
+    eq(wx.layout.widgets.filter(function (w) { return w.type === 'text-note'; }).map(function (w) { return wx.labels[w.id]; }), ['Now', 'Forecast', 'Sensors', 'Charts']);
+    ok(!wx.layout.widgets.some(function (w) { return w.type === 'dz-room'; }) && wx.panel === null, 'no rooms');
+    ok(!wx.layout.widgets.some(function (w) { return ['110', '111', '120', '101'].indexOf(String(w.config.deviceIdx)) >= 0; }), 'only outdoor devices');
+    /* no location: no sun, no forecast */
+    var nl = gen(Object.assign({}, OX, { forecastLocation: false }), { template: 'weather' });
+    ok(count(nl, 'weather-forecast') === 0 && count(nl, 'sun-info') === 0 && count(nl, 'moon-phase') === 1 && count(nl, 'weather') === 1, 'no location');
+    /* the Energy Dashboard outside sensor wins */
+    eq(of(gen(OES, { template: 'weather' }), 'weather')[0].config.tempIdx, '111', 'the ESettings outside sensor is the weather temperature');
+    /* nothing outdoor and no location: nothing */
+    eq(gen(FIXTURES.house, { template: 'weather' }).layout.widgets.some(function (w) { return w.type === 'weather-forecast'; }), false);
+    eq(gen({ plans: [], devices: [dev(1, 'Lamp', 'Light/Switch', 'Switch', 'Dimmer')], scenes: [] }, { template: 'weather' }).layout.widgets.filter(function (w) { return !/^(moon-phase|text-note)$/.test(w.type); }), []);
+    /* two outdoor temperature sensors: an overlay chart */
+    var two = Object.assign({}, OX, { devices: OX.devices.concat([dev(705, 'Garden temp', 'Temp', 'x', null, [0])]) });
+    eq(of(gen(two, { template: 'weather' }), 'custom-chart').map(function (w) { return w.config.title; }), ['Outdoor temperatures']);
+    eq(of(gen(OX, { template: 'weather', period: 'year' }), 'rain-chart')[0].config.chartType, P.PERIOD_MAP.rain.year);
+
+    /* ── Wall panel ── */
+    var wp = gen(OX, { template: 'wallpanel' });
+    eq(boxes(wp), [
+        ['clock', 0, 0, 6, 3], ['weather', 6, 0, 6, 3], ['weather-forecast', 12, 0, 6, 3],
+        ['camera-feed', 0, 3, 6, 4], ['camera-feed', 6, 3, 6, 4], ['camera-feed', 12, 3, 6, 4],
+        ['dz-device', 0, 7, 5, 3], ['dz-device', 5, 7, 5, 3], ['dz-device', 10, 7, 4, 3], ['quick-actions', 14, 7, 4, 3],
+        ['dz-room', 18, 0, 6, 4], ['dz-room', 18, 4, 6, 4], ['dz-room', 18, 8, 6, 4]
+    ], 'wall panel layout');
+    ok(count(wp, 'text-note') === 0, 'no headers');
+    eq(of(wp, 'camera-feed').map(function (w) { return w.config; }), [{ cameraIdx: '2', refreshInterval: 5, showName: true }, { cameraIdx: '1', refreshInterval: 5, showName: true }, { cameraIdx: '4', refreshInterval: 5, showName: true }]);
+    ok(wp.skipped.some(function (s) { return s.name === 'Zed' && s.reason === 'Over the camera limit (3)'; }) && !wp.skipped.some(function (s) { return s.name === 'Old'; }), 'the fourth camera is over the limit, the disabled one is not offered');
+    eq(wp.layout.widgets.filter(function (w) { return w.type !== 'dz-room'; }).map(function (w) { return w.h; }).filter(function (h) { return h < 3; }), [], 'big tiles');
+    /* comfortable whatever the density, no headers whatever the option */
+    eq(gen(OX, { template: 'wallpanel', density: 'dense', headers: true }), wp);
+    eq(gen(OX, { template: 'wallpanel', density: 'comfortable', headers: false }), wp);
+    /* no rooms */
+    var wn = gen(OX, { template: 'wallpanel', roomPanel: 'off' });
+    ok(count(wn, 'dz-room') === 0 && wn.panel === null, 'no rooms with the panel off');
+    eq(wn.layout.widgets.length, wp.layout.widgets.length - 3);
+    /* no location, no cameras, no admin: the hero is a clock and the weather */
+    var bare = gen(Object.assign({}, OX, { forecastLocation: false, cameras: [] }), { template: 'wallpanel' });
+    ok(count(bare, 'weather-forecast') === 0 && count(bare, 'camera-feed') === 0 && count(bare, 'clock') === 1 && count(bare, 'weather') === 1);
+    eq(count(gen(OX, { template: 'wallpanel' }, registryOf({}, ['camera-feed'])), 'camera-feed'), 0);
+    /* the scenes block is placed on a row of favourites, never alone, at most 6 wide; two scenes are enough, one is not */
+    eq(of(wp, 'quick-actions').map(function (w) { return w.config.actions.length; }), [3]);
+    var s2 = gen(Object.assign({}, OX, { scenes: OX.scenes.slice(0, 1) }), { template: 'wallpanel' });
+    eq(count(s2, 'quick-actions'), 0, 'one scene is not a block');
+    /* scenes and no favourites: the block has no row to join and its scenes are reported */
+    var nf = gen({ plans: OX.plans, devices: OX.devices.map(function (d) { return Object.assign({}, d, { Favorite: 0 }); }), scenes: OX.scenes, cameras: [], forecastLocation: false, isAdmin: false }, { template: 'wallpanel', roomPanel: 'off' });
+    ok(count(nf, 'quick-actions') === 0 ? nf.skipped.some(function (s) { return /scenes block/.test(s.reason); }) : of(nf, 'quick-actions')[0].w <= 6, 'a block with no row is reported');
+    /* only a clock is an empty result */
+    var only = gen({ plans: [], devices: [], scenes: [], cameras: [], forecastLocation: false, isAdmin: false }, { template: 'wallpanel' });
+    ok(P.resultEmpty(only, 'wallpanel'), 'a clock alone is empty');
+
+    /* ── System ── */
+    var sy = gen(OX, { template: 'system' });
+    eq(boxes(sy), [
+        ['text-note', 0, 0, 24, 1], ['system-status', 0, 1, 8, 4], ['battery-monitor', 8, 1, 8, 4], ['timeout-monitor', 16, 1, 8, 4],
+        ['text-note', 0, 5, 24, 1], ['activity-log', 0, 6, 12, 4], ['kwh-top-consumers', 12, 6, 12, 4],
+        ['text-note', 0, 10, 24, 1], ['domoticz-log', 0, 11, 24, 4]
+    ], 'system layout');
+    eq(of(sy, 'battery-monitor')[0].config, { threshold: 40, sortBy: 'level' });
+    eq(of(sy, 'timeout-monitor')[0].config, { sortBy: 'lastUpdate' });
+    eq(of(sy, 'activity-log')[0].config, { maxItems: 15 });
+    eq(of(sy, 'domoticz-log')[0].config, { maxEntries: 50 });
+    var na = gen(Object.assign({}, OX, { isAdmin: false }), { template: 'system' });
+    eq(count(na, 'domoticz-log'), 0); ok(na.skipped.some(function (s) { return s.reason === 'Needs an admin account'; }), 'the log needs an admin');
+    eq(count(gen(FIXTURES.empty, { template: 'system' }), 'kwh-top-consumers'), 0, 'no consumers without plugs');
+    eq(count(gen(Object.assign({}, OX, { devices: OX.devices.filter(function (d) { return d.idx !== '711'; }) }), { template: 'system' }), 'kwh-top-consumers'), 0, 'one plug is not enough');
+    eq(count(gen(OX, { template: 'system' }, registryOf({}, ['system-status'])), 'system-status'), 0);
+    eq(types(gen(OX, { template: 'system', density: 'comfortable' })).filter(function (t) { return t !== 'text-note'; }).length, 6, 'comfortable keeps the widgets');
+    eq(P.WIDGET_SPECS.filter(function (x) { return x.type === 'activity-log'; })[0].build([], { maxItems: 1 }), { maxItems: 5 }, 'activity-log maxItems is at least 5');
+    eq(P.WIDGET_SPECS.filter(function (x) { return x.type === 'activity-log'; })[0].build([], { maxItems: 500 }), { maxItems: 50 });
+
+    /* ── goldens: one hash per template on the outdoor house, comfortable and dense ── */
+    var rec = {};
+    ['temperature', 'weather', 'wallpanel', 'system'].forEach(function (t) {
+        ['comfortable', 'dense'].forEach(function (d) {
+            [['outdoor', OX], ['outdoorES', OES]].forEach(function (p) {
+                var r = gen(p[1], { template: t, density: d });
+                rec[t + '/' + p[0] + '/' + d] = P.fnv1a(JSON.stringify(r));
+            });
+        });
+    });
+    var GOLD_NEW = {
+        'temperature/outdoor/comfortable': 616963839,
+        'temperature/outdoorES/comfortable': 3407417679,
+        'temperature/outdoor/dense': 3951889977,
+        'temperature/outdoorES/dense': 833008712,
+        'weather/outdoor/comfortable': 305357683,
+        'weather/outdoorES/comfortable': 721461852,
+        'weather/outdoor/dense': 3421897618,
+        'weather/outdoorES/dense': 2842566599,
+        'wallpanel/outdoor/comfortable': 382408465,
+        'wallpanel/outdoorES/comfortable': 458657110,
+        'wallpanel/outdoor/dense': 382408465,
+        'wallpanel/outdoorES/dense': 458657110,
+        'system/outdoor/comfortable': 4166715022,
+        'system/outdoorES/comfortable': 4040792234,
+        'system/outdoor/dense': 3272125754,
+        'system/outdoorES/dense': 1053230701
+    };
+    Object.keys(GOLD_NEW).forEach(function (k) { eq(rec[k], GOLD_NEW[k], 'golden ' + k); });
+    eq(Object.keys(rec).sort(), Object.keys(GOLD_NEW).sort());
 })();
 
 console.log('dashboard-wizard tests passed: ' + checks + ' checks');
