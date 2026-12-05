@@ -360,6 +360,9 @@
         feature: { h: 5, hDense: 4 },
         header:  { h: 1 }
     };
+    /* Widgets that need the taller dense hero row. setpoint and gauge never reach the hero today (setpoints are
+       paired into combo-thermostat first, the hero takes clock / outdoor / p1 / combo only); they stay so a
+       future hero item of those types gets the height its limits ask for. */
     var HERO_TALL = /^(combo-thermostat|setpoint|gauge|p1-electricity)$/;
     /* bands are stacked in this order; restrictBands rebuilds a section's bands in it too */
     var BAND_ORDER = ['feature', 'kpi', 'tile', 'compact', 'text', 'pair', 'chart', 'room'];
@@ -368,6 +371,7 @@
     var PAIR_SPLITS = [[8, 16], [16, 8], [12, 12]];
     var PAIR2_SPLIT = [[4, 8, 4, 8]];                               /* two pairs on one row (dense) */
     var FEATURE_SPLITS = { 1: [[24]], 2: [[12, 12]], 3: [[12, 6, 6]], 4: [[10, 6, 4, 4]] };   /* energy-dashboard + companions */
+    var FEATURE_MIN_H = 4;   /* the energy-dashboard is never laid out below this height */
 
     function isDense(o) { return !!(o && o.density === 'dense'); }
     function bandH(band, o) {
@@ -379,6 +383,8 @@
         if (band === 'hero') return 4;
         if (band === 'kpi' || band === 'tile') return dense ? 6 : 4;
         if (band === 'compact') return 6;
+        /* room: in comfortable mode a room is always alone in its row (only dense merges neighbouring room-only
+           sections), so the 2 is never reached there; it only keeps the table total */
         if (band === 'chart' || band === 'room') return dense ? 3 : 2;
         if (band === 'text') return 2;
         return 1;
@@ -588,7 +594,8 @@
         /* the energy-dashboard and its companions share one row */
         function packFeature(items) {
             items.forEach(limit);
-            var hs = [bandH('feature', o), 4, 3].filter(function (h, i, a) { return a.indexOf(h) === i; }), splits = FEATURE_SPLITS[items.length];
+            /* the energy-dashboard never goes below h4 (its floor in a feature row): no h3 fallback */
+            var hs = [bandH('feature', o), FEATURE_MIN_H].filter(function (h, i, a) { return a.indexOf(h) === i; }), splits = FEATURE_SPLITS[items.length];
             for (var i = 0; splits && i < hs.length; i++) {
                 var fit = fitRow(items, hs[i], splits);
                 if (fit) { push('feature', hs[i], items, fit); return; }
@@ -815,7 +822,7 @@
             var items = [];
             bands.forEach(function (b) { b.items.forEach(function (it) { items.push(it); }); });
             items.forEach(function (it) { it.section = key; });
-            if (items.length) secs.push({ key: key, title: title, items: items, bands: bands, headerless: !!headerless && secs.length > 0 });
+            if (items.length) secs.push({ key: key, title: title, items: items, bands: bands, headerless: !!headerless });   /* layoutSections drops the header only when the section before it emitted */
         }
 
         /* Top: the Energy Dashboard widget (it reads ESettings itself), then self-sufficiency, battery, SoC gauge */
@@ -843,15 +850,21 @@
                 return t === 'stat-counter' ? { deviceIdx: soc.idx, label: 'Battery charge', showGraph: false } : { deviceIdx: soc.idx };
             }));
         }
-        /* the dashboard and its companions share one row; when the SoC gauge cannot get its width it becomes a stat-counter in Consumers */
-        var feat = top.filter(Boolean), socMoved = null;
+        /* the dashboard and its companions share one row at h4 or more. A companion that cannot take that height or
+           its split moves to Consumers (the SoC one first, as a stat-counter), so the dashboard never drops below h4 */
+        var feat = top.filter(Boolean), socMoved = null, movedOut = [];
         function featureFits(list) {
             var sp = FEATURE_SPLITS[list.length];
-            return !!sp && sp[0].every(function (w, i) { var L = itemLimits(list[i]); return w >= L.minW && w <= L.maxW; });
+            if (!sp) return false;
+            var hs = [bandH('feature', o), FEATURE_MIN_H];
+            return sp[0].every(function (w, i) { var L = itemLimits(list[i]); return w >= L.minW && w <= L.maxW; }) &&
+                   hs.some(function (h) { return list.every(function (it) { return acceptsH(it, h); }); });
         }
-        if (soc && feat.length > 1 && !featureFits(feat)) {
-            var gaugeItem = feat.filter(function (it) { return it.widget === 'gauge' && it.config.deviceIdx === soc.idx; })[0];
-            if (gaugeItem) { feat = feat.filter(function (it) { return it !== gaugeItem; }); socMoved = statOr('battery', soc, 'Battery charge', false); }
+        while (feat.length > 1 && !featureFits(feat)) {
+            var out = soc ? feat.filter(function (it) { return it.widget !== 'energy-dashboard' && it.config.deviceIdx === soc.idx; })[0] : null;
+            if (out) socMoved = statOr('battery', soc, 'Battery charge', false);
+            else { out = feat[feat.length - 1]; if (out.widget === 'energy-dashboard') break; movedOut.unshift(out); }
+            feat = feat.filter(function (it) { return it !== out; });
         }
         section('energy-top', 'Energy overview', feat.length ? [{ band: 'feature', items: feat }] : []);
 
@@ -888,6 +901,7 @@
         /* Consumers: kpi (battery, EV, heat pump), tile (COP, weather), text */
         var cons = [], batW = live('batWatt');
         if (socMoved) cons.push(socMoved);
+        movedOut.forEach(function (it) { cons.push(it); });
         if (batW) cons.push(statOr('battery', batW, 'Battery power', true));
         res.extras.forEach(function (r) {
             if (r.excluded) return;
@@ -934,17 +948,18 @@
        with their own, in section order). The cap counts headers too (there are no spacers); a pair costs 2 and is
        never split (with one slot left the summary goes on alone). A section holding only a dz-room gets no header
        (the room widget shows its own title); in dense mode neighbouring room-only sections share rows.
-       Returns { widgets, placed, labels, kinds, sections, dropped, warnings }. */
+       Returns { widgets, placed, labels, kinds, bands (widget id to the band of its row), sections, dropped, warnings }. */
     function layoutSections(hero, sections, o, registry) {
         var template = o.template, headerOk = !!(o.headers && hasType('text-note', registry));
-        var budget = o.cap, widgets = [], placed = [], labels = {}, kinds = {}, usedIds = {}, y = 0, ordinal = 0;
+        var budget = o.cap, widgets = [], placed = [], labels = {}, kinds = {}, bandTag = {}, usedIds = {}, y = 0, ordinal = 0, prevEmitted = false;
         var dropped = [], warnings = [], outSecs = [];
-        function emit(it, x, w, h, secKey) {
+        function emit(it, x, w, h, secKey, band) {
             var sec = it.widget === 'dz-room' && it.section ? it.section : secKey;
             var id = makeId([template, sec, it.widget, it.idx, ordinal++], usedIds);
             var cfg = it.config;
             if (it.compact && it.widget === 'dz-device') { cfg = {}; Object.keys(it.config).forEach(function (k) { cfg[k] = it.config[k]; }); cfg.compact = true; }
             widgets.push({ id: id, type: it.widget, x: x, y: y, w: w, h: h, config: cfg });
+            bandTag[id] = band;
             placed.push({ id: id, type: it.widget, idx: it.idx, name: it.name, role: it.role,
                           kind: it.kind, section: sec, compact: !!it.compact });
         }
@@ -961,7 +976,7 @@
             var res = packBands(bands, registry, o), base = y, hs = [];
             res.rows.forEach(function (row) {
                 hs.push(y);
-                row.cells.forEach(function (c) { emit(c.item, c.x, c.w, row.h, secKey); });
+                row.cells.forEach(function (c) { emit(c.item, c.x, c.w, row.h, secKey, row.band); });
                 y += row.h;
             });
             res.warnings.forEach(function (w) { warnings.push({ y: hs[w.row], band: w.band, gap: w.gap || 0, section: secKey, degraded: !!w.degraded }); });
@@ -984,12 +999,15 @@
                     else dropped.push({ item: rs.items[0], section: rs.key });
                 });
                 if (rooms.length) emitBands([{ band: 'room', items: rooms }], run[0].key);
+                prevEmitted = rooms.length > 0;
                 continue;
             }
             var bands = s.bands ? s.bands : assignBands(s.items, template, o, false);
-            var showHeader = headerOk && !s.headerless, fixed = showHeader ? 1 : 0;
+            /* a headerless section follows the one before it only when that one emitted (else it keeps its header) */
+            var showHeader = headerOk && !(s.headerless && prevEmitted), fixed = showHeader ? 1 : 0;
             if (budget < fixed + 1) {
                 s.items.forEach(function (it) { dropped.push({ item: it, section: s.key }); });
+                prevEmitted = false;
                 continue;
             }
             budget -= fixed;
@@ -1008,8 +1026,9 @@
             if (showHeader) note(s.key, s.title);
             emitBands(restrictBands(bands, keep), s.key);
             outSecs.push({ key: s.key, title: s.title, count: keep.length });
+            prevEmitted = keep.length > 0;
         }
-        return { widgets: widgets, placed: placed, labels: labels, kinds: kinds, sections: outSecs, dropped: dropped, warnings: warnings };
+        return { widgets: widgets, placed: placed, labels: labels, kinds: kinds, bands: bandTag, sections: outSecs, dropped: dropped, warnings: warnings };
     }
 
     function generate(data, opts) {
@@ -1165,7 +1184,7 @@
         return {
             layout: { version: 2, columns: COLS, rowHeight: ROW_HEIGHT, margin: 8, animate: true, widgets: widgets },
             placed: placed, skipped: skipped, inRoomWidget: inRoom, labels: labels,
-            sections: lay.sections, warnings: lay.warnings, kinds: lay.kinds
+            sections: lay.sections, warnings: lay.warnings, kinds: lay.kinds, bands: lay.bands
         };
     }
 
