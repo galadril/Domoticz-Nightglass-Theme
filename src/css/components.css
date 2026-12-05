@@ -428,6 +428,22 @@
     align-items: stretch;
 }
 
+/* Row gap (#301): stretching the card to the whole cell made adjacent rows
+   touch while the columns keep the 4px + 4px of side padding (Domoticz
+   .dd-dz-inner padding: 0 4px). Give the inner wrapper the same inset top and
+   bottom (--dz-sp-1 = 4px) so the vertical gap equals the horizontal one. The
+   card (and the compact tile, whose surface is on the card) fills the padding
+   box, so every tile keeps the same height for the same grid h. Same for
+   normal and compact. The 4px is also the room the state ring needs inside
+   the clip (see animations.css, DD flash). Not verified in a browser. */
+.dd-widget--dz-device .dd-dz-device .dd-dz-inner,
+.dd-dz-compact .dd-dz-inner {
+    padding-top: var(--dz-sp-1);
+    padding-bottom: var(--dz-sp-1);
+    padding-left: var(--dz-sp-1);
+    padding-right: var(--dz-sp-1);
+}
+
 .dd-widget--dz-device .dd-dz-device .dd-dz-inner > div[class*="span"] {
     height: 100%;
     min-height: 0;
