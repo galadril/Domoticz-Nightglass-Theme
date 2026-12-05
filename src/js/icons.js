@@ -352,7 +352,8 @@
         return (rot === undefined) ? null : rot;
     }
 
-    /* Rotation for an icon.  device.Direction is the true bearing in
+    /* PNG path: the glyph is fa-arrow-up, rotated by the raw bearing (kept as is).
+       Rotation for an icon.  device.Direction is the true bearing in
        degrees and carries no language at all, so prefer it and fall back
        to the letters only for feeds that publish nothing else.        */
     function windRotationForIcon(el, dirStr) {
@@ -2211,6 +2212,24 @@
        arrow.  Utility-page wind widgets are unaffected: they render with
        use-glyph="false", i.e. still as a WindNNE.png <img>, which the
        existing replacement path handles unchanged. */
+    /* Transform for the fa-wind glyph.  Bearing is where the wind comes
+       FROM; the glyph must show air flowing toward bearing + 180.  fa-wind's
+       streamlines flow toward east (90 deg) at rest, and scaleX(-1) flips
+       them toward west (270 deg).  Plain: rotate(b + 90).  For a bearing
+       strictly between 0 and 180 (a westward flow) that would turn the glyph
+       upside down, so mirror instead: rotate(b - 90) scaleX(-1) (CSS applies
+       the scale first, then the rotation).  Returns null for a non-number.
+       The PNG path uses fa-arrow-up, which points along the raw bearing;
+       that convention is deliberately left unchanged. */
+    function windGlyphTransform(bearing) {
+        var b = (typeof bearing === 'number') ? bearing : parseFloat(bearing);
+        if (!isFinite(b)) return null;
+        b = ((b % 360) + 360) % 360;
+        if (b > 0 && b < 180) return 'rotate(' + (b - 90) + 'deg) scaleX(-1)';
+        return 'rotate(' + ((b + 90) % 360) + 'deg)';
+    }
+    window._dzWindPure = { windGlyphTransform: windGlyphTransform };
+
     function nativeWindRotation(device) {
         if (!device) return null;
         var deg = parseFloat(device.Direction);
@@ -2227,7 +2246,8 @@
         if (rot === null) return;
 
         if (!glyph.classList.contains('dz-wind')) glyph.classList.add('dz-wind');
-        var tf = 'rotate(' + rot + 'deg)';
+        var tf = windGlyphTransform(rot);
+        if (tf === null) return;
         if (glyph.style.transform !== tf) glyph.style.transform = tf;
     }
 
