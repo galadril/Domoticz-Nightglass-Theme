@@ -425,6 +425,8 @@ The `touchSize` setting (Settings > Touch Target Size, class `html.ng-touch-comp
 
 **Settings panel** (`#ng-settings-panel`) slides in from the right on the Domoticz Settings page. Sections use `rounded.xl` containers with `surface-container-high` backgrounds. Controls (color pickers, toggles, selects) are right-aligned; labels and descriptions are left-aligned; a `outline-variant` border separates each row.
 
+**Dashboard wizard** (`.dzw-*`, `dashboard-wizard.css`) is a centred modal built from the same flat surfaces as the other dialogs: opaque `--dz-surface` panel, 1px `--dz-border`, scrim from `--dz-scrim-rgb`, step rail with a text label plus number (never colour alone), accent only on the primary button and the selected goal. The preview is a 24-column mini grid that mirrors the generated layout; mini tiles use scale tokens only. Its controls are in the touch block at the end of `doctor.css`.
+
 ## Do's and Don'ts
 
 ### Do

@@ -585,6 +585,7 @@
         fontSize:           '100',
 
         statusBar:          true,
+        dashboardWizard:    true,
         connectionBanner:   true,
         touchSize:          'comfortable',
         liveToasts:         true,
@@ -1267,6 +1268,7 @@
         applySettings();
         if (key.indexOf('statusBarLights') === 0 && window.ngStatusBarRefresh) window.ngStatusBarRefresh();
         if (key === 'attentionCenter' && window.ngAttentionApply) window.ngAttentionApply();
+        if (key === 'dashboardWizard' && window.ngDashWizard) window.ngDashWizard.refresh();
     }
 
     /* Set a value and push the blob to the server right away, instead of the
@@ -2032,6 +2034,11 @@
             '<i class="fa-solid fa-rotate-left"></i> Reset</button>' +
             '</div></div>' +
 
+            '</div>' +
+
+            '<div class="ng-settings-section">' +
+            '<div class="ng-section-header"><i class="fa-solid fa-table-columns"></i> Dynamic Dashboard</div>' +
+            toggle('dashboardWizard', 'Dashboard Wizard', 'Wand button on the Dynamic Dashboard toolbar that builds a new dashboard from your devices (never changes an existing one)') +
             '</div>' +
 
             '<div class="ng-settings-section">' +
