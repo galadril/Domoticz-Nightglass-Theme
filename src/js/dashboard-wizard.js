@@ -611,14 +611,22 @@
         room:    { h: 8, hDense: 4 },
         feature: { h: 5, hDense: 4 },
         list:    { h: 5, hDense: 4 },   /* lists and logs (quick-stat, monitors, calendar, ...); a quick-stat sets its own height (item.rowH) */
-        header:  { h: 1 }
+        header:  { h: 1 },
+        /* fill bands (see packFill): the widths come from each item's preferred width and grow to the full row, no SPLITS */
+        now:     { h: 3 },              /* weather: the weather, sun, moon and forecast widgets in one row */
+        health:  { h: 4 },              /* system: system-status is at most 4 high, so the whole row is h4 in both densities */
+        cams:    { h: 4 },              /* wall panel cameras */
+        flow:    { h: 4, hDense: 3 }    /* weather charts, with the few sensor tiles that fit among them */
     };
+    var FILL_BAND = /^(now|health|cams|flow)$/;
+    /* preferred widths (of 24) of the widgets in a fill band; any other chart is 8, anything else 4 */
+    var PREF_W = { 'weather': 6, 'sun-info': 4, 'moon-phase': 4, 'weather-forecast': 10, 'camera-feed': 8 };
     /* Widgets that need the taller dense hero row. setpoint and gauge never reach the hero today (setpoints are
        paired into combo-thermostat first, the hero takes clock / outdoor / p1 / combo only); they stay so a
        future hero item of those types gets the height its limits ask for. */
     var HERO_TALL = /^(combo-thermostat|setpoint|gauge|p1-electricity)$/;
     /* bands are stacked in this order; restrictBands rebuilds a section's bands in it too */
-    var BAND_ORDER = ['feature', 'kpi', 'tile', 'compact', 'list', 'text', 'pair', 'chart', 'room'];   /* list before text: a text sensor fills the gap beside a narrow list */
+    var BAND_ORDER = ['now', 'health', 'cams', 'flow', 'feature', 'kpi', 'tile', 'compact', 'list', 'text', 'pair', 'chart', 'room'];   /* list before text: a text sensor fills the gap beside a narrow list */
     var SPLITS = { 1: [[24]], 2: [[12, 12], [8, 16], [16, 8]], 3: [[8, 8, 8]], 4: [[6, 6, 6, 6]], 5: [[5, 5, 5, 5, 4]], 6: [[4, 4, 4, 4, 4, 4]] };
     var ROW_SIZES = [6, 5, 4, 3, 2, 1];
     var PAIR_SPLITS = [[8, 16], [16, 8], [12, 12]];
@@ -658,6 +666,10 @@
         if (band === 'hero') return 4;
         if (band === 'kpi' || band === 'tile') return dense ? 6 : 4;
         if (band === 'compact') return 6;
+        if (band === 'now') return 6;
+        if (band === 'health') return 4;
+        if (band === 'cams' || band === 'flow') return 3;
+        if (band === 'list' && o && o.template === 'system') return 3;   /* activity, top consumers and the log share one row */
         /* room: in comfortable mode a room is always alone in its row (only dense merges neighbouring room-only
            sections), so the 2 is never reached there; it only keeps the table total */
         if (band === 'chart' && o && o.template === 'wallpanel') return 3;   /* up to three cameras side by side */
@@ -808,6 +820,27 @@
         return s.hFallback;
     }
 
+    function prefW(it) {
+        return PREF_W[it.widget] || (/^(energy-chart|temperature-graph|rain-chart|wind-chart|custom-chart)$/.test(it.widget) ? 8 : 4);
+    }
+    /* Widths for a fill row: every item starts at its preferred width (clamped to its limits), then the row grows one
+       column at a time, round robin from the first item, up to each maxW, or shrinks from the last item, down to each
+       minW, until it is cols wide. A gap is left only when every item is at its maxW. null when even the minimum is wider. */
+    function growFit(items, cols) {
+        var w = [], sum = 0, i, moved;
+        function hi(k) { return Math.min(itemLimits(items[k]).maxW, cols); }
+        for (i = 0; i < items.length; i++) { w.push(clamp(prefW(items[i]), itemLimits(items[i]).minW, hi(i))); sum += w[i]; }
+        for (moved = true; sum < cols && moved;) {
+            moved = false;
+            for (i = 0; i < items.length && sum < cols; i++) if (w[i] < hi(i)) { w[i]++; sum++; moved = true; }
+        }
+        for (moved = true; sum > cols && moved;) {
+            moved = false;
+            for (i = items.length - 1; i >= 0 && sum > cols; i--) if (w[i] > itemLimits(items[i]).minW) { w[i]--; sum--; moved = true; }
+        }
+        return sum > cols || !items.length ? null : { widths: w, gap: cols - sum };
+    }
+
     /* bands: [{ band, items }] in the order to stack. Returns { rows: [{ band, h, cells: [{ item, x, w }] }], warnings }.
        Every row has one height, widths sum to 24 or the gap is at the row end (and in warnings). */
     function packBands(bands, registry, o, side) {
@@ -923,6 +956,39 @@
             }
             return false;
         }
+        /* A fill band: rows of rowCounts(n, perRow) items at the band height, each grown to the full width by growFit. A
+           row whose items cannot reach the full width (a lone camera is at most 12 wide) takes items from the band after
+           it (`next`: the tiles that follow), tiles first, until it can (and then the one item that would be left alone, if
+           it is too narrow for a row of its own). */
+        function packFill(band, items, next) {
+            var n = items.length, h = bandH(band, o), at = 0;
+            if (!n) return;
+            items.forEach(limit);
+            function capacity(list) { return list.reduce(function (a, it) { return a + Math.min(itemLimits(it).maxW, cols); }, 0); }
+            function pullIndex() {
+                var k = -1, j;
+                for (j = 0; j < next.items.length && k < 0; j++) { limit(next.items[j]); if (next.items[j].widget === 'dz-device' && acceptsH(next.items[j], h)) k = j; }
+                for (j = 0; j < next.items.length && k < 0; j++) if (acceptsH(next.items[j], h)) k = j;
+                return k;
+            }
+            (n === 1 ? [1] : rowCounts(n, bandPerRow(band, o))).forEach(function (c) {
+                var row = items.slice(at, at + c);
+                at += c;
+                var pulled = 0;
+                while (next && capacity(row) < cols) {
+                    var k = pullIndex();
+                    if (k < 0) break;
+                    row.push(next.items.splice(k, 1)[0]);
+                    pulled++;
+                }
+                /* never leave a lone item that is too narrow for a row of its own behind */
+                if (pulled && next.items.length === 1 && capacity(next.items) < cols && acceptsH(next.items[0], h) && row.length < 5) row.push(next.items.pop());
+                var fit = row.every(function (it) { return acceptsH(it, h); }) ? growFit(row, cols) : null;
+                if (fit) push(band, h, row, fit);
+                else row.forEach(function (it) { single(band, it, h); });
+            });
+        }
+        bands = bands.slice();
         var i = 0;
         while (i < bands.length) {
             var b = bands[i];
@@ -935,7 +1001,10 @@
             }
             i++;
             if (b.band === 'feature') packFeature(b.items);
-            else if (b.band === 'text') {
+            else if (FILL_BAND.test(b.band)) {
+                var nx = /^(now|cams)$/.test(b.band) && bands[i] && /^(flow|tile|compact)$/.test(bands[i].band) ? (bands[i] = { band: bands[i].band, items: bands[i].items.slice() }) : null;
+                packFill(b.band, b.items, nx);
+            } else if (b.band === 'text') {
                 var rest = [];
                 b.items.forEach(function (it) { limit(it); if (!fillGap(it)) rest.push(it); });
                 plain('text', rest);
@@ -985,37 +1054,45 @@
     /* the overview hero's outdoor test (wider than RE_OUTSIDE, which the energy roles use; do not merge them) */
     var RE_OUT = /buiten|outdoor|outside|garden|tuin|exterieur|aussen|außen|dehors/i;
     var RE_WEATHER_HW = /OpenWeatherMap|Buienradar|Weather Underground|Dark ?Sky|AccuWeather|Visual Crossing|Open-?Meteo|Meteo|Tempest/i;
+    /* Outdoor words of outdoorOf: a word that starts with one (Buitenlamp, Tuinlamp), not one inside another word, and not
+       followed by a room word (Tuinkamer, Garden room, Buitenkamer are rooms of the house). */
+    var RE_OUTDOOR = /\b(?:buiten|outdoor|outside|garden|tuin|exterior|exterieur|aussen|au\u00dfen|dehors|terrace|terras|balcony|balkon|patio|veranda)(?![\s-]*(?:room|kamer|zimmer|raum|chambre|salle)\b)/i;
     function isStationType(d) { return d.Type === 'Wind' || d.Type === 'Rain' || d.Type === 'UV'; }
-    function hasHardwareId(d) { return d.HardwareID != null && d.HardwareID !== ''; }
     /* The devices that measure outdoors: { idx: reason }. items: prepared items ({ kind, idx, name, plans, dev }),
        planById: plan idx to { name }, esettings: the Energy Dashboard settings or null. Any one of these is enough:
-       the Energy Dashboard's outside sensor; an outdoor word in the device or plan name; a Wind, Rain or UV type, a
-       Visibility or Solar Radiation sub type; weather service hardware; the same hardware as a Wind, Rain or UV
-       device. A Temp + Humidity + Baro sensor or a lux sensor alone is not outdoor (a weather station is indoors too). */
+       the Energy Dashboard's outside sensor; an outdoor word in the device name; a plan with an outdoor name (a device in
+       several plans counts only when every plan it is in is outdoor: one indoor plan makes it indoor); a Wind, Rain or UV
+       type, a Visibility or Solar Radiation sub type; weather service hardware (RE_WEATHER_HW). There is deliberately no
+       "same hardware as a weather station" rule: RFXtrx and Netatmo put indoor sensors on the hardware of an outdoor one.
+       A Temp + Humidity + Baro sensor or a lux sensor alone is not outdoor (a weather station is indoors too). */
     function outdoorOf(items, planById, esettings) {
-        var devs = (Array.isArray(items) ? items : []).filter(function (it) { return it && it.kind === 'device' && it.dev; }), out = {}, station = {};
+        var devs = (Array.isArray(items) ? items : []).filter(function (it) { return it && it.kind === 'device' && it.dev; }), out = {};
         var res = resolveEnergyRoles(devs.map(function (it) { return it.dev; }), esettings, []);
         var es = res.by.outside && res.by.outside.source === 'settings' ? res.by.outside : null;
-        devs.forEach(function (it) { if (isStationType(it.dev) && hasHardwareId(it.dev)) station[String(it.dev.HardwareID)] = 1; });
+        function outdoorPlans(plans) {
+            var known = (plans || []).filter(function (p) { return planById && planById[p]; });
+            return known.length > 0 && known.every(function (p) { return RE_OUTDOOR.test(planById[p].name); });
+        }
         devs.forEach(function (it) {
             var d = it.dev, why = '';
             if (es && es.idx === String(it.idx)) why = 'Energy Dashboard outside sensor';
-            else if (RE_OUT.test(it.name) || (it.plans || []).some(function (p) { return planById && planById[p] && RE_OUT.test(planById[p].name); })) why = 'Outdoor name';
+            else if (RE_OUTDOOR.test(it.name) || outdoorPlans(it.plans)) why = 'Outdoor name';
             else if (isStationType(d) || /^(Visibility|Solar Radiation)$/.test(String(d.SubType || ''))) why = 'Weather type';
             else if (RE_WEATHER_HW.test(String(d.HardwareType || ''))) why = 'Weather service hardware';
-            else if (hasHardwareId(d) && station[String(d.HardwareID)]) why = 'Same hardware as a weather station';
             if (why) out[String(it.idx)] = why;
         });
         return out;
     }
     /* getforecastconfig reply to "a location is set", the test weather-forecast makes itself (a missing value, NaN
-       and 1,1 mean not configured). Only a yes or no is kept, never the coordinates. */
+       and 1,1 mean not configured). Only a yes or no is kept, never the coordinates. null: the setting could not be read
+       (an unusable or ERR reply, or a failed request), which is not the same as "not set". */
     function forecastLocationFrom(reply) {
-        if (!reply || typeof reply !== 'object' || reply.status === 'ERR') return false;
+        if (!reply || typeof reply !== 'object' || reply.status === 'ERR') return null;
         var lat = reply.Latitude, lon = reply.Longitude, a = parseFloat(lat), b = parseFloat(lon);
         return !(!lat || !lon || isNaN(a) || isNaN(b) || (a === 1 && b === 1));
     }
-    /* window.my_config (the page's config): rights 2 is an admin; cameras and the Domoticz log need one */
+    /* window.my_config (the page's config): rights 2 is an admin; the Domoticz log widget needs one (the cameras only need the
+       camera list to be readable, which getcameras reports) */
     function isAdmin(cfg) { return !!(cfg && typeof cfg === 'object' && +cfg.userrights === 2); }
     /* getcameras entries that can be shown: not disabled, in name order */
     function camerasUsable(list) {
@@ -1482,9 +1559,12 @@
         return K.mk('weather', 'weather', { idx: pk.temp.idx }, nowSpec('weather').build([pk.temp.idx, pk.wind && pk.wind.idx, pk.baro && pk.baro.idx], {}));
     }
 
-    /* Weather template: Now (weather, sun, moon), the forecast, the other outdoor sensors, outdoor charts over the
-       period. ctx: { outdoor, location }. A forecast and the sun need a location (the forecast is fetched from
-       Open-Meteo by the viewer's browser). */
+    /* Weather template: one section. The weather, sun, moon and forecast widgets share the first row (a row that cannot
+       reach the full width, with no location, takes the next widgets); the outdoor charts follow, with up to three other
+       outdoor sensors as tiles among them (fill bands, see packFill); more sensors are tile rows after the charts.
+       ctx: { outdoor, location }. A forecast and the sun need a location (the forecast is fetched from Open-Meteo by
+       the viewer's browser). */
+    var WEATHER_FLOW_TILES = 3;
     function buildWeather(pool, o, registry, esettings, ctx) {
         var K = baseKit(pool, o, registry), has = K.has, mk = K.mk, period = o.period, section = K.section;
         var devItems = K.devItems.slice().sort(cmpItems), pk = weatherPick(devItems, ctx.outdoor, esettings);
@@ -1492,11 +1572,8 @@
         var now = [weatherNow(K, pk)];
         if (ctx.location && has('sun-info')) now.push(mk('sun-info', 'sun', null, nowSpec('sun-info').build([], {}), { name: 'Sun' }));
         if (has('moon-phase')) now.push(mk('moon-phase', 'moon', null, nowSpec('moon-phase').build([], {}), { name: 'Moon' }));
+        if (ctx.location && has('weather-forecast')) now.push(mk('weather-forecast', 'forecast', null, nowSpec('weather-forecast').build([], { days: 7 }), { name: 'Forecast' }));
         now = now.filter(Boolean);
-        section('weather-now', 'Now', now.length ? [{ band: 'tile', items: now }] : []);
-        if (ctx.location && has('weather-forecast')) {
-            section('weather-forecast', 'Forecast', [{ band: 'chart', items: [mk('weather-forecast', 'forecast', null, nowSpec('weather-forecast').build([], { days: 7 }), { name: 'Forecast' })] }]);
-        }
         /* the other outdoor sensors as tiles: temperature, humidity, UV, lux, visibility (wind and rain have their charts) */
         var others = devItems.filter(function (it) {
             return ctx.outdoor[it.idx] && it !== pk.temp && (it.role === 'temp' || it.role === 'weather') && !DD_FILTER.wind(it.dev) && !DD_FILTER.rain(it.dev);
@@ -1505,7 +1582,6 @@
             t.compact = o.compact !== false;
             return t;
         });
-        section('weather-sensors', 'Sensors', assignBands(others, 'weather', o, true));
         var charts = [];
         if (pk.temp) charts.push(dev(pk.temp, 'temperature-graph', DD_FILTER.temp, { deviceIdx: pk.temp.idx, chartType: PERIOD_MAP.temp[period], title: 'Outdoor temperature' }));
         if (pk.outTemps.length >= 2 && has('custom-chart')) charts.push(tempOverlay(K, pk.outTemps, 'Outdoor temperatures', period));
@@ -1514,7 +1590,11 @@
         charts.push(dev(pk.wind, 'wind-chart', DD_FILTER.wind, pk.wind && { deviceIdx: pk.wind.idx, chartType: PERIOD_MAP.wind[period], title: 'Wind' }));
         charts.push(dev(pk.baro, 'baro', DD_FILTER.baro, pk.baro && { deviceIdx: pk.baro.idx, showGraph: true }));
         charts = charts.filter(Boolean);
-        section('weather-charts', 'Charts', charts.length ? [{ band: 'chart', items: charts }] : []);
+        var few = others.length <= WEATHER_FLOW_TILES, flow = charts.concat(few ? others : []), bands = [];
+        if (now.length) bands.push({ band: 'now', items: now });
+        if (flow.length) bands.push({ band: 'flow', items: flow });
+        if (!few) assignBands(others, 'weather', o, true).forEach(function (b) { bands.push(b); });
+        section('weather', 'Weather', bands);
         return K.secs;
     }
 
@@ -1539,7 +1619,6 @@
                 else skipped.push({ idx: String(c.idx), name: headerText(c.Name, 'Camera ' + c.idx), reason: 'Over the camera limit (' + WALL_CAMERAS + ')' });
             });
         }
-        section('wall-cameras', 'Cameras', cams.length ? [{ band: 'chart', items: cams }] : []);
         var scenes = pool.filter(function (it) { return it.kind === 'scene' && it.role === 'scene'; }).sort(cmpItems), act = null, secs = K.secs;
         var at = secs.length;
         if (has('quick-actions') && scenes.length >= ACTIONS_MIN) {
@@ -1547,8 +1626,10 @@
             act = actionsItem(cfg, 'wall-actions');
             secs.push({ key: 'wall-actions', title: 'Scenes', items: [act], bands: [], side: act, headerless: true });
         }
+        /* the cameras and the favourites are one section: a camera row that cannot reach the full width (one camera is at most
+           12 wide) takes favourite tiles, and the scenes block (a section of its own, before it) joins a favourites row */
         var favs = pool.filter(function (it) { return it.kind === 'device' && it.fav; });
-        section('wall-favourites', 'Favourites', assignBands(favs, 'wallpanel', o, false));
+        section('wall-main', 'Cameras', (cams.length ? [{ band: 'cams', items: cams }] : []).concat(assignBands(favs, 'wallpanel', o, false)));
         if (ctx.rooms && has('dz-room')) {
             var cnt = {};
             pool.forEach(function (it) { if (it.room && it.room !== 'unassigned') cnt[it.room] = (cnt[it.room] || 0) + 1; });
@@ -1563,23 +1644,24 @@
         return { hero: hero, secs: secs, alt: alt, scenes: act ? scenes : [], actionsAt: at };
     }
 
-    /* System template: Health (status, low batteries, devices that stopped reporting), Activity, the Domoticz log
-       (admin accounts only; the log widget needs the rights, for whoever views the dashboard too). */
+    /* System template: one section, two rows. Health: status, low batteries and timeouts (all h4: system-status is at most
+       4 high, in both densities). Below: Activity, the top consumers and the Domoticz log (admin accounts only; the log
+       widget needs the rights, for whoever views the dashboard too) side by side. A lone Activity (an activity-log is at
+       most 16 wide) goes into the Health row, so no row has a gap. */
     function buildSystem(pool, o, registry, skipped, ctx) {
         var K = baseKit(pool, o, registry), has = K.has, mk = K.mk, section = K.section;
         function syn(type, role, name, o2) { return has(type) ? mk(type, role, null, nowSpec(type).build([], o2 || {}), { name: name }) : null; }
-        /* the taller list band: the lists are cramped at the tile height */
-        section('system-health', 'Health', [{ band: 'list', items: [syn('system-status', 'monitor', 'System'),
-            syn('battery-monitor', 'monitor', 'Batteries', { threshold: 40, sortBy: 'level' }),
-            syn('timeout-monitor', 'monitor', 'Timeouts', { sortBy: 'lastUpdate' })].filter(Boolean) }]);
+        var health = [syn('system-status', 'monitor', 'System'), syn('battery-monitor', 'monitor', 'Batteries', { threshold: 40, sortBy: 'level' }),
+                      syn('timeout-monitor', 'monitor', 'Timeouts', { sortBy: 'lastUpdate' })].filter(Boolean);
         var act = [syn('activity-log', 'log', 'Activity', { maxItems: 15 })];
         if (has('kwh-top-consumers') && K.devItems.filter(function (it) { return topConsumerOk(it.dev); }).length >= 2) act.push(syn('kwh-top-consumers', 'consumers', 'Top consumers'));
-        act = act.filter(Boolean);
-        section('system-activity', 'Activity', act.length ? [{ band: 'list', items: act }] : []);
         if (has('domoticz-log')) {
-            if (ctx.isAdmin) section('system-log', 'Log', [{ band: 'list', items: [syn('domoticz-log', 'log', 'Domoticz log', { maxEntries: 50 })] }]);
+            if (ctx.isAdmin) act.push(syn('domoticz-log', 'log', 'Domoticz log', { maxEntries: 50 }));
             else skipped.push({ idx: '', name: 'Domoticz log', reason: 'Needs an admin account' });
         }
+        act = act.filter(Boolean);
+        if (act.length === 1 && act[0].widget === 'activity-log' && health.length) health.push(act.pop());
+        section('system', 'System', [{ band: 'health', items: health }, { band: 'list', items: act }].filter(function (b) { return b.items.length; }));
         return K.secs;
     }
 
@@ -2712,32 +2794,45 @@
         wallpanel: 'No favourites, scenes, cameras or weather to show',
         system: 'This Domoticz has no system status widget'
     };
+    var GOAL_OFF_UNREAD = 'Could not read the location setting';   /* weather: forecastLocation null (the read failed) and no weather device */
+    /* What goalAvailable needs from the data, worked out once per data set: prepare() and outdoorOf() are not cheap and the
+       goal cards ask on every render. The key is the identity of every input (S.data's arrays do not change between loads). */
+    var AVAIL_KEYS = ['devices', 'scenes', 'plans', 'cameras', 'registry', 'energySettings', 'forecastLocation'], availMemo = null, availComputes = 0;
+    function availFacts(data) {
+        if (availMemo && AVAIL_KEYS.every(function (k) { return availMemo.key[k] === data[k]; })) return availMemo.facts;
+        availComputes++;
+        var prep = prepare(data, { compact: true }), out = outdoorOf(prep.items, prep.planById, data.energySettings), key = {};
+        AVAIL_KEYS.forEach(function (k) { key[k] = data[k]; });
+        var facts = {
+            temp: prep.items.some(function (it) { return it.kind === 'device' && it.role === 'temp' && out[it.idx]; }),
+            wx: prep.items.some(function (it) { return it.kind === 'device' && (it.role === 'weather' || it.role === 'baro'); }),
+            favs: prep.items.some(function (it) { return it.kind === 'device' && it.fav; }),
+            scenes: prep.items.filter(function (it) { return it.kind === 'scene'; }).length >= ACTIONS_MIN,
+            cameras: camerasUsable(data.cameras).length > 0
+        };
+        availMemo = { key: key, facts: facts };
+        return facts;
+    }
     function goalAvailable(goal, data) {
         goal = templateId(goal);
         if (!GOAL_OFF[goal]) return null;
         data = data || {};
-        var registry = data.registry;
-        if (goal === 'system') return hasType('system-status', registry) ? null : GOAL_OFF.system;
-        var prep = prepare(data, { compact: true });
-        var out = outdoorOf(prep.items, prep.planById, data.energySettings);
-        var temp = prep.items.some(function (it) { return it.kind === 'device' && it.role === 'temp' && out[it.idx]; });
-        var wx = prep.items.some(function (it) { return it.kind === 'device' && (it.role === 'weather' || it.role === 'baro'); });
-        var loc = data.forecastLocation === true;
-        if (goal === 'weather') return (temp || wx || loc) ? null : GOAL_OFF.weather;
-        var favs = prep.items.some(function (it) { return it.kind === 'device' && it.fav; });
-        var scenes = prep.items.filter(function (it) { return it.kind === 'scene'; }).length >= ACTIONS_MIN;
-        return (favs || scenes || camerasUsable(data.cameras).length || temp || wx || loc) ? null : GOAL_OFF.wallpanel;
+        if (goal === 'system') return hasType('system-status', data.registry) ? null : GOAL_OFF.system;
+        var f = availFacts(data), loc = data.forecastLocation === true;
+        if (goal === 'weather') return (f.temp || f.wx || loc) ? null : (data.forecastLocation === null ? GOAL_OFF_UNREAD : GOAL_OFF.weather);
+        return (f.favs || f.scenes || f.cameras || f.temp || f.wx || loc) ? null : GOAL_OFF.wallpanel;
     }
-    /* the goal cards (pure; esc escapes text): an unavailable goal is a disabled card with its reason, data-off="1" so the
-       wizard's enable pass leaves it alone */
+    /* the goal cards (pure; esc escapes text): an unavailable goal is aria-disabled (not disabled: the card stays focusable and
+       the reason is read with it) with its reason in a span the card is described by, and data-off="1" so the wizard's enable
+       pass and the click handler leave it alone */
     function goalCardsMarkup(current, data, esc) {
         return GOALS.map(function (g) {
             var on = g.id === current, off = goalAvailable(g.id, data);
             return '<button type="button" aria-pressed="' + on + '" class="dzw-goal' + (on ? ' dzw-goal--on' : '') + '"' +
-                   (off ? ' disabled data-off="1"' : '') +
+                   (off ? ' aria-disabled="true" aria-describedby="dzw-goal-off-' + esc(g.id) + '" data-off="1"' : '') +
                    ' data-act="goal" data-v="' + esc(g.id) + '" data-k="goal-' + esc(g.id) + '"><i class="fa-solid ' + esc(g.icon) + '" aria-hidden="true"></i>' +
                    '<span class="dzw-goal-name">' + esc(g.label) + '</span><span class="dzw-goal-desc">' + esc(g.desc) + '</span>' +
-                   (off ? '<span class="dzw-goal-off">' + esc(off) + '</span>' : '') + '</button>';
+                   (off ? '<span class="dzw-goal-off" id="dzw-goal-off-' + esc(g.id) + '">' + esc(off) + '</span>' : '') + '</button>';
         }).join('');
     }
     /* ── save step markup (pure; esc escapes text for HTML) ────────── */
@@ -2804,7 +2899,7 @@
         PERIOD_MAP: PERIOD_MAP, PERIODS: PERIODS, DEFAULT_PERIOD: DEFAULT_PERIOD, TEMPLATES: TEMPLATES, energyKit: energyKit, buildInsights: buildInsights,
         PERIOD_NOTE: PERIOD_NOTE, emptyText: emptyText, periodChips: periodChips, periodChipsFor: periodChipsFor, roomsRequired: roomsRequired,
         WIDGET_SPECS: WIDGET_SPECS, TYPE_LABEL: TYPE_LABEL, summaryOptionApplies: summaryOptionApplies,
-        outdoorOf: outdoorOf, forecastLocationFrom: forecastLocationFrom, isAdmin: isAdmin, camerasUsable: camerasUsable, goalAvailable: goalAvailable,
+        outdoorOf: outdoorOf, forecastLocationFrom: forecastLocationFrom, isAdmin: isAdmin, camerasUsable: camerasUsable, goalAvailable: goalAvailable, availComputes: function () { return availComputes; },
         goalCardsMarkup: goalCardsMarkup, TEMPLATE_DEF: TEMPLATE_DEF, resultEmpty: resultEmpty, defOf: defOf
     };
     window._ngDashWizardPure = P;
@@ -2979,7 +3074,7 @@
     }
     function summaryOpts() { return { favoritesOnly: S.favoritesOnly }; }
     function genData() {
-        return { devices: S.data.devices, scenes: S.data.scenes, plans: S.data.plans, cameras: S.data.cameras, forecastLocation: S.data.forecastLocation === true,
+        return { devices: S.data.devices, scenes: S.data.scenes, plans: S.data.plans, cameras: S.data.cameras, forecastLocation: S.data.forecastLocation,
                  isAdmin: S.data.isAdmin === true, registry: S.registry, energySettings: S.energySettings };
     }
     function refreshSummary() {
@@ -2997,19 +3092,23 @@
             /* cameras for the camera widget; read-only, and a failed read is just no cameras */
             getResult('type=command&param=getcameras').then(camerasFrom, function () { return []; }),
             /* is a location set (for the sun and the forecast)? Only a yes or no is kept, never the coordinates */
-            getJson('type=command&param=getforecastconfig').then(forecastLocationFrom, function () { return false; }),
+            getJson('type=command&param=getforecastconfig').then(forecastLocationFrom, function () { return null; }),
             /* Setup > Settings > Energy Dashboard; read-only. A failed read is told apart from empty settings */
             getJson('type=command&param=getenergydashboarddevices').then(function (d) {
                 return P.energyLoadState(d, false);
             }, function () { return P.energyLoadState(null, true); })
         ]).then(function (r) {
             if (!S) return;
-            S.data = { devices: r[0], scenes: r[1], plans: r[2], cameras: r[3], forecastLocation: r[4] === true, isAdmin: isAdmin(window.my_config) };
+            S.data = { devices: r[0], scenes: r[1], plans: r[2], cameras: r[3], forecastLocation: r[4], isAdmin: isAdmin(window.my_config) };
             S.energySettings = r[5].settings;
             S.energyState = r[5].state;
             S.registry = getService('widgetRegistry');
             /* a goal this Domoticz cannot fill is not offered */
-            if (P.goalAvailable(S.goal, genData())) S.goal = 'overview';
+            var off = P.goalAvailable(S.goal, genData());
+            if (off) {
+                S.msg = { kind: 'info', text: 'The ' + (P.GOALS.filter(function (g) { return g.id === S.goal; })[0] || { label: S.goal }).label + ' goal is not available here (' + off.charAt(0).toLowerCase() + off.slice(1) + '), so Overview is selected.' };
+                S.goal = 'overview';
+            }
             refreshSummary();
             S.load = 'ready';
             render();

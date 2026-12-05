@@ -147,9 +147,9 @@ body.dzw-open { overflow: hidden !important; }
 .dzw-goal-name { font-size: var(--dz-fs-md); font-weight: 600; }
 .dzw-goal-desc { font-size: var(--dz-fs-xs); color: var(--dz-text-soft); }
 .dzw-goal-off { font-size: var(--dz-fs-xs); color: var(--dz-text-muted); font-style: italic; }
-.dzw-goal:disabled { cursor: not-allowed; color: var(--dz-text-muted); background: var(--dz-surface); }
-.dzw-goal:disabled:hover { background: var(--dz-surface); }
-.dzw-goal:disabled i, .dzw-goal:disabled .dzw-goal-desc { color: var(--dz-text-muted); }
+.dzw-goal[aria-disabled="true"] { cursor: not-allowed; color: var(--dz-text-muted); background: var(--dz-surface); }
+.dzw-goal[aria-disabled="true"]:hover { background: var(--dz-surface); }
+.dzw-goal[aria-disabled="true"] i, .dzw-goal[aria-disabled="true"] .dzw-goal-desc { color: var(--dz-text-muted); }
 
 /* Chips */
 .dzw-chips { display: flex; flex-wrap: wrap; gap: var(--dz-sp-2); margin-bottom: var(--dz-sp-3); }

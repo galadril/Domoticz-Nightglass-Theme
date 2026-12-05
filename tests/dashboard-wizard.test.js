@@ -2556,19 +2556,39 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
             { kind: 'scene', idx: '15', name: 'Garden scene', plans: [], dev: { Name: 'Garden scene' } }
         ];
         var res = P.outdoorOf(items, planById, null);
-        eq(Object.keys(res).sort(function (a, b) { return a - b; }), ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10']);
-        ok(/name/i.test(res['1']) && /name/i.test(res['2']) && /type/i.test(res['3']) && /hardware/i.test(res['8']) && /same hardware/i.test(res['9']), 'reasons: ' + JSON.stringify(res));
+        eq(Object.keys(res).sort(function (a, b) { return a - b; }), ['1', '2', '3', '4', '5', '6', '7', '8', '10'], 'a plain Temp on the hardware of a Wind device is not outdoor by that alone');
+        ok(/name/i.test(res['1']) && /name/i.test(res['2']) && /type/i.test(res['3']) && /hardware/i.test(res['8']) && res['9'] === undefined, 'reasons: ' + JSON.stringify(res));
         eq(P.outdoorOf(items, planById, { idOutsideTempSensor: '13' })['13'] != null, true, 'the Energy Dashboard outside sensor');
         eq(P.outdoorOf(items, planById, { idOutsideTempSensor: '999' })['999'], undefined, 'an ESettings id that is no device is ignored');
         eq(P.outdoorOf(null, null, null), {}); eq(P.outdoorOf([], {}, {}), {}); eq(P.outdoorOf([null, {}], undefined, undefined), {});
+
+        /* RFXtrx / Netatmo: an indoor sensor on the hardware of a Wind device stays indoor (only the Wind device is outdoor) */
+        var rfx = [it(21, 'Living temp', dev(21, 'Living temp', 'Temp', 'x', null, [2], { HardwareID: 5, HardwareType: 'RFXtrx433' }), ['2']),
+                   it(22, 'TFA Wind', dev(22, 'TFA Wind', 'Wind', 'TFA', null, [0], { HardwareID: 5, HardwareType: 'RFXtrx433' })),
+                   it(23, 'Living humidity', dev(23, 'Living humidity', 'Temp + Humidity', 'x', null, [2], { HardwareID: 5, HardwareType: 'RFXtrx433' }), ['2'])];
+        eq(Object.keys(P.outdoorOf(rfx, planById, null)), ['22'], 'Living temp stays indoor next to a TFA Wind on the same HardwareID');
+        eq(Object.keys(P.outdoorOf([it(24, 'Temperature', dev(24, 'Temperature', 'Temp', 'x', null, [0], { HardwareID: 7, HardwareType: 'Buienradar' }))], planById, null)), ['24'], 'a weather service Temp is outdoor by its hardware type');
+
+        /* more outdoor words, whole-word starts, room words */
+        function outOf(name, plans, pmap) { return P.outdoorOf([it(30, name, dev(30, name, 'Temp', 'x', null, null), plans || [])], pmap || planById, null)['30'] !== undefined; }
+        ['Exterior sensor', 'Terrace temp', 'Terras temp', 'Balcony temp', 'Balkon temp', 'Patio temp', 'Veranda temp', 'Buitenlamp temp', 'Tuinlamp', 'Aussen Temp', 'Außen Temp', 'Exterieur', 'Dehors', 'Garden', 'garden-temp'].forEach(function (n) { ok(outOf(n), n + ' is outdoor'); });
+        ['Tuinkamer temp', 'Garden room temp', 'Garden-room', 'Buitenkamer', 'Outdoor Room', 'Living temp', 'Houtuin', 'Hall', 'Subtuin2'].forEach(function (n) { ok(!outOf(n), n + ' is not outdoor'); });
+        /* the plan name: the same words; a device in an outdoor plan and an indoor plan counts as indoor, in outdoor plans only as outdoor */
+        var pm = { '4': { name: 'Buiten' }, '5': { name: 'Terras' }, '2': { name: 'Living' }, '7': { name: 'Tuinkamer' } };
+        ok(outOf('Probe', ['4'], pm) && outOf('Probe', ['4', '5'], pm), 'every plan outdoor');
+        ok(!outOf('Probe', ['4', '2'], pm) && !outOf('Probe', ['2', '4'], pm), 'one indoor plan makes it indoor');
+        ok(!outOf('Probe', ['7'], pm) && !outOf('Probe', ['4', '7'], pm), 'a garden room plan is indoor');
+        ok(outOf('Probe', ['4', '99'], pm) && !outOf('Probe', ['99'], pm) && !outOf('Probe', [], pm), 'unknown plans are ignored, no plan is not outdoor');
+        ok(outOf('Garden probe', ['2'], pm), 'an outdoor name wins over an indoor plan');
     })();
 
     /* forecastLocationFrom keeps a yes or no, never the coordinates */
     eq([{ Latitude: '52.1', Longitude: '4.3' }, { Latitude: 52.1, Longitude: 4.3 }].map(P.forecastLocationFrom), [true, true]);
     eq([null, undefined, 'x', 5, [], {}, { status: 'ERR' }, { Latitude: '', Longitude: '4' }, { Latitude: '1', Longitude: '1' }, { Latitude: 'a', Longitude: '4' }, { Latitude: '52', Longitude: 'NaN' }].map(P.forecastLocationFrom),
-       [false, false, false, false, false, false, false, false, false, false, false]);
+       [null, null, null, null, false, false, null, false, false, false, false], 'an unusable reply or ERR is null (could not read), a reply without a location is false');
     eq(P.forecastLocationFrom({ Latitude: '0', Longitude: '0' }), true, '0,0 is a set location (only a missing value, NaN and 1,1 are not)');
     eq(typeof P.forecastLocationFrom({ Latitude: '52.1', Longitude: '4.3' }), 'boolean');
+    eq(P.forecastLocationFrom({ status: 'OK' }), false, 'a readable reply without coordinates is "not set"');
     eq(P.isAdmin({ userrights: 2 }), true); eq(P.isAdmin({ userrights: '2' }), true);
     eq([{ userrights: 1 }, { userrights: 0 }, {}, null, undefined, 'x', { userrights: 'a' }].map(P.isAdmin), [false, false, false, false, false, false, false]);
     eq(P.camerasUsable([{ idx: '2', Name: 'b' }, { idx: '1', Name: 'A' }, { idx: '3', Name: 'c', Enabled: 'false' }, { idx: '4', Name: 'd', Enabled: 'true' }, null, 5, {}]).map(function (c) { return c.idx; }), ['1', '2', '4']);
@@ -2592,9 +2612,26 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     ok(P.goalAvailable('system', dataOf(FIXTURES.empty, { registry: registryOf({}, ['system-status']) })), 'no system-status in the registry');
     var cards = P.goalCardsMarkup('weather', dataOf(FIXTURES.empty, { registry: registryOf({}, ['system-status']) }), win.ngEsc);
     eq((cards.match(/<button/g) || []).length, 8, 'a card per goal');
-    ok(/<button[^>]*aria-pressed="false"[^>]*disabled data-off="1"[^>]*data-v="system"/.test(cards), 'system card disabled with data-off');
-    ok(/<button[^>]*aria-pressed="false"[^>]*disabled data-off="1"[^>]*data-v="weather"/.test(P.goalCardsMarkup('overview', dataOf(FIXTURES.empty), win.ngEsc)), 'weather card disabled');
-    ok(cards.indexOf('This Domoticz has no system status widget') >= 0, 'the reason is shown');
+    ok(/<button[^>]*aria-pressed="false"[^>]*aria-disabled="true" aria-describedby="dzw-goal-off-system" data-off="1"[^>]*data-v="system"/.test(cards), 'system card aria-disabled, described by its reason, with data-off');
+    ok(/<button[^>]*aria-pressed="false"[^>]*aria-disabled="true" aria-describedby="dzw-goal-off-weather" data-off="1"[^>]*data-v="weather"/.test(P.goalCardsMarkup('overview', dataOf(FIXTURES.empty), win.ngEsc)), 'weather card aria-disabled');
+    ok(cards.indexOf('<span class="dzw-goal-off" id="dzw-goal-off-system">This Domoticz has no system status widget</span>') >= 0, 'the reason is shown in the span the card points at');
+    ok(!/<button[^>]*\sdisabled[\s>]/.test(cards), 'no native disabled: a disabled card stays focusable');
+    /* a failed location read (null) is not "no location": weather stays on with a device, and says so without one */
+    eq(P.goalAvailable('weather', dataOf(OX, { forecastLocation: null })), null, 'weather devices keep the goal on when the location read failed');
+    eq(P.goalAvailable('weather', dataOf(FIXTURES.empty, { forecastLocation: null })), 'Could not read the location setting');
+    eq(P.goalAvailable('weather', dataOf(FIXTURES.empty, { forecastLocation: false })), 'No weather sensor and no location set in Domoticz');
+    eq(count(gen(Object.assign({}, OX, { forecastLocation: null }), { template: 'weather' }), 'weather-forecast'), 0, 'no forecast unless the location is known to be set');
+    eq(count(gen(Object.assign({}, OX, { forecastLocation: null }), { template: 'weather' }), 'sun-info'), 0, 'no sun either');
+    /* goalAvailable is worked out once per data set */
+    (function () {
+        var d = dataOf(OX), before = P.availComputes();
+        for (var i = 0; i < 4; i++) P.goalCardsMarkup('overview', Object.assign({}, d), win.ngEsc);
+        P.goalAvailable('weather', d); P.goalAvailable('wallpanel', d);
+        ok(P.availComputes() - before <= 1, 'one computation for the same data: ' + (P.availComputes() - before));
+        var d2 = dataOf(OX, { devices: OX.devices.slice() }), b2 = P.availComputes();
+        P.goalAvailable('weather', d2); P.goalAvailable('weather', d2);
+        eq(P.availComputes() - b2, 1, 'new data is computed again, once');
+    })();
     P.GOALS.forEach(function (g) { ok(P.goalCardsMarkup('overview', dataOf(OX), win.ngEsc).indexOf('data-k="goal-' + g.id + '"') >= 0); });
     eq(P.goalCardsMarkup('overview', dataOf(OX), win.ngEsc).indexOf('disabled'), -1, 'nothing disabled on the outdoor house');
 
@@ -2682,21 +2719,36 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
 
     /* ── Weather ── */
     var wx = gen(OX, { template: 'weather' });
+    /* one header; weather, sun, moon and forecast in one row; the charts and the one sensor tile in full rows (10 rows, was 18) */
     eq(boxes(wx), [
-        ['text-note', 0, 0, 24, 1], ['weather', 0, 1, 8, 3], ['sun-info', 8, 1, 8, 3], ['moon-phase', 16, 1, 8, 3],
-        ['text-note', 0, 4, 24, 1], ['weather-forecast', 0, 5, 24, 3],
-        ['text-note', 0, 8, 24, 1], ['dz-device', 0, 9, 12, 2],
-        ['text-note', 0, 11, 24, 1], ['temperature-graph', 0, 12, 12, 3], ['rain-chart', 12, 12, 12, 3], ['wind-chart', 0, 15, 12, 3], ['baro', 12, 15, 12, 3]
-    ], 'weather layout (comfortable-independent, dense default)');
+        ['text-note', 0, 0, 24, 1], ['weather', 0, 1, 6, 3], ['sun-info', 6, 1, 4, 3], ['moon-phase', 10, 1, 4, 3], ['weather-forecast', 14, 1, 10, 3],
+        ['temperature-graph', 0, 4, 8, 3], ['rain-chart', 8, 4, 8, 3], ['wind-chart', 16, 4, 8, 3],
+        ['baro', 0, 7, 12, 3], ['dz-device', 12, 7, 12, 3]
+    ], 'weather layout (dense, the default)');
+    /* comfortable: the same rows, the chart rows h4 (12 rows, was 21) */
+    eq(boxes(gen(OX, { template: 'weather', density: 'comfortable' })), [
+        ['text-note', 0, 0, 24, 1], ['weather', 0, 1, 6, 3], ['sun-info', 6, 1, 4, 3], ['moon-phase', 10, 1, 4, 3], ['weather-forecast', 14, 1, 10, 3],
+        ['temperature-graph', 0, 4, 8, 4], ['rain-chart', 8, 4, 8, 4], ['wind-chart', 16, 4, 8, 4],
+        ['baro', 0, 8, 12, 4], ['dz-device', 12, 8, 12, 4]
+    ], 'weather layout (comfortable)');
+    eq(of(wx, 'dz-device').map(function (w) { return w.config.deviceIdx; }), ['702'], 'the UV tile sits among the charts, with no header of its own');
     eq(of(wx, 'weather')[0].config, { tempIdx: '700', windIdx: '701', baroIdx: '703', displayStyle: 'compact' });
     eq(of(wx, 'weather-forecast')[0].config, { days: 7 });
     eq(of(wx, 'baro')[0].config.showGraph, true);
-    eq(wx.layout.widgets.filter(function (w) { return w.type === 'text-note'; }).map(function (w) { return wx.labels[w.id]; }), ['Now', 'Forecast', 'Sensors', 'Charts']);
+    eq(wx.layout.widgets.filter(function (w) { return w.type === 'text-note'; }).map(function (w) { return wx.labels[w.id]; }), ['Weather']);
     ok(!wx.layout.widgets.some(function (w) { return w.type === 'dz-room'; }) && wx.panel === null, 'no rooms');
     ok(!wx.layout.widgets.some(function (w) { return ['110', '111', '120', '101'].indexOf(String(w.config.deviceIdx)) >= 0; }), 'only outdoor devices');
     /* no location: no sun, no forecast */
     var nl = gen(Object.assign({}, OX, { forecastLocation: false }), { template: 'weather' });
     ok(count(nl, 'weather-forecast') === 0 && count(nl, 'sun-info') === 0 && count(nl, 'moon-phase') === 1 && count(nl, 'weather') === 1, 'no location');
+    /* no location: the row of weather and moon reaches 20 columns at most, so it takes the sensor tile; no gap */
+    eq(boxes(nl).slice(0, 4), [['text-note', 0, 0, 24, 1], ['weather', 0, 1, 10, 3], ['moon-phase', 10, 1, 7, 3], ['dz-device', 17, 1, 7, 3]], 'no location: the tile fills the first row');
+    ok(!nl.warnings.some(function (w) { return w.gap; }), 'no gap without a location');
+    /* more than three other sensors: tile rows after the charts, still no gaps and no extra header */
+    var six = Object.assign({}, OX, { devices: OX.devices.concat([1, 2, 3, 4].map(function (k) { return dev(800 + k, 'Buiten extra ' + k, 'Temp', 'x', null, [0]); })) });
+    var w6 = gen(six, { template: 'weather' });
+    eq(of(w6, 'dz-device').length, 5, 'five sensor tiles'); eq(count(w6, 'text-note'), 1, 'still one header');
+    ok(!w6.warnings.some(function (w) { return w.gap; }), 'no gap with many sensors');
     /* the Energy Dashboard outside sensor wins */
     eq(of(gen(OES, { template: 'weather' }), 'weather')[0].config.tempIdx, '111', 'the ESettings outside sensor is the weather temperature');
     /* nothing outdoor and no location: nothing */
@@ -2722,6 +2774,19 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     /* comfortable whatever the density, no headers whatever the option */
     eq(gen(OX, { template: 'wallpanel', density: 'dense', headers: true }), wp);
     eq(gen(OX, { template: 'wallpanel', density: 'comfortable', headers: false }), wp);
+    /* one camera (a camera is at most 12 wide): the row takes a favourite tile, no gap */
+    var c1 = gen(Object.assign({}, OX, { cameras: OX.cameras.slice(0, 1) }), { template: 'wallpanel' });
+    eq(boxes(c1).slice(3, 5), [['camera-feed', 0, 3, 11, 4], ['dz-device', 11, 3, 7, 4]], 'a lone camera shares its row with a favourite');
+    ok(!c1.warnings.some(function (w) { return w.gap; }), 'no gap beside a lone camera');
+    eq(boxes(gen(Object.assign({}, OX, { cameras: OX.cameras.slice(0, 2) }), { template: 'wallpanel' })).slice(3, 5), [['camera-feed', 0, 3, 9, 4], ['camera-feed', 9, 3, 9, 4]], 'two cameras fill the row');
+    eq(boxes(gen(Object.assign({}, OX, { cameras: OX.cameras.slice(0, 1) }), { template: 'wallpanel', roomPanel: 'off' })).slice(3, 5), [['camera-feed', 0, 3, 12, 4], ['dz-device', 12, 3, 12, 4]], 'without the panel');
+    /* a lone camera and nothing to put beside it: the gap stays (the registry caps a camera at 12 columns) and is reported */
+    var c1n = gen(Object.assign({}, OX, { devices: OX.devices.map(function (d) { return Object.assign({}, d, { Favorite: 0 }); }), cameras: OX.cameras.slice(0, 1) }), { template: 'wallpanel', roomPanel: 'off' });
+    ok(c1n.warnings.some(function (w) { return w.gap === 12; }), 'an unfillable camera row is a warning');
+    /* the panel overflow is the rooms' minimum height (4 each) against a main area that is shorter: two rooms against hero + camera row (7) is 1 row over */
+    var two2 = gen(Object.assign({}, OX, { plans: OX.plans.slice(0, 2), devices: OX.devices.map(function (d) { return Object.assign({}, d, { Favorite: 0 }); }), cameras: OX.cameras.slice(0, 2), scenes: [] }), { template: 'wallpanel', roomPanel: 'all' });
+    eq(two2.warnings.filter(function (w) { return w.panel; }), [{ panel: true, overflow: 1 }], 'overflow 1 is two rooms (8) over a 7 row main area');
+    eq(two2.layout.widgets.filter(function (w) { return w.type === 'dz-room'; }).map(function (w) { return w.h; }), [4, 4]);
     /* no rooms */
     var wn = gen(OX, { template: 'wallpanel', roomPanel: 'off' });
     ok(count(wn, 'dz-room') === 0 && wn.panel === null, 'no rooms with the panel off');
@@ -2743,11 +2808,21 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
 
     /* ── System ── */
     var sy = gen(OX, { template: 'system' });
+    /* one header; Health h4, then Activity, top consumers and the log side by side (9 rows dense, was 15) */
     eq(boxes(sy), [
         ['text-note', 0, 0, 24, 1], ['system-status', 0, 1, 8, 4], ['battery-monitor', 8, 1, 8, 4], ['timeout-monitor', 16, 1, 8, 4],
-        ['text-note', 0, 5, 24, 1], ['activity-log', 0, 6, 12, 4], ['kwh-top-consumers', 12, 6, 12, 4],
-        ['text-note', 0, 10, 24, 1], ['domoticz-log', 0, 11, 24, 4]
-    ], 'system layout');
+        ['activity-log', 0, 5, 8, 4], ['kwh-top-consumers', 8, 5, 8, 4], ['domoticz-log', 16, 5, 8, 4]
+    ], 'system layout (dense)');
+    /* comfortable: the Health row is h4 as well (system-status is at most 4 high), the second row h5 (10 rows, was 22, with an empty half) */
+    eq(boxes(gen(OX, { template: 'system', density: 'comfortable' })), [
+        ['text-note', 0, 0, 24, 1], ['system-status', 0, 1, 8, 4], ['battery-monitor', 8, 1, 8, 4], ['timeout-monitor', 16, 1, 8, 4],
+        ['activity-log', 0, 5, 8, 5], ['kwh-top-consumers', 8, 5, 8, 5], ['domoticz-log', 16, 5, 8, 5]
+    ], 'system layout (comfortable)');
+    /* non-admin: Activity and the consumers share the row; no consumers either: Activity joins the Health row */
+    eq(boxes(gen(Object.assign({}, OX, { isAdmin: false }), { template: 'system' })).slice(4), [['activity-log', 0, 5, 12, 4], ['kwh-top-consumers', 12, 5, 12, 4]], 'non-admin');
+    var nc = gen(Object.assign({}, OX, { isAdmin: false, devices: OX.devices.filter(function (d) { return d.idx !== '711'; }) }), { template: 'system' });
+    eq(boxes(nc), [['text-note', 0, 0, 24, 1], ['system-status', 0, 1, 6, 4], ['battery-monitor', 6, 1, 6, 4], ['timeout-monitor', 12, 1, 6, 4], ['activity-log', 18, 1, 6, 4]], 'a lone Activity joins the Health row');
+    eq(boxes(gen(Object.assign({}, OX, { devices: OX.devices.filter(function (d) { return d.idx !== '711'; }) }), { template: 'system' })).slice(4), [['activity-log', 0, 5, 12, 4], ['domoticz-log', 12, 5, 12, 4]], 'admin without consumers: Activity and the log');
     eq(of(sy, 'battery-monitor')[0].config, { threshold: 40, sortBy: 'level' });
     eq(of(sy, 'timeout-monitor')[0].config, { sortBy: 'lastUpdate' });
     eq(of(sy, 'activity-log')[0].config, { maxItems: 15 });
@@ -2758,6 +2833,29 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     eq(count(gen(Object.assign({}, OX, { devices: OX.devices.filter(function (d) { return d.idx !== '711'; }) }), { template: 'system' }), 'kwh-top-consumers'), 0, 'one plug is not enough');
     eq(count(gen(OX, { template: 'system' }, registryOf({}, ['system-status'])), 'system-status'), 0);
     eq(types(gen(OX, { template: 'system', density: 'comfortable' })).filter(function (t) { return t !== 'text-note'; }).length, 6, 'comfortable keeps the widgets');
+
+    /* no gap warnings in Weather, System or Wall panel, over every fixture, density, panel mode and location / admin / camera variant,
+       except where there is too little to fill a row: a moon alone, a clock alone (an empty result) or a lone clock beside the panel */
+    (function () {
+        var rows = 0;
+        ['weather', 'system', 'wallpanel'].forEach(function (t) {
+            Object.keys(FIXTURES).forEach(function (fx) {
+                ['dense', 'comfortable'].forEach(function (d) {
+                    ['off', 'auto', 'all'].forEach(function (rp) {
+                        [{}, { forecastLocation: true, isAdmin: true }, { forecastLocation: false, isAdmin: false, cameras: [] }, { forecastLocation: null }, { cameras: [] }].forEach(function (ex, vi) {
+                            var f0 = Object.assign({}, FIXTURES[fx], ex), r = gen(f0, { template: t, density: d, roomPanel: rp }), label = t + '/' + fx + '/' + d + '/' + rp + '/' + vi;
+                            var thin = t === 'weather' ? r.layout.widgets.filter(function (w) { return !/^(text-note|moon-phase)$/.test(w.type); }).length === 0
+                                     : t === 'wallpanel' ? r.layout.widgets.filter(function (w) { return !/^(clock|dz-room)$/.test(w.type); }).length === 0 : false;
+                            if (thin) return;
+                            rows++;
+                            r.warnings.forEach(function (w) { ok(!w.gap, label + ' gap ' + JSON.stringify(w)); });
+                        });
+                    });
+                });
+            });
+        });
+        ok(rows > 300, 'gap check ran: ' + rows);
+    })();
     eq(P.WIDGET_SPECS.filter(function (x) { return x.type === 'activity-log'; })[0].build([], { maxItems: 1 }), { maxItems: 5 }, 'activity-log maxItems is at least 5');
     eq(P.WIDGET_SPECS.filter(function (x) { return x.type === 'activity-log'; })[0].build([], { maxItems: 500 }), { maxItems: 50 });
 
@@ -2776,18 +2874,18 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
         'temperature/outdoorES/comfortable': 3407417679,
         'temperature/outdoor/dense': 3951889977,
         'temperature/outdoorES/dense': 833008712,
-        'weather/outdoor/comfortable': 305357683,
-        'weather/outdoorES/comfortable': 721461852,
-        'weather/outdoor/dense': 3421897618,
-        'weather/outdoorES/dense': 2842566599,
-        'wallpanel/outdoor/comfortable': 382408465,
-        'wallpanel/outdoorES/comfortable': 458657110,
-        'wallpanel/outdoor/dense': 382408465,
-        'wallpanel/outdoorES/dense': 458657110,
-        'system/outdoor/comfortable': 4166715022,
-        'system/outdoorES/comfortable': 4040792234,
-        'system/outdoor/dense': 3272125754,
-        'system/outdoorES/dense': 1053230701
+        'weather/outdoor/comfortable': 3021290326,
+        'weather/outdoorES/comfortable': 275756146,
+        'weather/outdoor/dense': 2749871339,
+        'weather/outdoorES/dense': 1722872417,
+        'wallpanel/outdoor/comfortable': 1024283380,
+        'wallpanel/outdoorES/comfortable': 615266628,
+        'wallpanel/outdoor/dense': 1024283380,
+        'wallpanel/outdoorES/dense': 615266628,
+        'system/outdoor/comfortable': 4055838082,
+        'system/outdoorES/comfortable': 3994817563,
+        'system/outdoor/dense': 3290756371,
+        'system/outdoorES/dense': 574049717
     };
     Object.keys(GOLD_NEW).forEach(function (k) { eq(rec[k], GOLD_NEW[k], 'golden ' + k); });
     eq(Object.keys(rec).sort(), Object.keys(GOLD_NEW).sort());
