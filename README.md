@@ -35,7 +35,7 @@ A clean, flat dark/light theme for the latest Domoticz, with powerful keyboard s
 - **Live Timestamps** - Auto-formatted "today 3:45pm" / "Jan 15, 2:30pm" timestamps that update in real-time
 - **Enhanced Cards** - Big text mode, moon phase display, tilt/temp indicators, tinted icon cell with an inset ring and flash effects for state changes
 - **Attention Center** - Press `A` for one panel of low batteries, offline devices and timers to check, with snooze
-- **Dashboard Wizard** - A wand button in the Dynamic Dashboard toolbar builds a new dashboard from your devices (overview, lights per room, energy or climate), shows a preview, then saves it as a new dashboard or downloads import JSON. It never overwrites or deletes an existing dashboard. Toggle under Settings > Dynamic Dashboard
+- **Dashboard Wizard** - A wand button in the Dynamic Dashboard toolbar builds a new dashboard from your devices (overview, lights per room, energy, temperature, weather, a wall panel, system status or insights), shows a preview, then saves it as a new dashboard, replaces the dashboard you have open (after a confirm; the old layout is kept for Undo and download), or downloads import JSON. It never deletes a dashboard or changes your default. Toggle under Settings > Dynamic Dashboard
 - **Modern UI** - Redesigned modals, popups, and toast notifications
 - **Ace Editor Theming** - Themed code editor with persistent theme selection
 - **Highcharts Integration** - Beautiful chart themes that match your color scheme

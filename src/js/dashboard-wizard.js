@@ -1,9 +1,11 @@
 /*
  *  Nightglass - src/js/dashboard-wizard.js
- *  Dashboard wizard: generates a NEW Dynamic Dashboard (DD) from the user's
- *  devices, previews it, then saves it as a new dashboard or downloads it as
- *  import JSON. It never overwrites, deletes or copies an existing dashboard
- *  and never sets isDefault. Entry point: a wand button in .dd-toolbar.
+ *  Dashboard wizard: generates a Dynamic Dashboard (DD) layout from the user's
+ *  devices, previews it, then saves it as a NEW dashboard, replaces the dashboard
+ *  that is open (after a confirm, with a kept backup and Undo), or downloads it as
+ *  import JSON. It never deletes or copies a dashboard and never makes one the
+ *  default: a new dashboard is created with isDefault false, a replace passes the
+ *  target's own isDefault through unchanged. Entry point: a wand button in .dd-toolbar.
  *
  *  Size units: widget registry sizes (minW, maxW, compactMinW) are in 12 column
  *  units; the layout has 24 columns, so the DD grid scales them by 24/12
@@ -29,9 +31,54 @@
           desc: 'Lights, dimmers and scenes, room by room.' },
         { id: 'energy', label: 'Energy', icon: 'fa-bolt',
           desc: 'Power, gas and kWh meters, plus the energy dashboard.' },
-        { id: 'climate', label: 'Climate', icon: 'fa-temperature-half',
-          desc: 'Thermostats, temperature and weather sensors by room.' }
+        { id: 'temperature', label: 'Temperature', icon: 'fa-temperature-half',
+          desc: 'Room temperatures and humidity, thermostats and setpoints, with temperature graphs. Outdoor sensors are in Weather.' },
+        { id: 'weather', label: 'Weather', icon: 'fa-cloud-sun',
+          desc: 'Outdoor temperature, wind, rain and pressure, sun and moon, and a forecast from Open-Meteo using your Domoticz location.' },
+        { id: 'wallpanel', label: 'Wall panel', icon: 'fa-tablet-screen-button',
+          desc: 'Large tiles without headers for a wall tablet: clock, weather, forecast, scenes, cameras, favourites.' },
+        { id: 'system', label: 'System', icon: 'fa-server',
+          desc: 'Domoticz status, low batteries, devices that stopped reporting, activity and the log.' },
+        { id: 'insights', label: 'Insights', icon: 'fa-chart-line',
+          desc: 'Charts to analyse: energy history, room temperatures and weather, over a period you pick.' },
+        { id: 'custom', label: 'Custom', icon: 'fa-puzzle-piece',
+          desc: 'Pick the widgets and devices yourself, starting empty or from a template.' }
     ];
+    /* What each template is: rooms (grouped by room, step 1 needs a room), panel (room side panel), summary (summary
+       lists), hero (hero row), built (sections come from a builder, not from rooms), post (sections after the rooms),
+       period (period chips), forceComfortable / noHeaders (the wall panel). One table feeds the option rules below. */
+    var TEMPLATE_DEF = {
+        overview:    { rooms: 1, panel: 1, summary: 1, hero: 1 },
+        lights:      { rooms: 1, panel: 1 },
+        energy:      { built: 1 },
+        temperature: { rooms: 1, summary: 1, post: 'graphs', period: 1 },
+        weather:     { built: 1, period: 1 },
+        wallpanel:   { built: 1, panel: 1, forceComfortable: 1, noHeaders: 1 },
+        system:      { built: 1 },
+        insights:    { built: 1, period: 1 },
+        custom:      { built: 1, panel: 1, period: 1, custom: 1 }
+    };
+    var TEMPLATES = Object.keys(TEMPLATE_DEF);
+    /* 'climate' was the name of the Temperature goal; it only lives in memory, so it is just an alias */
+    function templateId(t) { return t === 'climate' ? 'temperature' : t; }
+    function defOf(goal) { return TEMPLATE_DEF[templateId(goal)] || TEMPLATE_DEF.overview; }
+    var PERIODS = ['day', 'week', 'month', 'year'], DEFAULT_PERIOD = 'month';
+    /* The period the user picks, as each chart widget names it (verified against the DD widget sources:
+       energy-chart chartType shortlog|day|week|month|year|compare, custom-chart range day|week|month|year,
+       temperature-graph chartType last24h|last7days|last_month|last_year|..., rain-chart chartType day|week|month|year,
+       wind-chart chartType shortlog|week|direction|frequency|month|year). energy lists the chart types to show,
+       the first one for every meter, the others for the main meter only. */
+    var PERIOD_MAP = {
+        energy: { day: ['day', 'week'], week: ['week', 'month'], month: ['month', 'year'], year: ['year'] },
+        custom: { day: 'day', week: 'week', month: 'month', year: 'year' },
+        temp:   { day: 'last24h', week: 'last7days', month: 'last_month', year: 'last_year' },
+        rain:   { day: 'day', week: 'week', month: 'month', year: 'year' },
+        wind:   { day: 'shortlog', week: 'week', month: 'month', year: 'year' },
+        energyCompare: 'compare',
+        windDirection: 'direction'
+    };
+    var ENERGY_TYPE_LABEL = { day: 'today', week: 'last 7 days', month: 'last month', year: 'last year', compare: 'year on year' };
+    var INSIGHTS_METERS = 6, INSIGHTS_ROOMS = 3, INSIGHTS_OVERLAY = 10;
 
     /* Registry units (12 columns), the same numbers the widget descriptors use. */
     var FALLBACK_LIMITS = {
@@ -53,11 +100,38 @@
         'stat-counter':     { minW: 2, maxW: 4, minH: 1, maxH: 3 },
         'text-sensor':      { minW: 2, maxW: 12, minH: 1, maxH: 11 },
         'energy-chart':     { minW: 3, maxW: 12, minH: 2, maxH: 8 },
-        'energy-weather':   { minW: 2, maxW: 4, minH: 2, maxH: 3 }
+        'custom-chart':     { minW: 3, maxW: 12, minH: 2, maxH: 8 },
+        'temperature-graph': { minW: 3, maxW: 12, minH: 2, maxH: 8 },
+        'rain-chart':       { minW: 3, maxW: 12, minH: 2, maxH: 8 },
+        'wind-chart':       { minW: 3, maxW: 12, minH: 2, maxH: 8 },
+        'energy-weather':   { minW: 2, maxW: 4, minH: 2, maxH: 3 },
+        'weather':          { minW: 1, maxW: 6, minH: 2, maxH: 4 },
+        /* Dynamic Dashboard widgets the wizard also places (descriptor sizes, 12 column units; no maxH = open ended) */
+        'dz-favorites':      { minW: 3, maxW: 12, minH: 4, maxH: 20 },
+        'quick-actions':     { minW: 2, maxW: 12, minH: 2 },
+        'quick-stat':        { minW: 2, maxW: 12, minH: 2, maxH: 8 },
+        'water-summary':     { minW: 2, maxW: 4, minH: 2, maxH: 3 },
+        'kwh-top-consumers': { minW: 2, maxW: 6, minH: 3, maxH: 10 },
+        'weather-forecast':  { minW: 3, maxW: 12, minH: 2, maxH: 6 },
+        'sun-info':          { minW: 1, maxW: 4, minH: 2, maxH: 3 },
+        'moon-phase':        { minW: 1, maxW: 4, minH: 2, maxH: 4 },
+        'camera-feed':       { minW: 2, maxW: 6, minH: 2, maxH: 6 },
+        'dial':              { minW: 1, maxW: 4, minH: 2, maxH: 5 },
+        'thermostat6':       { minW: 2, maxW: 6, minH: 2, maxH: 5 },
+        'activity-log':      { minW: 2, maxW: 8, minH: 3, maxH: 12 },
+        'domoticz-log':      { minW: 4, maxW: 12, minH: 3, maxH: 10 },
+        'system-status':     { minW: 2, maxW: 6, minH: 2, maxH: 4 },
+        'battery-monitor':   { minW: 2, maxW: 6, minH: 3, maxH: 10 },
+        'timeout-monitor':   { minW: 2, maxW: 6, minH: 3, maxH: 10 },
+        'google-calendar':   { minW: 3, maxW: 8, minH: 3, maxH: 8 },
+        'rss-feed':          { minW: 3, maxW: 12, minH: 2, maxH: 10 },
+        'html-widget':       { minW: 2, maxW: 12, minH: 2, maxH: 12 },
+        'image-widget':      { minW: 2, maxW: 12, minH: 2, maxH: 12 },
+        'iframe-embed':      { minW: 2, maxW: 12, minH: 2, maxH: 16 }
     };
 
     var RANK = { dimmer: 10, color: 10, selector: 11, blinds: 11, scene: 12, light: 15, trigger: 16,
-                 combo: 20, setpoint: 21, temp: 22, baro: 23, weather: 24,
+                 combo: 20, setpoint: 21, thermostat6: 21, temp: 22, baro: 23, weather: 24,
                  p1: 30, gas: 31, dash: 32, kwh: 33, meter: 34, other: 40, room: 45 };
     var RANK_COMPACT = 50, RANK_WIDE = 60;
 
@@ -144,7 +218,8 @@
     /* The device lists the Dynamic Dashboard pickers offer per widget (ddWidgetSettings.controller,
        field.deviceFilter), verified against Domoticz's own sources. A widget configured with a device
        its picker would reject shows nothing useful, so the energy template checks these first.
-       gauge and stat-counter have no deviceFilter: any device. */
+       gauge and stat-counter have no deviceFilter: any device. temp, wind, rain, baro, numeric and water mirror the
+       same switch in ddWidgetSettings.controller (the Insights charts use them). */
     var DD_FILTER = {
         kwh: function (d) {
             var t = String(d.Type || ''), st = String(d.SubType || '');
@@ -153,11 +228,30 @@
         gas: function (d) { return String(d.Type || '').indexOf('Meter') >= 0 && d.SwitchTypeVal === 1; },
         p1: function (d) { return d.Type === 'P1 Smart Meter'; },
         text: function (d) { return String(d.SubType || '') === 'Text'; },
+        temp: function (d) { return String(d.Type || '').indexOf('Temp') >= 0; },
+        wind: function (d) { return d.Type === 'Wind'; },
+        rain: function (d) { return d.Type === 'Rain'; },
+        baro: function (d) {
+            var t = String(d.Type || ''), st = String(d.SubType || '');
+            return typeof d.Barometer !== 'undefined' || t.indexOf('Baro') >= 0 || t === 'Barometer' || st.indexOf('Baro') >= 0;
+        },
+        numeric: function (d) {
+            if (d.SwitchType && d.SwitchType !== '') return false;   /* switches and lights carry a SwitchType string */
+            var t = String(d.Type || '');
+            return t.indexOf('Lighting') < 0 && !/^(Light\/Switch|Color Switch|Blinds|RFY|Security)$/.test(t);
+        },
+        water: function (d) {
+            var t = String(d.Type || ''), st = String(d.SubType || '');
+            return d.SwitchTypeVal === 2 && (t.indexOf('Meter') >= 0 || (t === 'General' && (st === 'Counter Incremental' || st === 'Managed Counter')));
+        },
         counter: function (d) {
             var t = String(d.Type || ''), st = String(d.SubType || '');
             return t.indexOf('Meter') >= 0 || t === 'Cube Electric' ||
                    (t === 'General' && (st === 'kWh' || st === 'Counter Incremental' || st === 'Managed Counter'));
-        }
+        },
+        setpoint: function (d) { return /^set ?point$/i.test(String(d.SubType || '')); },
+        thermostat6: function (d) { return String(d.Type || '') === 'Thermostat 6'; },
+        'switch': function (d) { return !!(d.SwitchType && String(d.SwitchType) !== ''); }
     };
 
     function classify(d) {
@@ -167,6 +261,8 @@
         var out = { widget: 'dz-device', role: 'other', compact: false, wide: false, config: { deviceIdx: idx } };
         if (/^(Group|Scene)$/i.test(type)) {
             out.widget = 'dz-scene'; out.role = 'scene'; out.config = { sceneIdx: idx };
+        } else if (type === 'Thermostat 6') {
+            out.widget = 'thermostat6'; out.role = 'thermostat6';
         } else if (type === 'P1 Smart Meter' && sub === 'Energy') {
             out.widget = 'p1-electricity'; out.role = 'p1';
         } else if (type === 'P1 Smart Meter' && sub === 'Gas') {
@@ -202,6 +298,174 @@
         return out;
     }
 
+    /* ── widget specs ──────────────────────────────────────────────── */
+
+    /* One entry per widget type the wizard places. The selection model stays separate from the layout and is
+       serialisable: { template, specs: [{ type, picks, config }] }, where config = spec.build(picks, o).
+         ddCategory  the DD widget picker category
+         band        the band the packer puts it in (see bandOf)
+         needs       what the user must pick: none | device | devices | scenes | actions | camera | url | content
+         filter      the DD_FILTER key of the device picker (null: any device, or nothing to pick)
+         max         most picks one widget takes
+         family      preview family (FAMILY); label: the TYPE_LABEL text; custom: offered in Custom mode
+       build(picks, o) returns plain values only (idx are strings; nothing is escaped, the preview escapes labels).
+       picks: device / camera idx strings; for 'actions' objects { kind, idx, label, hasStop?, hasLevel?, switchcmd? };
+       for url / content one string. o: optional overrides (title, chartType, ...). */
+    function pickIdx(p) { return String(p && typeof p === 'object' ? p.idx : p); }
+    function pickList(picks) { return (Array.isArray(picks) ? picks : []).filter(function (p) { return p != null && p !== ''; }); }
+    function devCfg(extra) {
+        return function (picks, o) {
+            var l = pickList(picks), c = l.length ? { deviceIdx: pickIdx(l[0]) } : {}, e = extra ? extra(o || {}) : {};
+            Object.keys(e).forEach(function (k) { c[k] = e[k]; });
+            return c;
+        };
+    }
+    function constCfg(fn) { return function (picks, o) { return fn(o || {}); }; }
+    function safeUrl(v) { var u = String(v == null ? '' : v).trim(); return /^https?:\/\/[^\s"'<>]+$/i.test(u) ? u : ''; }
+    function urlCfg(key) {
+        return function (picks) { var l = pickList(picks), u = l.length ? safeUrl(l[0]) : ''; var c = {}; if (u) c[key] = u; return c; };
+    }
+    var ACTION_ICON = { scene: 'fa-solid fa-play', group: 'fa-solid fa-toggle-on', security: 'fa-solid fa-shield-halved',
+                        dimmer: 'fa-solid fa-power-off', 'switch': 'fa-solid fa-power-off' };
+    var ACTION_KINDS = ['scene', 'group', 'security', 'selector', 'blind', 'dimmer', 'switch'];
+    var STAT_CAP = 16, ACTIONS_LIST_FROM = 3;   /* the list layout (one line per action) from this many actions; fewer are buttons in a row */
+    /* quick-actions is a small block: never wider than this (of 24 columns); packBands puts it at the end of a row of other content */
+    var ACTIONS_MAX_W = 6;
+    /* The height of the list layout: one line of about ACTIONS_LINE_PX per action plus the panel padding and the grid margin
+       (ACTIONS_PAD_PX), in grid rows of ROW_HEIGHT + 8 (the margin). n actions need actionsRows(n) rows: 3 -> 3, 5 -> 3,
+       7 -> 4, 12 -> 6, 16 -> 8; up to two actions are buttons in a row of 2. */
+    var ACTIONS_LINE_PX = 32, ACTIONS_PAD_PX = 24;
+    function actionsRows(n) {
+        return n < ACTIONS_LIST_FROM ? 2 : Math.max(3, Math.ceil((n * ACTIONS_LINE_PX + ACTIONS_PAD_PX) / (ROW_HEIGHT + 8)));
+    }
+    /* the most actions a block of h rows holds in the list layout */
+    function actionsFit(h) { return Math.max(0, Math.floor(((ROW_HEIGHT + 8) * h - ACTIONS_PAD_PX) / ACTIONS_LINE_PX)); }
+    function actionItem(p) {
+        var kind = String((p && (p.kind || p.type)) || '');
+        if (ACTION_KINDS.indexOf(kind) < 0 || p.idx == null || p.idx === '') return null;
+        var it = { type: kind, idx: String(p.idx), label: String(p.label == null ? '' : p.label) };
+        if (kind === 'blind') { it.hasStop = !!p.hasStop; it.hasLevel = !!p.hasLevel; }
+        else if (ACTION_ICON[kind]) it.icon = ACTION_ICON[kind];
+        if (kind === 'switch' && p.switchcmd) it.switchcmd = String(p.switchcmd);
+        return it;
+    }
+    function buildActions(picks, o) {
+        var acts = pickList(picks).map(actionItem).filter(Boolean).slice(0, STAT_CAP), c = { actions: acts };
+        if (acts.length >= ACTIONS_LIST_FROM || (o && o.layout)) c.layout = true;   /* a list needs the list layout */
+        return c;
+    }
+    function buildStats(picks, o) {
+        var c = { devices: pickList(picks).slice(0, STAT_CAP).map(function (p) { return { idx: pickIdx(p), label: '', icon: '' }; }) };
+        if (o && o.layout) c.layout = true;
+        return c;
+    }
+    function buildCustomChart(picks, o) {
+        o = o || {};
+        var c = { range: o.range || 'month', title: o.title || '', showLegend: true };
+        pickList(picks).slice(0, INSIGHTS_OVERLAY).forEach(function (p, i) { c['device' + (i + 1)] = pickIdx(p); c['metric' + (i + 1)] = o.metric || 'te'; });
+        return c;
+    }
+    /* the section header: small caps text (escaped here, the content is rendered as HTML) */
+    function headerConfig(text) {
+        return { content: '<span style="font-variant:small-caps;letter-spacing:.06em;font-weight:600">' + esc(text) + '</span>',
+                 fontSize: 14, textAlign: 'left', verticalAlign: 'bottom', showDivider: true };
+    }
+    function titled(o, d) { return o.title != null ? String(o.title) : d; }
+    var WIDGET_SPECS = [
+        /* devices and rooms */
+        { type: 'dz-device', ddCategory: 'devices', band: 'tile', needs: 'device', filter: null, max: 1, build: devCfg(), family: 'tile', label: 'Device', custom: true },
+        { type: 'dz-scene', ddCategory: 'devices', band: 'tile', needs: 'scenes', filter: null, max: 1,
+          build: function (picks) { var l = pickList(picks); return l.length ? { sceneIdx: pickIdx(l[0]) } : {}; }, family: 'scene', label: 'Scene', custom: true },
+        { type: 'dz-room', ddCategory: 'devices', band: 'room', needs: 'plans', filter: null, max: 1,
+          build: function (picks, o) {
+              var l = pickList(picks), p = l.length ? pickIdx(l[0]) : (o && o.planIdx != null ? String(o.planIdx) : '');
+              return p !== '' ? { planIdx: p } : {};
+          }, family: 'room', label: 'Room', custom: true },
+        { type: 'dz-favorites', ddCategory: 'devices', band: 'room', needs: 'none', filter: null, max: 1,
+          build: constCfg(function (o) { return { filter: o.filter || '', planIdx: o.planIdx != null ? String(o.planIdx) : '', showTabs: o.showTabs !== false, title: titled(o, '') }; }),
+          family: 'favorites', label: 'Favorites', custom: true },
+        { type: 'quick-actions', ddCategory: 'devices', band: 'kpi', needs: 'actions', filter: 'switch', max: STAT_CAP, build: buildActions, family: 'actions', label: 'Actions', custom: true },
+        { type: 'quick-stat', ddCategory: 'devices', band: 'list', needs: 'devices', filter: null, max: STAT_CAP, build: buildStats, family: 'statlist', label: 'Stat list', custom: true },
+        { type: 'dial', ddCategory: 'devices', band: 'tile', needs: 'device', filter: null, max: 1, build: devCfg(), family: 'dial', label: 'Dial', custom: true },
+        { type: 'text-note', ddCategory: 'info', band: 'header', needs: 'content', filter: null, max: 1,
+          build: function (picks) { var l = pickList(picks); return l.length ? headerConfig(headerText(l[0], '')) : {}; },
+          family: 'header', label: 'Section', custom: false },
+        { type: 'clock', ddCategory: 'info', band: 'hero', needs: 'none', filter: null, max: 1, build: constCfg(function () { return {}; }), family: 'clock', label: 'Clock', custom: true },
+        { type: 'gauge', ddCategory: 'devices', band: 'tile', needs: 'device', filter: null, max: 1,
+          build: devCfg(function (o) { return { title: titled(o, ''), min: o.min != null ? o.min : 0, max: o.max != null ? o.max : 100, unit: o.unit || '' }; }), family: 'gauge', label: 'Gauge', custom: true },
+        { type: 'stat-counter', ddCategory: 'devices', band: 'kpi', needs: 'device', filter: null, max: 1,
+          build: devCfg(function (o) { return { label: o.label || '', showGraph: !!o.showGraph }; }), family: 'energy-stat', label: 'Counter', custom: true },
+        { type: 'text-sensor', ddCategory: 'devices', band: 'text', needs: 'device', filter: 'text', max: 1, build: devCfg(function () { return { showTitle: true }; }), family: 'tile', label: 'Text', custom: true },
+        /* energy */
+        { type: 'p1-electricity', ddCategory: 'energy', band: 'kpi', needs: 'device', filter: 'p1', max: 1, build: devCfg(function () { return { showPrice: true }; }), family: 'energy-stat', label: 'Electricity', custom: true },
+        { type: 'gas-summary', ddCategory: 'energy', band: 'kpi', needs: 'device', filter: 'gas', max: 1, build: devCfg(), family: 'energy-stat', label: 'Gas', custom: true },
+        { type: 'kwh-summary', ddCategory: 'energy', band: 'kpi', needs: 'device', filter: 'kwh', max: 1,
+          build: function (picks, o) { o = o || {}; return devCfg(function () { return { colorToken: o.colorToken || guessKwhToken(o.name) }; })(picks, o); }, family: 'energy-stat', label: 'Energy', custom: true },
+        { type: 'water-summary', ddCategory: 'energy', band: 'kpi', needs: 'device', filter: 'water', max: 1, build: devCfg(), family: 'energy-stat', label: 'Water', custom: true },
+        { type: 'kwh-top-consumers', ddCategory: 'energy', band: 'list', needs: 'none', filter: null, max: 1,
+          build: constCfg(function (o) { return o.maxDevices > 0 ? { maxDevices: o.maxDevices | 0 } : {}; }), family: 'list', label: 'Top consumers', custom: true },
+        { type: 'energy-dashboard', ddCategory: 'energy', band: 'feature', needs: 'none', filter: null, max: 1,
+          build: constCfg(function (o) { return o.config || {}; }), family: 'energy-dash', label: 'Energy dashboard', custom: false },
+        { type: 'self-sufficiency', ddCategory: 'energy', band: 'tile', needs: 'none', filter: null, max: 1, build: constCfg(function () { return { showGauge: true }; }), family: 'energy-dash', label: 'Self-sufficiency', custom: false },
+        { type: 'battery-status', ddCategory: 'energy', band: 'tile', needs: 'none', filter: null, max: 1, build: constCfg(function () { return { useEnergyDashboard: true }; }), family: 'energy-dash', label: 'Battery', custom: false },
+        { type: 'energy-weather', ddCategory: 'energy', band: 'kpi', needs: 'none', filter: null, max: 1, build: constCfg(function () { return { mode: 'heat' }; }), family: 'weather', label: 'Energy weather', custom: false },
+        { type: 'energy-chart', ddCategory: 'energy', band: 'chart', needs: 'device', filter: 'counter', max: 1,
+          build: devCfg(function (o) { return { chartType: o.chartType || 'day', title: titled(o, '') }; }), family: 'chart', label: 'Energy chart', custom: true },
+        /* climate and weather */
+        { type: 'setpoint', ddCategory: 'climate', band: 'tile', needs: 'device', filter: 'setpoint', max: 1, build: devCfg(), family: 'setpoint', label: 'Setpoint', custom: true },
+        { type: 'combo-thermostat', ddCategory: 'climate', band: 'tile', needs: 'devices', filter: null, max: 2,
+          build: function (picks) { var l = pickList(picks); return l.length > 1 ? { tempDeviceIdx: pickIdx(l[0]), setpointDeviceIdx: pickIdx(l[1]) } : {}; },
+          slots: [{ label: 'Temperature', filter: 'temp', key: 'tempDeviceIdx' }, { label: 'Setpoint', filter: 'setpoint', key: 'setpointDeviceIdx' }],
+          family: 'setpoint', label: 'Thermostat', custom: true },
+        { type: 'thermostat6', ddCategory: 'climate', band: 'tile', needs: 'device', filter: 'thermostat6', max: 1, build: devCfg(), family: 'thermostat6', label: 'Thermostat 6', custom: true },
+        { type: 'baro', ddCategory: 'climate', band: 'tile', needs: 'device', filter: 'baro', max: 1, build: devCfg(function (o) { return { showGraph: o.showGraph !== false }; }), family: 'chart', label: 'Barometer', custom: true },
+        { type: 'temperature-graph', ddCategory: 'climate', band: 'chart', needs: 'device', filter: 'temp', max: 1,
+          build: devCfg(function (o) { return { chartType: o.chartType || 'last_month', title: titled(o, '') }; }), family: 'chart', label: 'Temperature graph', custom: true },
+        { type: 'rain-chart', ddCategory: 'climate', band: 'chart', needs: 'device', filter: 'rain', max: 1,
+          build: devCfg(function (o) { return { chartType: o.chartType || 'month', title: titled(o, 'Rain') }; }), family: 'chart', label: 'Rain chart', custom: true },
+        { type: 'wind-chart', ddCategory: 'climate', band: 'chart', needs: 'device', filter: 'wind', max: 1,
+          build: devCfg(function (o) { return { chartType: o.chartType || 'month', title: titled(o, 'Wind') }; }), family: 'chart', label: 'Wind chart', custom: true },
+        { type: 'custom-chart', ddCategory: 'climate', band: 'chart', needs: 'devices', filter: 'numeric', max: INSIGHTS_OVERLAY, build: buildCustomChart, family: 'chart', label: 'Chart', custom: true },
+        /* picks are positional: temperature, wind, barometer (a missing one is left out); displayStyle compact | forecast */
+        { type: 'weather', ddCategory: 'climate', band: 'tile', needs: 'device', filter: 'temp', max: 3,
+          build: function (picks, o) {
+              var l = Array.isArray(picks) ? picks : [], c = {};
+              ['tempIdx', 'windIdx', 'baroIdx'].forEach(function (k, i) { if (l[i] != null && l[i] !== '') c[k] = pickIdx(l[i]); });
+              c.displayStyle = o && o.displayStyle === 'forecast' ? 'forecast' : 'compact';
+              return c;
+          },
+          slots: [{ label: 'Temperature', filter: 'temp', key: 'tempIdx' }, { label: 'Wind', filter: 'wind', key: 'windIdx', optional: true },
+                  { label: 'Barometer', filter: 'baro', key: 'baroIdx', optional: true }],
+          family: 'weather', label: 'Weather', custom: true },
+        { type: 'weather-forecast', ddCategory: 'climate', band: 'chart', needs: 'none', filter: null, max: 1,
+          build: constCfg(function (o) { return { days: clamp(o.days | 0 || 7, 1, 14) }; }), family: 'forecast', label: 'Forecast', custom: true },
+        { type: 'sun-info', ddCategory: 'climate', band: 'kpi', needs: 'none', filter: null, max: 1, build: constCfg(function () { return {}; }), family: 'sunmoon', label: 'Sun', custom: true },
+        { type: 'moon-phase', ddCategory: 'climate', band: 'tile', needs: 'none', filter: null, max: 1, build: constCfg(function () { return {}; }), family: 'sunmoon', label: 'Moon', custom: true },
+        /* system and monitors */
+        { type: 'camera-feed', ddCategory: 'info', band: 'chart', needs: 'camera', filter: null, max: 1,
+          build: function (picks) { var l = pickList(picks); return l.length ? { cameraIdx: pickIdx(l[0]), refreshInterval: 5, showName: true } : {}; }, family: 'camera', label: 'Camera', custom: true },
+        { type: 'activity-log', ddCategory: 'system', band: 'list', needs: 'none', filter: null, max: 1, build: constCfg(function (o) { return { maxItems: clamp(o.maxItems | 0 || 15, 5, 50) }; }), family: 'log', label: 'Activity', custom: true },
+        { type: 'domoticz-log', ddCategory: 'system', band: 'list', needs: 'none', filter: null, max: 1, build: constCfg(function (o) { return { maxEntries: clamp(o.maxEntries | 0 || 50, 1, 200) }; }), family: 'log', label: 'Log', custom: true },
+        { type: 'system-status', ddCategory: 'system', band: 'kpi', needs: 'none', filter: null, max: 1, build: constCfg(function () { return {}; }), family: 'monitor', label: 'System', custom: true },
+        { type: 'battery-monitor', ddCategory: 'system', band: 'list', needs: 'none', filter: null, max: 1,
+          build: constCfg(function (o) { return { threshold: clamp(o.threshold | 0 || 40, 1, 100), sortBy: o.sortBy === 'name' ? 'name' : 'level' }; }), family: 'monitor', label: 'Batteries', custom: true },
+        { type: 'timeout-monitor', ddCategory: 'system', band: 'list', needs: 'none', filter: null, max: 1,
+          build: constCfg(function (o) { return { sortBy: o.sortBy === 'name' ? 'name' : 'lastUpdate' }; }), family: 'monitor', label: 'Timeouts', custom: true },
+        /* url and content widgets: empty config shows their own placeholder */
+        { type: 'google-calendar', ddCategory: 'content', band: 'list', needs: 'url', filter: null, max: 1, build: urlCfg('calendarUrl'), family: 'url', label: 'Calendar', custom: true },
+        { type: 'rss-feed', ddCategory: 'content', band: 'list', needs: 'url', filter: null, max: 1, build: urlCfg('feedUrl'), family: 'url', label: 'RSS feed', custom: true },
+        /* build() yields {} on purpose (no raw HTML from the wizard); the unused spec fields (needs, max, custom) are for the upcoming Custom mode */
+        { type: 'html-widget', ddCategory: 'content', band: 'chart', needs: 'content', filter: null, max: 1,
+          build: function () { return {}; }, family: 'url', label: 'HTML', custom: true },
+        { type: 'image-widget', ddCategory: 'content', band: 'tile', needs: 'url', filter: null, max: 1, build: urlCfg('url'), family: 'url', label: 'Image', custom: true },
+        { type: 'iframe-embed', ddCategory: 'content', band: 'chart', needs: 'url', filter: null, max: 1, build: urlCfg('url'), family: 'url', label: 'Embed', custom: true }
+    ];
+    var SPEC_BY_TYPE = {};
+    WIDGET_SPECS.forEach(function (sp) { SPEC_BY_TYPE[sp.type] = sp; });
+    var SPEC_BAND_TYPES = { 'quick-stat': 1, 'kwh-top-consumers': 1, 'water-summary': 1, 'weather': 1, 'weather-forecast': 1, 'sun-info': 1, 'moon-phase': 1,
+                            'camera-feed': 1, 'system-status': 1, 'battery-monitor': 1, 'timeout-monitor': 1, 'activity-log': 1, 'domoticz-log': 1,
+                            'google-calendar': 1, 'rss-feed': 1, 'html-widget': 1, 'iframe-embed': 1, 'image-widget': 1 };
+
     /* ── names ─────────────────────────────────────────────────────── */
 
     function uniqueName(base, names) {
@@ -226,16 +490,26 @@
         opts = opts || {};
         var cap = parseInt(opts.cap, 10);
         if (!isFinite(cap)) cap = DEFAULT_CAP;
+        var template = TEMPLATES.indexOf(templateId(opts.template)) >= 0 ? templateId(opts.template) : 'overview';
+        var def = TEMPLATE_DEF[template];
+        var panelW = parseInt(opts.panelW, 10);
         return {
-            template: ['overview', 'lights', 'energy', 'climate'].indexOf(opts.template) >= 0 ? opts.template : 'overview',
-            density: opts.density === 'comfortable' ? 'comfortable' : 'dense',
+            template: template,
+            period: PERIODS.indexOf(opts.period) >= 0 ? opts.period : DEFAULT_PERIOD,
+            density: def.forceComfortable || opts.density === 'comfortable' ? 'comfortable' : 'dense',
             compact: opts.compact !== false,
-            headers: opts.headers !== false,
+            headers: !def.noHeaders && opts.headers !== false,
             hero: opts.hero !== false,
+            summaryLists: opts.summaryLists !== false,
             cap: clamp(cap, MIN_CAP, MAX_CAP),
-            plans: Array.isArray(opts.plans) ? opts.plans.map(String) : null,
+            /* room side panel: the templates with a panel only (overview, lights, wall panel) */
+            roomPanel: def.panel && (opts.roomPanel === 'off' || opts.roomPanel === 'all') ? opts.roomPanel : (def.panel ? 'auto' : 'off'),
+            panelSide: opts.panelSide === 'left' ? 'left' : 'right',
+            panelW: panelW === 8 ? 8 : 6,
+            plans: template !== 'custom' && Array.isArray(opts.plans) ? opts.plans.map(String) : null,
             unassigned: opts.unassigned !== false,
-            favoritesOnly: !!opts.favoritesOnly,
+            favoritesOnly: template !== 'custom' && !!opts.favoritesOnly,
+            selection: template === 'custom' ? normaliseSelection(opts.selection) : null,
             energyExclude: Array.isArray(opts.energyExclude) ? opts.energyExclude.map(String) : []
         };
     }
@@ -358,19 +632,50 @@
         text:    { h: 2 },
         room:    { h: 8, hDense: 4 },
         feature: { h: 5, hDense: 4 },
-        header:  { h: 1 }
+        list:    { h: 5, hDense: 4 },   /* lists and logs (quick-stat, monitors, calendar, ...); a quick-stat sets its own height (item.rowH) */
+        header:  { h: 1 },
+        /* fill bands (see packFill): the widths come from each item's preferred width and grow to the full row, no SPLITS */
+        now:     { h: 3 },              /* weather: the weather, sun, moon and forecast widgets in one row */
+        health:  { h: 4 },              /* system: system-status is at most 4 high, so the whole row is h4 in both densities */
+        cams:    { h: 4 },              /* wall panel cameras */
+        flow:    { h: 4, hDense: 3 }    /* weather charts, with the few sensor tiles that fit among them */
     };
+    var FILL_BAND = /^(now|health|cams|flow)$/;
+    /* preferred widths (of 24) of the widgets in a fill band; any other chart is 8, anything else 4 */
+    var PREF_W = { 'weather': 6, 'sun-info': 4, 'moon-phase': 4, 'weather-forecast': 10, 'camera-feed': 8 };
     /* Widgets that need the taller dense hero row. setpoint and gauge never reach the hero today (setpoints are
        paired into combo-thermostat first, the hero takes clock / outdoor / p1 / combo only); they stay so a
        future hero item of those types gets the height its limits ask for. */
     var HERO_TALL = /^(combo-thermostat|setpoint|gauge|p1-electricity)$/;
     /* bands are stacked in this order; restrictBands rebuilds a section's bands in it too */
-    var BAND_ORDER = ['feature', 'kpi', 'tile', 'compact', 'text', 'pair', 'chart', 'room'];
+    var BAND_ORDER = ['now', 'health', 'cams', 'flow', 'feature', 'kpi', 'tile', 'compact', 'list', 'text', 'pair', 'chart', 'room'];   /* list before text: a text sensor fills the gap beside a narrow list */
     var SPLITS = { 1: [[24]], 2: [[12, 12], [8, 16], [16, 8]], 3: [[8, 8, 8]], 4: [[6, 6, 6, 6]], 5: [[5, 5, 5, 5, 4]], 6: [[4, 4, 4, 4, 4, 4]] };
     var ROW_SIZES = [6, 5, 4, 3, 2, 1];
     var PAIR_SPLITS = [[8, 16], [16, 8], [12, 12]];
     var PAIR2_SPLIT = [[4, 8, 4, 8]];                               /* two pairs on one row (dense) */
     var FEATURE_SPLITS = { 1: [[24]], 2: [[12, 12]], 3: [[12, 6, 6]], 4: [[10, 6, 4, 4]] };   /* energy-dashboard + companions */
+    /* A split written for 24 columns on a narrower area (the main area beside a side panel): every width scaled by
+       cols / 24 with largest-remainder rounding so the widths sum to cols (at least 1 each); at 24 it is the input.
+       It knows nothing of a widget's minW: fitRow rejects a split that gives a widget less than its minW. */
+    function scaleSplit(sp, cols) {
+        cols = cols || COLS;
+        if (cols === COLS) return sp.slice();
+        var exact = sp.map(function (w) { return w * cols / COLS; }), out = exact.map(function (v) { return Math.max(1, Math.floor(v)); });
+        var left = cols - out.reduce(function (a, b) { return a + b; }, 0);
+        var order = exact.map(function (v, i) { return { i: i, f: v - Math.floor(v) }; })
+            .sort(function (a, b) { return (b.f - a.f) || (a.i - b.i); });
+        for (var k = 0; left > 0 && order.length; k++, left--) out[order[k % order.length].i]++;
+        for (k = out.length - 1; left < 0 && k >= 0; k--) { while (left < 0 && out[k] > 1) { out[k]--; left++; } }
+        return out;
+    }
+    /* a list of splits (or a { n: splits } table) for cols columns */
+    function splitsFor(list, cols) {
+        if (!list || !cols || cols === COLS) return list;
+        if (Array.isArray(list)) return list.map(function (sp) { return scaleSplit(sp, cols); });
+        var out = {};
+        Object.keys(list).forEach(function (n) { out[n] = splitsFor(list[n], cols); });
+        return out;
+    }
     var FEATURE_MIN_H = 4;   /* the energy-dashboard is never laid out below this height */
 
     function isDense(o) { return !!(o && o.density === 'dense'); }
@@ -383,9 +688,14 @@
         if (band === 'hero') return 4;
         if (band === 'kpi' || band === 'tile') return dense ? 6 : 4;
         if (band === 'compact') return 6;
+        if (band === 'now') return 6;
+        if (band === 'health') return 4;
+        if (band === 'cams' || band === 'flow') return 3;
+        if (band === 'list' && o && o.template === 'system') return 3;   /* activity, top consumers and the log share one row */
         /* room: in comfortable mode a room is always alone in its row (only dense merges neighbouring room-only
            sections), so the 2 is never reached there; it only keeps the table total */
-        if (band === 'chart' || band === 'room') return dense ? 3 : 2;
+        if (band === 'chart' && o && o.template === 'wallpanel') return 3;   /* up to three cameras side by side */
+        if (band === 'chart' || band === 'room' || band === 'list') return dense ? 3 : 2;
         if (band === 'text') return 2;
         return 1;
     }
@@ -427,24 +737,25 @@
     /* Widths for one row of items (in order). The first split whose widths all fit the items' limits wins; otherwise
        each split is clamped and the one with the largest total wins (ties: the earlier). Any gap stays at the row
        end. null when nothing fits (no split for this count, a clamp overflows 24, or an item rejects h). */
-    function fitRow(items, h, splits) {
-        var n = items.length, list = splits || SPLITS[n], best = null, i, s;
+    function fitRow(items, h, splits, cols) {
+        cols = cols || COLS;
+        var n = items.length, list = splits || splitsFor(SPLITS[n], cols), best = null, i, s;
         if (!list || !n) return null;
         for (i = 0; i < n; i++) if (!acceptsH(items[i], h)) return null;
         for (s = 0; s < list.length; s++) {
             var sp = list[s];
             if (sp.length !== n) continue;
             var inRange = sp.every(function (w, k) { var L = itemLimits(items[k]); return w >= L.minW && w <= L.maxW; });
-            if (inRange) return { widths: sp.slice(), gap: COLS - sp.reduce(function (a, b) { return a + b; }, 0) };
+            if (inRange) return { widths: sp.slice(), gap: cols - sp.reduce(function (a, b) { return a + b; }, 0) };
         }
         for (s = 0; s < list.length; s++) {
             if (list[s].length !== n) continue;
             var ws = list[s].map(function (w, k) { var L = itemLimits(items[k]); return clamp(w, L.minW, L.maxW); });
             var sum = ws.reduce(function (a, b) { return a + b; }, 0);
-            if (sum > COLS) continue;
+            if (sum > cols) continue;
             if (!best || sum > best.sum) best = { widths: ws, sum: sum };
         }
-        return best ? { widths: best.widths, gap: COLS - best.sum } : null;
+        return best ? { widths: best.widths, gap: cols - best.sum } : null;
     }
 
     /* Band of an item (not for hero, header or pairs). The compact option is applied once, in prepare(). */
@@ -457,15 +768,18 @@
         if (w === 'text-sensor') return 'text';
         if (w === 'dz-device' && it.wide) return 'text';
         if (w === 'dz-device' && it.compact) return 'compact';
-        return 'tile';
+        if (w === 'quick-actions') return it.config && it.config.layout ? 'list' : 'kpi';   /* list layout is taller than a kpi */
+        /* only the types added with the spec table use their spec band; every type placed before keeps 'tile' */
+        return SPEC_BAND_TYPES[w] ? SPEC_BY_TYPE[w].band : 'tile';
     }
 
     /* tile order inside a band: summaries first, then controls; per template */
     var TILE_RANK = {
-        overview: { temp: 1, baro: 2, weather: 3, setpoint: 4, combo: 4, p1: 5, gas: 5, kwh: 5, meter: 6, other: 7,
+        overview: { temp: 1, baro: 2, weather: 3, setpoint: 4, thermostat6: 4, combo: 4, p1: 5, gas: 5, kwh: 5, meter: 6, other: 7,
                     dimmer: 10, color: 11, selector: 12, blinds: 13, scene: 14, light: 15, trigger: 16 },
         lights:   { scene: 1, dimmer: 2, color: 3, selector: 4, blinds: 5, light: 6, trigger: 7 },
-        climate:  { combo: 1, setpoint: 1, temp: 2, baro: 3, weather: 4 }
+        temperature: { combo: 1, setpoint: 1, thermostat6: 1, temp: 2 },
+        custom: {}   /* every role the same rank: the order the user picked */
     };
     function tileRank(it, template) {
         var t = TILE_RANK[template] || TILE_RANK.overview;
@@ -529,11 +843,38 @@
         return s.hFallback;
     }
 
+    function prefW(it) {
+        return PREF_W[it.widget] || (/^(energy-chart|temperature-graph|rain-chart|wind-chart|custom-chart)$/.test(it.widget) ? 8 : 4);
+    }
+    /* Widths for a fill row: every item starts at its preferred width (clamped to its limits), then the row grows one
+       column at a time, round robin from the first item, up to each maxW, or shrinks from the last item, down to each
+       minW, until it is cols wide. A gap is left only when every item is at its maxW. null when even the minimum is wider. */
+    function growFit(items, cols) {
+        var w = [], sum = 0, i, moved;
+        function hi(k) { return Math.min(itemLimits(items[k]).maxW, cols); }
+        for (i = 0; i < items.length; i++) { w.push(clamp(prefW(items[i]), itemLimits(items[i]).minW, hi(i))); sum += w[i]; }
+        for (moved = true; sum < cols && moved;) {
+            moved = false;
+            for (i = 0; i < items.length && sum < cols; i++) if (w[i] < hi(i)) { w[i]++; sum++; moved = true; }
+        }
+        for (moved = true; sum > cols && moved;) {
+            moved = false;
+            for (i = items.length - 1; i >= 0 && sum > cols; i--) if (w[i] > itemLimits(items[i]).minW) { w[i]--; sum--; moved = true; }
+        }
+        return sum > cols || !items.length ? null : { widths: w, gap: cols - sum };
+    }
+
     /* bands: [{ band, items }] in the order to stack. Returns { rows: [{ band, h, cells: [{ item, x, w }] }], warnings }.
        Every row has one height, widths sum to 24 or the gap is at the row end (and in warnings). */
-    function packBands(bands, registry, o) {
-        var rows = [], warnings = [];
-        function limit(it) { it.limits = limitsFor(it.widget, !!it.compact, registry) || itemLimits({}); }
+    function packBands(bands, registry, o, side) {
+        var rows = [], warnings = [], cols = (o && o.cols) || COLS, sideDone = false;
+        function SP(list) { return splitsFor(list, cols); }
+        function limit(it) {
+            var L = limitsFor(it.widget, !!it.compact, registry) || itemLimits({});
+            if (it.widget === 'quick-actions') L = Object.assign({}, L, { maxW: Math.max(L.minW, Math.min(L.maxW, scaleCap())) });
+            it.limits = L;
+        }
+        function scaleCap() { return Math.max(1, Math.round(ACTIONS_MAX_W * cols / COLS)); }
         function push(band, h, items, fit) {
             var x = 0, cells = items.map(function (it, i) { var c = { item: it, x: x, w: fit.widths[i] }; x += fit.widths[i]; return c; });
             var row = { band: band, h: h, cells: cells };
@@ -542,8 +883,8 @@
         }
         function single(band, it, h) {
             var L = itemLimits(it), hh = clamp(h, L.minH, L.maxH);
-            var fit = fitRow([it], hh) || { widths: [clamp(COLS, L.minW, L.maxW)], gap: 0 };
-            fit.gap = COLS - fit.widths[0];
+            var fit = fitRow([it], hh, null, cols) || { widths: [clamp(cols, L.minW, Math.min(L.maxW, cols))], gap: 0 };
+            fit.gap = cols - fit.widths[0];
             push(band, hh, [it], fit);
             if (hh !== h) warnings.push({ row: rows.length - 1, band: band, degraded: true, items: [it.idx] });
         }
@@ -554,7 +895,7 @@
             for (var t = 0; t < tries.length; t++) {
                 var counts = n === 1 ? [1] : rowCounts(n, tries[t]), at = 0, fits = [];
                 var good = counts.every(function (c) {
-                    var f = fitRow(items.slice(at, at + c), h); at += c; fits.push(f); return !!f;
+                    var f = fitRow(items.slice(at, at + c), h, null, cols); at += c; fits.push(f); return !!f;
                 });
                 if (!good) continue;
                 at = 0;
@@ -568,11 +909,33 @@
             if (!isDense(o)) return s.h;
             return items.some(function (it) { return HERO_TALL.test(it.widget); }) ? s.hTall : s.hDense;
         }
+        /* a list row is as tall as its tallest quick-stat (item.rowH), else the band height */
+        function listH(items) {
+            var hs = items.map(function (it) { return it.rowH; }).filter(function (v) { return v > 0; });
+            return hs.length ? Math.max.apply(null, hs) : bandH('list', o);
+        }
         function plain(band, items) {
-            var h = band === 'hero' ? heroH(items) : bandH(band, o), ok = [];
+            var h = band === 'hero' ? heroH(items) : (band === 'list' ? listH(items) : bandH(band, o)), ok = [];
             items.forEach(function (it) { limit(it); });
             items.forEach(function (it) { if (!acceptsH(it, h)) single(band, it, h); else ok.push(it); });
             chunked(band, ok, h);
+        }
+        /* A tile band that ended with one item alone on its row (a single favourite, or the one left after a camera row took
+           its share) joins the row before it when the two fit together with no gap (at most 5 items, the row's height
+           accepted by the tile): the alternative is a half empty row. */
+        function absorbLone() {
+            var at = rows.length - 1, last = rows[at], prev = rows[at - 1];
+            if (!last || !prev || last.cells.length !== 1 || last.degraded || cols - last.cells[0].w <= 0) return;
+            if (!/^(hero|now|cams|flow|tile|compact|kpi|list)$/.test(prev.band) || prev.cells.length > 4) return;
+            var it = last.cells[0].item;
+            if (!acceptsH(it, prev.h)) return;
+            var items = prev.cells.map(function (c) { return c.item; }).concat([it]);
+            var fit = items.every(function (m) { return acceptsH(m, prev.h); }) ? growFit(items, cols) : null;
+            if (!fit || fit.gap !== 0) return;
+            var x = 0;
+            prev.cells = items.map(function (m, j) { var c = { item: m, x: x, w: fit.widths[j] }; x += c.w; return c; });
+            rows.pop();
+            warnings = warnings.filter(function (w) { return w.row < at - 1 || (w.row === at - 1 && w.degraded); });
         }
         function packPairs(group) {
             var k = 0;
@@ -580,12 +943,12 @@
                 if (isDense(o) && k + 1 < group.length) {
                     var four = group[k].items.concat(group[k + 1].items), h4 = BAND_SPEC.pair.hDense;
                     four.forEach(limit);
-                    var f4 = four.every(function (it) { return acceptsH(it, h4); }) ? fitRow(four, h4, PAIR2_SPLIT) : null;
+                    var f4 = four.every(function (it) { return acceptsH(it, h4); }) ? fitRow(four, h4, SP(PAIR2_SPLIT), cols) : null;
                     if (f4 && f4.gap === 0) { push('pair', h4, four, f4); k += 2; continue; }
                 }
                 var b = group[k++];
                 b.items.forEach(limit);
-                var h = pairH(b.items, o), fit = fitRow(b.items, h, PAIR_SPLITS);
+                var h = pairH(b.items, o), fit = fitRow(b.items, h, SP(PAIR_SPLITS), cols);
                 if (fit) { push('pair', h, b.items, fit); continue; }
                 plain(bandOf(b.items[0]), [b.items[0]]);
                 plain('chart', [b.items[1]]);
@@ -595,9 +958,9 @@
         function packFeature(items) {
             items.forEach(limit);
             /* the energy-dashboard never goes below h4 (its floor in a feature row): no h3 fallback */
-            var hs = [bandH('feature', o), FEATURE_MIN_H].filter(function (h, i, a) { return a.indexOf(h) === i; }), splits = FEATURE_SPLITS[items.length];
+            var hs = [bandH('feature', o), FEATURE_MIN_H].filter(function (h, i, a) { return a.indexOf(h) === i; }), splits = SP(FEATURE_SPLITS[items.length]);
             for (var i = 0; splits && i < hs.length; i++) {
-                var fit = fitRow(items, hs[i], splits);
+                var fit = fitRow(items, hs[i], splits, cols);
                 if (fit) { push('feature', hs[i], items, fit); return; }
             }
             items.forEach(function (it) { single('feature', it, bandH('feature', o)); });
@@ -605,8 +968,8 @@
         /* a wide text item fills the end gap of the row before it when that row's height suits it */
         function fillGap(it) {
             var last = rows[rows.length - 1];
-            if (!last || !/^(tile|compact|kpi)$/.test(last.band)) return false;
-            var used = last.cells.reduce(function (a, c) { return a + c.w; }, 0), gap = COLS - used, L = itemLimits(it);
+            if (!last || !/^(tile|compact|kpi|list)$/.test(last.band)) return false;
+            var used = last.cells.reduce(function (a, c) { return a + c.w; }, 0), gap = cols - used, L = itemLimits(it);
             if (gap < L.minW || last.h < L.minH || last.h > L.maxH) return false;
             var w = Math.min(gap, L.maxW), at = rows.length - 1;
             last.cells.push({ item: it, x: used, w: w });
@@ -614,6 +977,63 @@
             if (gap - w > 0) warnings.push({ row: at, band: last.band, gap: gap - w, items: last.cells.map(function (c) { return c.item.idx; }) });
             return true;
         }
+        /* A side item (quick-actions) takes the last columns of the first row that can hold it: a row of tile, compact, kpi or
+           list items with at most 5 of them, at least item.sideH high (so every action keeps its line). The block is
+           6 wide (ACTIONS_MAX_W) beside 1 to 3 other items, 4 wide beside 4 or 5; the row's own items are re-split over the
+           columns that are left, so the row stays full. Nothing else moves. */
+        function attachSide(it) {
+            limit(it);
+            var L = itemLimits(it);
+            /* the rows of tiles first; a camera row (the wall panel, h4) only when no row of tiles takes the block */
+            for (var r = 0, pass = 0; pass < 2; r++) {
+                if (r >= rows.length) { pass++; r = -1; continue; }
+                var row = rows[r], k = row.cells.length;
+                if (!(pass ? /^cams$/ : /^(tile|compact|kpi|list)$/).test(row.band) || k > 5 || !acceptsH(it, row.h) || row.h < (it.sideH || 0)) continue;
+                var aw = clamp(k + 1 <= 3 ? scaleCap() : scaleSplit(SPLITS[k + 1][0], cols)[k], L.minW, L.maxW);
+                var items = row.cells.map(function (c) { return c.item; });
+                var fit = fitRow(items, row.h, splitsFor(SPLITS[k], cols - aw), cols - aw);
+                if (!fit || fit.gap !== 0) continue;
+                var x = 0;
+                row.cells = items.concat([it]).map(function (m, j) { var c = { item: m, x: x, w: j < k ? fit.widths[j] : aw }; x += c.w; return c; });
+                warnings = warnings.filter(function (w) { return w.row !== r || w.degraded; });
+                return true;
+            }
+            return false;
+        }
+        /* A fill band: rows of rowCounts(n, perRow) items at the band height, each grown to the full width by growFit. A
+           row whose items cannot reach the full width (a lone camera is at most 12 wide) takes items from the band after
+           it (`next`: the tiles that follow), tiles first, until it can (and then the one item that would be left alone, if
+           it is too narrow for a row of its own). */
+        function packFill(band, items, next) {
+            var n = items.length, h = bandH(band, o), at = 0;
+            if (!n) return;
+            items.forEach(limit);
+            if (next) next.items.forEach(limit);   /* every candidate has its limits before capacity() reads them */
+            function capacity(list) { return list.reduce(function (a, it) { return a + Math.min(itemLimits(it).maxW, cols); }, 0); }
+            function pullIndex() {
+                var k = -1, j;
+                for (j = 0; j < next.items.length && k < 0; j++) { limit(next.items[j]); if (next.items[j].widget === 'dz-device' && acceptsH(next.items[j], h)) k = j; }
+                for (j = 0; j < next.items.length && k < 0; j++) if (acceptsH(next.items[j], h)) k = j;
+                return k;
+            }
+            (n === 1 ? [1] : rowCounts(n, bandPerRow(band, o))).forEach(function (c) {
+                var row = items.slice(at, at + c);
+                at += c;
+                var pulled = 0;
+                while (next && capacity(row) < cols) {
+                    var k = pullIndex();
+                    if (k < 0) break;
+                    row.push(next.items.splice(k, 1)[0]);
+                    pulled++;
+                }
+                /* never leave a lone item that is too narrow for a row of its own behind */
+                if (pulled && next.items.length === 1 && capacity(next.items) < cols && acceptsH(next.items[0], h) && row.length < 5) row.push(next.items.pop());
+                var fit = row.every(function (it) { return acceptsH(it, h); }) ? growFit(row, cols) : null;
+                if (fit) push(band, h, row, fit);
+                else row.forEach(function (it) { single(band, it, h); });
+            });
+        }
+        bands = bands.slice();
         var i = 0;
         while (i < bands.length) {
             var b = bands[i];
@@ -626,13 +1046,17 @@
             }
             i++;
             if (b.band === 'feature') packFeature(b.items);
-            else if (b.band === 'text') {
+            else if (FILL_BAND.test(b.band)) {
+                var nx = /^(now|cams)$/.test(b.band) && bands[i] && /^(flow|tile|compact)$/.test(bands[i].band) ? (bands[i] = { band: bands[i].band, items: bands[i].items.slice() }) : null;
+                packFill(b.band, b.items, nx);
+            } else if (b.band === 'text') {
                 var rest = [];
                 b.items.forEach(function (it) { limit(it); if (!fillGap(it)) rest.push(it); });
                 plain('text', rest);
-            } else plain(b.band, b.items);
+            } else { plain(b.band, b.items); if (/^(tile|compact)$/.test(b.band)) absorbLone(); }
         }
-        return { rows: rows, warnings: warnings };
+        if (side) { sideDone = attachSide(side); if (!sideDone) plain(side.rowH ? 'list' : 'kpi', [side]); }
+        return { rows: rows, warnings: warnings, sideDone: sideDone };
     }
 
     /* ── energy roles ──────────────────────────────────────────────── */
@@ -658,12 +1082,71 @@
     function isTempLike(d) { return /^Temp/.test(String(d.Type || '')); }
     function isTextLike(d) { return d.Type === 'General' && /^(Text|Alert)$/.test(String(d.SubType || '')); }
     function isPowerLike(d) { return d.Type === 'Usage' || isKwhMeter(d) || d.Type === 'Current/Energy'; }
+    /* the meters DD's kwh-top-consumers lists (ddKwhTopConsumers.widget.js): not timed out, not P1 hardware (serial 4,
+       LAN 5), not a return / generated meter (SwitchTypeVal 4), kWh only, with something counted today */
+    function topConsumerOk(d) {
+        if (!d || d.HaveTimeout === true || d.HardwareTypeVal === 4 || d.HardwareTypeVal === 5 || d.SwitchTypeVal === 4) return false;
+        if (d.SubType !== 'kWh' && d.Type !== 'kWh') return false;
+        var m = /^([\d.,]+)/.exec(String(d.CounterToday == null ? '' : d.CounterToday));
+        return !!m && (parseFloat(m[1].replace(',', '.')) || 0) > 0;
+    }
     function isCustomSensor(d) { return d.Type === 'General' && d.SubType === 'Custom Sensor'; }
     function always() { return true; }
 
     var RE_BATT = /batt|accu|soc/i, RE_EV = /\bev\b|laad|charg|wallbox/i,
         RE_HP = /heat ?pump|warmtepomp|\bhp\d?\b|cop/i, RE_COP = /\bcop\b/i,
         RE_WATER = /water|wasser|\beau\b/i, RE_OUTSIDE = /buiten|outdoor|outside|garden|tuin/i;
+    /* the overview hero's outdoor test (wider than RE_OUTSIDE, which the energy roles use; do not merge them) */
+    var RE_OUT = /buiten|outdoor|outside|garden|tuin|exterieur|aussen|außen|dehors/i;
+    var RE_WEATHER_HW = /OpenWeatherMap|Buienradar|Weather Underground|Dark ?Sky|AccuWeather|Visual Crossing|Open-?Meteo|Meteo|Tempest/i;
+    /* Outdoor words of outdoorOf: a word that starts with one (Buitenlamp, Tuinlamp), not one inside another word, and not
+       followed by a room word (Tuinkamer, Garden room, Buitenkamer are rooms of the house). */
+    var RE_ROOMW = '(?:room|kamer|zimmer|raum|chambre|salle)';
+    var RE_OUTDOOR = new RegExp('(?:^|[^a-z0-9])(?:(?:buiten|exterieur|aussen|au\\u00dfen|dehors|balkon|(?:achter|voor|hof|dak|zonne|moes|kruid|stads)?(?:tuin|terras))|(?:outdoors?|outside|gardens?|exterior|terraces?|balcon(?:y|ies)|patios?|verandas?)(?![a-z0-9]))(?![\\s_-]*[a-z]{0,6}' + RE_ROOMW + ')', 'i');
+    /* an indoor word in a plan name (Balcony / Upstairs bedroom): a plan with an outdoor and an indoor word is indoor */
+    var RE_INDOOR_PLAN = new RegExp('(?:^|[^a-z0-9])(?:[a-z]*' + RE_ROOMW + 's?|upstairs|downstairs|basement|attic|kitchen|keuken|living|woon[a-z]*|slaap[a-z]*|bedrooms?|bath[a-z]*|zolder|kelder|etage|verdieping|floor|hall)(?![a-z])', 'i');
+    function isStationType(d) { return d.Type === 'Wind' || d.Type === 'Rain' || d.Type === 'UV'; }
+    /* The devices that measure outdoors: { idx: reason }. items: prepared items ({ kind, idx, name, plans, dev }),
+       planById: plan idx to { name }, esettings: the Energy Dashboard settings or null. Any one of these is enough:
+       the Energy Dashboard's outside sensor; an outdoor word in the device name; a plan with an outdoor name (a device in
+       several plans counts only when every plan it is in is outdoor: one indoor plan makes it indoor); a Wind, Rain or UV
+       type, a Visibility or Solar Radiation sub type; weather service hardware (RE_WEATHER_HW). There is deliberately no
+       "same hardware as a weather station" rule: RFXtrx and Netatmo put indoor sensors on the hardware of an outdoor one.
+       A Temp + Humidity + Baro sensor or a lux sensor alone is not outdoor (a weather station is indoors too). */
+    function outdoorOf(items, planById, esettings) {
+        var devs = (Array.isArray(items) ? items : []).filter(function (it) { return it && it.kind === 'device' && it.dev; }), out = {};
+        var res = resolveEnergyRoles(devs.map(function (it) { return it.dev; }), esettings, []);
+        var es = res.by.outside && res.by.outside.source === 'settings' ? res.by.outside : null;
+        function outdoorPlans(plans) {
+            var known = (plans || []).filter(function (p) { return planById && planById[p]; });
+            return known.length > 0 && known.every(function (p) { var nm = planById[p].name; return RE_OUTDOOR.test(nm) && !RE_INDOOR_PLAN.test(nm); });
+        }
+        devs.forEach(function (it) {
+            var d = it.dev, why = '';
+            if (es && es.idx === String(it.idx)) why = 'Energy Dashboard outside sensor';
+            else if (RE_OUTDOOR.test(it.name) || outdoorPlans(it.plans)) why = 'Outdoor name';
+            else if (isStationType(d) || /^(Visibility|Solar Radiation)$/.test(String(d.SubType || ''))) why = 'Weather type';
+            else if (RE_WEATHER_HW.test(String(d.HardwareType || ''))) why = 'Weather service hardware';
+            if (why) out[String(it.idx)] = why;
+        });
+        return out;
+    }
+    /* getforecastconfig reply to "a location is set", the test weather-forecast makes itself (a missing value, NaN
+       and 1,1 mean not configured). Only a yes or no is kept, never the coordinates. null: the setting could not be read
+       (an unusable or ERR reply, or a failed request), which is not the same as "not set". */
+    function forecastLocationFrom(reply) {
+        if (!reply || typeof reply !== 'object' || reply.status === 'ERR') return null;
+        var lat = reply.Latitude, lon = reply.Longitude, a = parseFloat(lat), b = parseFloat(lon);
+        return !(!lat || !lon || isNaN(a) || isNaN(b) || (a === 1 && b === 1));
+    }
+    /* window.my_config (the page's config): rights 2 is an admin; the Domoticz log widget needs one (the cameras only need the
+       camera list to be readable, which getcameras reports) */
+    function isAdmin(cfg) { return !!(cfg && typeof cfg === 'object' && +cfg.userrights === 2); }
+    /* getcameras entries that can be shown: not disabled, in name order */
+    function camerasUsable(list) {
+        return (Array.isArray(list) ? list : []).filter(function (c) { return c && typeof c === 'object' && c.idx != null && String(c.Enabled) !== 'false'; })
+            .sort(function (a, b) { return String(a.Name || '').localeCompare(String(b.Name || '')) || cmpIdx(String(a.idx), String(b.idx)); });
+    }
 
     /* ESettings fields in resolution order, with the type each must fit */
     var ES_ROLES = [
@@ -777,27 +1260,24 @@
         return resolveEnergyRoles(devs, data.energySettings, o.energyExclude);
     }
 
-    /* Energy template: sections of bands, built from the resolved roles. Returns
-       [{ key, title, items, bands }]; bands are { band, items } in section order (pairs: summary, chart). */
-    function buildEnergy(pool, o, registry, esettings, skipped) {
+    /* The energy roles of the eligible devices plus the widget factories both energy-based templates use
+       (energy and insights). pool: prepared items; esettings: ESettings or null. Pushes the left-out roles to
+       `skipped`. Returns { devItems, res, by, placed, live, fromSettings, has, mk, pick, tile, statOr, compactTile,
+       summary(key), chart(key, chartType, title), secs, section(key, title, bands, headerless) }. A role's device is
+       in `placed` from the start; section() appends to secs. */
+    /* The widget factories every builder uses. pool: prepared items. Returns { devItems, itemOf, has, mk, pick, secs,
+       section }. mk(widget, role, r, config, extra): r is { idx } of a device in the pool (or null for a synthetic
+       widget named extra.name). section(key, title, bands, headerless) appends to secs; empty sections are dropped. */
+    function baseKit(pool, o, registry) {
         var devItems = pool.filter(function (it) { return it.kind === 'device'; });
-        var itemOf = {};
+        var itemOf = {}, rank = 0, secs = [];
         devItems.forEach(function (it) { itemOf[it.idx] = it; });
-        var res = resolveEnergyRoles(devItems.map(function (it) { return it.dev; }), esettings, o.energyExclude);
-        var by = res.by, placed = {}, rank = 0, secs = [];
-        res.list.forEach(function (r) {
-            placed[r.idx] = 1;   /* a role's device is never offered again, also when the role is left out */
-            if (r.excluded) skipped.push({ idx: r.idx, name: r.name, reason: 'Left out (' + r.label + ')' });
-        });
-        function live(key) { return by[key] && !by[key].excluded ? by[key] : null; }
-        function fromSettings(key) { var r = live(key); return r && r.source === 'settings' ? r : null; }
         function has(t) { return hasType(t, registry); }
-
         function mk(widget, role, r, config, extra) {
             var base = r ? itemOf[r.idx] : null;
             var it = { kind: base ? 'device' : 'synthetic', idx: base ? base.idx : '', name: base ? base.name : (extra && extra.name) || widget,
                        dev: base ? base.dev : null, plans: [], fav: base ? base.fav : false, widget: widget, role: role,
-                       compact: false, wide: false, config: config, rank: rank++, section: 'energy' };
+                       compact: false, wide: false, config: config, rank: rank++, section: 'energy', guessed: !!(r && r.source === 'guessed') };
             it.limits = limitsFor(widget, false, registry);
             return it;
         }
@@ -806,6 +1286,24 @@
             for (var i = 0; i < types.length; i++) if (has(types[i])) return mk(types[i], role, r, mkConfig(types[i]));
             return null;
         }
+        /* a section of bands into secs (its items get the section key); empty sections are dropped */
+        function section(key, title, bands, headerless) {
+            var items = [];
+            bands.forEach(function (b) { b.items.forEach(function (it) { it.section = key; items.push(it); }); });
+            if (items.length) secs.push({ key: key, title: title, items: items, bands: bands, headerless: !!headerless });   /* layoutSections drops the header only when the section before it emitted */
+        }
+        return { devItems: devItems, itemOf: itemOf, has: has, mk: mk, pick: pick, secs: secs, section: section };
+    }
+    function energyKit(pool, o, registry, esettings, skipped) {
+        var B = baseKit(pool, o, registry), devItems = B.devItems, has = B.has, mk = B.mk, pick = B.pick;
+        var res = resolveEnergyRoles(devItems.map(function (it) { return it.dev; }), esettings, o.energyExclude);
+        var by = res.by, placed = {};
+        res.list.forEach(function (r) {
+            placed[r.idx] = 1;   /* a role's device is never offered again, also when the role is left out */
+            if (r.excluded) skipped.push({ idx: r.idx, name: r.name, reason: 'Left out (' + r.label + ')' });
+        });
+        function live(key) { return by[key] && !by[key].excluded ? by[key] : null; }
+        function fromSettings(key) { var r = live(key); return r && r.source === 'settings' ? r : null; }
         function tile(role, r) {
             return mk('dz-device', role, r, { deviceIdx: r.idx });
         }
@@ -816,14 +1314,43 @@
                 return t === 'stat-counter' ? { deviceIdx: r.idx, label: label, showGraph: !!graph } : { deviceIdx: r.idx };
             });
         }
+        /* the summary widget of a meter role (p1, solar, gas, water); null when the role is absent or left out */
+        function summary(key) {
+            var r = live(key);
+            if (!r) return null;
+            if (key === 'p1') {
+                if (isP1Energy(r.dev) && DD_FILTER.p1(r.dev) && has('p1-electricity')) return mk('p1-electricity', 'p1', r, { deviceIdx: r.idx, showPrice: true });
+                if (isKwhMeter(r.dev) && DD_FILTER.kwh(r.dev) && has('kwh-summary')) return mk('kwh-summary', 'p1', r, { deviceIdx: r.idx, colorToken: energyKwhToken(r.name) });
+                return statOr('p1', r, 'Grid', false);
+            }
+            if (key === 'solar') {
+                return DD_FILTER.kwh(r.dev) && has('kwh-summary') ? mk('kwh-summary', 'solar', r, { deviceIdx: r.idx, colorToken: 'solar' }) : statOr('solar', r, 'Solar', false);
+            }
+            if (key === 'gas') {
+                return DD_FILTER.gas(r.dev) && has('gas-summary') ? mk('gas-summary', 'gas', r, { deviceIdx: r.idx }) : statOr('gas', r, 'Gas', false);
+            }
+            /* water-summary lists the devices DD_FILTER.water accepts; any other counter stays a stat-counter */
+            return DD_FILTER.water(r.dev) && has('water-summary') ? mk('water-summary', 'water', r, { deviceIdx: r.idx }) : statOr('water', r, 'Water', false);
+        }
+        /* an energy-chart of a role's device; the chart's picker only lists counters */
+        function chart(key, chartType, title) {
+            var r = live(key);
+            if (!r || !has('energy-chart') || !DD_FILTER.counter(r.dev)) return null;
+            return mk('energy-chart', 'chart', r, { deviceIdx: r.idx, chartType: chartType, title: title });
+        }
+        return { devItems: devItems, res: res, by: by, placed: placed, live: live, fromSettings: fromSettings, has: has,
+                 mk: mk, pick: pick, tile: tile, statOr: statOr, compactTile: compactTile, summary: summary, chart: chart, secs: B.secs, section: B.section };
+    }
+
+    /* Energy template: sections of bands, built from the resolved roles. Returns
+       [{ key, title, items, bands }]; bands are { band, items } in section order (pairs: summary, chart). */
+    function buildEnergy(pool, o, registry, esettings, skipped) {
+        var K = energyKit(pool, o, registry, esettings, skipped);
+        var devItems = K.devItems, res = K.res, by = K.by, placed = K.placed, secs = K.secs, section = K.section;
+        var live = K.live, fromSettings = K.fromSettings, has = K.has, mk = K.mk, pick = K.pick, tile = K.tile;
+        var statOr = K.statOr, compactTile = K.compactTile;
         /* items into bands by their widget, in the order given */
         function grouped(items) { return assignBands(items.filter(Boolean), 'energy', o, true); }
-        function section(key, title, bands, headerless) {
-            var items = [];
-            bands.forEach(function (b) { b.items.forEach(function (it) { items.push(it); }); });
-            items.forEach(function (it) { it.section = key; });
-            if (items.length) secs.push({ key: key, title: title, items: items, bands: bands, headerless: !!headerless });   /* layoutSections drops the header only when the section before it emitted */
-        }
 
         /* Top: the Energy Dashboard widget (it reads ESettings itself), then self-sufficiency, battery, SoC gauge */
         var top = [];
@@ -870,31 +1397,16 @@
 
         /* Now: one pair per meter (summary 8 + chart 16); a meter without a chart puts its summary in the kpi / tile band */
         var now = [], pairs = [], p1 = live('p1'), solar = live('solar'), gas = live('gas'), water = live('water');
-        function meter(r, summary, chartType, title) {
-            var ch = null;
-            if (r && has('energy-chart') && DD_FILTER.counter(r.dev)) {   /* the chart's picker only lists counters */
-                ch = mk('energy-chart', 'chart', r, { deviceIdx: r.idx, chartType: chartType, title: title });
-            }
+        function meter(key, chartType, title) {
+            var summary = K.summary(key), ch = K.chart(key, chartType, title);
             if (summary && ch) pairs.push({ band: 'pair', items: [summary, ch] });
             else if (summary) now.push(summary);
             else if (ch) now.push(ch);
         }
-        if (p1) {
-            var it1 = null;
-            if (isP1Energy(p1.dev) && DD_FILTER.p1(p1.dev) && has('p1-electricity')) it1 = mk('p1-electricity', 'p1', p1, { deviceIdx: p1.idx, showPrice: true });
-            else if (isKwhMeter(p1.dev) && DD_FILTER.kwh(p1.dev) && has('kwh-summary')) it1 = mk('kwh-summary', 'p1', p1, { deviceIdx: p1.idx, colorToken: energyKwhToken(p1.name) });
-            else it1 = statOr('p1', p1, 'Grid', false);
-            meter(p1, it1, 'day', 'Grid, today');
-        }
-        if (solar) {
-            meter(solar, DD_FILTER.kwh(solar.dev) && has('kwh-summary') ? mk('kwh-summary', 'solar', solar, { deviceIdx: solar.idx, colorToken: 'solar' }) : statOr('solar', solar, 'Solar', false),
-                  'day', 'Solar, today');
-        }
-        if (gas) {
-            meter(gas, DD_FILTER.gas(gas.dev) && has('gas-summary') ? mk('gas-summary', 'gas', gas, { deviceIdx: gas.idx }) : statOr('gas', gas, 'Gas', false),
-                  'week', 'Gas, last 7 days');
-        }
-        if (water) meter(water, statOr('water', water, 'Water', false), 'week', 'Water, last 7 days');
+        meter('p1', 'day', 'Grid, today');
+        meter('solar', 'day', 'Solar, today');
+        meter('gas', 'week', 'Gas, last 7 days');
+        meter('water', 'week', 'Water, last 7 days');
         [p1, solar, gas, water].forEach(function (r) { if (r) placed[r.idx] = 1; });
         section('energy-now', 'Now', grouped(now).concat(pairs));
 
@@ -926,6 +1438,10 @@
             if (ct) { ct.wide = true; cons.push(ct); }
         }
         [batW, cop, txt].forEach(function (r) { if (r) placed[r.idx] = 1; });
+        /* kwh-top-consumers ranks the kWh meters it can read, so it is only worth a widget with two or more of them */
+        if (has('kwh-top-consumers') && devItems.filter(function (it) { return topConsumerOk(it.dev); }).length >= 2) {
+            cons.push(mk('kwh-top-consumers', 'consumers', null, {}, { name: 'Top consumers' }));
+        }
         cons = cons.filter(Boolean);
         section('energy-consumers', 'Consumers', grouped(cons));
 
@@ -942,6 +1458,275 @@
         return secs;
     }
 
+    /* a chart widget for a device the widget's own picker lists (filter); null otherwise */
+    function devChart(K, it, widget, filter, config) {
+        return it && filter(it.dev) && K.has(widget) ? K.mk(widget, 'chart', { idx: it.idx }, config) : null;
+    }
+    /* one custom-chart over temperature sensors (at most INSIGHTS_OVERLAY) */
+    function tempOverlay(K, temps, title, period) {
+        var cc = { range: PERIOD_MAP.custom[period], title: title, showLegend: true };
+        temps.slice(0, INSIGHTS_OVERLAY).forEach(function (it, i) { cc['device' + (i + 1)] = String(it.idx); cc['metric' + (i + 1)] = 'te'; });
+        return K.mk('custom-chart', 'chart', null, cc, { name: title });
+    }
+    /* Room temperature charts (Insights Climate, the Temperature goal's Graphs): one temperature-graph for each of the
+       first INSIGHTS_ROOMS rooms that has a temperature sensor, then one chart over the sensors. devItems: sorted
+       device items, accept(it) leaves sensors out (Temperature leaves the outdoor ones out). Entries may be null. */
+    function roomTempCharts(K, devItems, o, plans, accept) {
+        var inRoom = {}, rooms = [], temps = [], period = o.period;
+        devItems.forEach(function (it) {
+            if (!DD_FILTER.temp(it.dev) || !accept(it)) return;
+            var sec = sectionOf(it, o);
+            if (sec === null) return;
+            (inRoom[sec] = inRoom[sec] || []).push(it);
+        });
+        (plans || []).forEach(function (p) {
+            var list = inRoom[p.idx];
+            if (!list) return;
+            list.forEach(function (it) { temps.push(it); });
+            if (rooms.length < INSIGHTS_ROOMS) rooms.push({ plan: p, it: list[0] });
+        });
+        (inRoom.unassigned || []).forEach(function (it) { temps.push(it); });
+        var out = rooms.map(function (rm) {
+            return devChart(K, rm.it, 'temperature-graph', DD_FILTER.temp,
+                            { deviceIdx: rm.it.idx, chartType: PERIOD_MAP.temp[period], title: headerText(rm.plan.name, 'Room') });
+        });
+        temps = temps.slice(0, INSIGHTS_OVERLAY);
+        if (temps.length >= 2 && K.has('custom-chart')) out.push(tempOverlay(K, temps, 'Temperatures', period));
+        return out;
+    }
+
+    function itemsOf(secs) {
+        var out = [];
+        secs.forEach(function (s) { s.items.forEach(function (it) { out.push(it); }); });
+        return out;
+    }
+    /* Temperature template, post section "Graphs": a temperature-graph for the first rooms with an indoor sensor and one
+       chart over the sensors. src is the device list before the combo pairing; returns sections (maybe none). */
+    function temperatureGraphs(src, o, registry, plans, outdoor) {
+        var K = baseKit(src, o, registry), devItems = K.devItems.slice().sort(cmpItems);
+        var items = roomTempCharts(K, devItems, o, plans, function (it) { return !outdoor[it.idx]; }).filter(Boolean);
+        if (items.length) K.section('temperature-graphs', 'Graphs', [{ band: 'chart', items: items }]);
+        return K.secs.map(function (s) { s.energy = true; return s; });
+    }
+
+    /* Insights template: charts to analyse, over the period the user picked (o.period). Sections of bands as
+       buildEnergy returns them: Today (kpi), Energy history, Climate, Weather (chart bands). A chart is only
+       built for a device the widget's own picker would list (DD_FILTER); empty sections are dropped. */
+    function buildInsights(pool, o, registry, esettings, skipped, plans) {
+        var K = energyKit(pool, o, registry, esettings, skipped);
+        var has = K.has, mk = K.mk, secs = K.secs, section = K.section, period = o.period;   /* o is normalised */
+        function charts(items) { items = items.filter(Boolean); return items.length ? [{ band: 'chart', items: items }] : []; }
+        function dev(it, widget, filter, config) { return devChart(K, it, widget, filter, config); }
+        var devItems = K.devItems.slice().sort(cmpItems);
+
+        /* the meters: energy roles in a fixed order, then the other counters nobody took */
+        var meters = [];
+        ['p1', 'solar', 'gas', 'water'].forEach(function (k) { if (K.live(k)) meters.push({ r: K.live(k), label: K.live(k).label }); });
+        K.res.extras.forEach(function (r) { if (!r.excluded) meters.push({ r: r, label: r.label === 'Other' ? headerText(r.name, 'Meter') : r.label }); });
+        devItems.forEach(function (it) {
+            if (K.placed[it.idx] || !/^(p1|gas|kwh|meter)$/.test(it.role)) return;
+            K.placed[it.idx] = 1;
+            meters.push({ r: { idx: it.idx, dev: it.dev, name: it.name }, label: headerText(it.name, 'Meter') });
+        });
+        /* chartable meters first (stable: role order is kept within each group), then the cap; a meter the chart picker
+           would not list still gets its Today kpi while it is within the cap */
+        meters = meters.filter(function (m) { return DD_FILTER.counter(m.r.dev); })
+            .concat(meters.filter(function (m) { return !DD_FILTER.counter(m.r.dev); }));
+        meters.slice(INSIGHTS_METERS).forEach(function (m) {
+            skipped.push({ idx: m.r.idx, name: m.r.name, reason: 'Over the meter limit (' + INSIGHTS_METERS + ')' });
+        });
+        meters = meters.slice(0, INSIGHTS_METERS);
+
+        /* Today: a kpi per meter and the outside temperature */
+        var today = meters.map(function (m) {
+            var r = m.r;
+            if (isKwhMeter(r.dev) && DD_FILTER.kwh(r.dev) && has('kwh-summary')) return mk('kwh-summary', 'kwh', r, { deviceIdx: r.idx, colorToken: energyKwhToken(r.name) });
+            if (DD_FILTER.gas(r.dev) && has('gas-summary')) return mk('gas-summary', 'gas', r, { deviceIdx: r.idx });
+            /* DD's stat-counter has no device filter, and real meters carry a SwitchType string ('Energy', 'Gas', 'Water') */
+            if (has('stat-counter')) return mk('stat-counter', 'meter', r, { deviceIdx: r.idx, label: m.label, showGraph: true });
+            if (!(has('energy-chart') && DD_FILTER.counter(r.dev))) skipped.push({ idx: r.idx, name: r.name, reason: 'No widget type available for this meter' });
+            return null;
+        });
+        var outside = K.live('outside');
+        if (outside && DD_FILTER.temp(outside.dev) && DD_FILTER.numeric(outside.dev) && has('stat-counter')) {
+            today.push(mk('stat-counter', 'temp', outside, { deviceIdx: outside.idx, label: 'Outside', showGraph: true }));
+        }
+        section('insights-today', 'Today', assignBands(today.filter(Boolean), 'insights', o, true));
+
+        /* Energy history: the picked period for every meter, the next longer one and the year comparison for the first */
+        var types = PERIOD_MAP.energy[period], hist = [], longer = [];
+        function energyChart(m, type) {
+            var r = m.r;
+            return has('energy-chart') && DD_FILTER.counter(r.dev)
+                ? mk('energy-chart', 'chart', r, { deviceIdx: r.idx, chartType: type, title: m.label + ', ' + ENERGY_TYPE_LABEL[type] }) : null;
+        }
+        var main = meters.filter(function (m) { return DD_FILTER.counter(m.r.dev); })[0];
+        meters.forEach(function (m) {
+            hist.push(energyChart(m, types[0]));
+            if (m === main) {
+                types.slice(1).forEach(function (t) { longer.push(energyChart(m, t)); });
+                longer.push(energyChart(m, PERIOD_MAP.energyCompare));
+            }
+        });
+        section('insights-energy', 'Energy history', charts(hist.concat(longer)));
+
+        /* Climate: one temperature graph for each of the first rooms that has a temperature sensor, then one chart over the sensors */
+        section('insights-climate', 'Climate', charts(roomTempCharts(K, devItems, o, plans, always)));
+
+        /* Weather: rain, wind (and its direction), barometer with its 24 hour graph */
+        function first(filter) { return devItems.filter(function (it) { return filter(it.dev); })[0] || null; }
+        var rain = first(DD_FILTER.rain), wind = first(DD_FILTER.wind), baro = first(DD_FILTER.baro), weather = [];
+        weather.push(dev(rain, 'rain-chart', DD_FILTER.rain, rain && { deviceIdx: rain.idx, chartType: PERIOD_MAP.rain[period], title: 'Rain' }));
+        weather.push(dev(wind, 'wind-chart', DD_FILTER.wind, wind && { deviceIdx: wind.idx, chartType: PERIOD_MAP.wind[period], title: 'Wind' }));
+        weather.push(dev(wind, 'wind-chart', DD_FILTER.wind, wind && { deviceIdx: wind.idx, chartType: PERIOD_MAP.windDirection, title: 'Wind direction' }));
+        weather.push(dev(baro, 'baro', DD_FILTER.baro, baro && { deviceIdx: baro.idx, showGraph: true }));
+        section('insights-weather', 'Weather', charts(weather));
+        return secs;
+    }
+
+    /* ── weather, wall panel, system ───────────────────────────────── */
+
+    var WALL_CAMERAS = 3;
+    function nowSpec(type) { return SPEC_BY_TYPE[type]; }
+    /* What the weather widgets read: the outdoor temperature (the Energy Dashboard's outside sensor, else the first
+       outdoor temperature sensor), the first wind device and a barometer (an outdoor one first: pressure is the same
+       indoors). devItems: device items; outdoor: outdoorOf(). Returns { temp, wind, baro, outTemps } (items or null). */
+    function weatherPick(devItems, outdoor, esettings) {
+        var sorted = devItems.slice().sort(cmpItems);
+        function first(filter, only) { return sorted.filter(function (it) { return filter(it.dev) && (!only || only(it)); })[0] || null; }
+        var outTemps = sorted.filter(function (it) { return outdoor[it.idx] && DD_FILTER.temp(it.dev) && DD_FILTER.numeric(it.dev); });
+        var res = resolveEnergyRoles(devItems.map(function (it) { return it.dev; }), esettings, []);
+        var es = res.by.outside && res.by.outside.source === 'settings' ? res.by.outside : null;
+        var temp = es ? sorted.filter(function (it) { return it.idx === es.idx && DD_FILTER.temp(it.dev) && DD_FILTER.numeric(it.dev); })[0] || null : null;
+        if (!temp) temp = outTemps[0] || null;
+        return { temp: temp, wind: first(DD_FILTER.wind), baro: first(DD_FILTER.baro, function (it) { return outdoor[it.idx]; }) || first(DD_FILTER.baro), outTemps: outTemps };
+    }
+    /* the weather widget of a pick (null without a temperature sensor) */
+    function weatherNow(K, pk) {
+        if (!pk.temp || !K.has('weather')) return null;
+        return K.mk('weather', 'weather', { idx: pk.temp.idx }, nowSpec('weather').build([pk.temp.idx, pk.wind && pk.wind.idx, pk.baro && pk.baro.idx], {}));
+    }
+
+    /* Weather template: one section. The weather, sun, moon and forecast widgets share the first row (a row that cannot
+       reach the full width, with no location, takes the next widgets); the outdoor charts follow, with up to three other
+       outdoor sensors as tiles among them (fill bands, see packFill); more sensors are tile rows after the charts.
+       ctx: { outdoor, location }. A forecast and the sun need a location (the forecast is fetched from Open-Meteo by
+       the viewer's browser). */
+    var WEATHER_FLOW_TILES = 3, WALL_BLOCK_MAX = 16, WALL_SCENE_TILES = 8;   /* wall panel: scenes in the block at most / as tiles at most */
+    function buildWeather(pool, o, registry, esettings, ctx) {
+        var K = baseKit(pool, o, registry), has = K.has, mk = K.mk, period = o.period, section = K.section;
+        var devItems = K.devItems.slice().sort(cmpItems), pk = weatherPick(devItems, ctx.outdoor, esettings);
+        function dev(it, widget, filter, config) { return devChart(K, it, widget, filter, config); }
+        var now = [weatherNow(K, pk)];
+        if (ctx.location && has('sun-info')) now.push(mk('sun-info', 'sun', null, nowSpec('sun-info').build([], {}), { name: 'Sun' }));
+        if (has('moon-phase')) now.push(mk('moon-phase', 'moon', null, nowSpec('moon-phase').build([], {}), { name: 'Moon' }));
+        if (ctx.location && has('weather-forecast')) now.push(mk('weather-forecast', 'forecast', null, nowSpec('weather-forecast').build([], { days: 7 }), { name: 'Forecast' }));
+        now = now.filter(Boolean);
+        /* the other outdoor sensors as tiles: temperature, humidity, UV, lux, visibility (wind and rain have their charts) */
+        var others = devItems.filter(function (it) {
+            return ctx.outdoor[it.idx] && it !== pk.temp && (it.role === 'temp' || it.role === 'weather') && !DD_FILTER.wind(it.dev) && !DD_FILTER.rain(it.dev);
+        }).map(function (it) {
+            var t = mk('dz-device', it.role, { idx: it.idx }, { deviceIdx: it.idx });
+            t.compact = o.compact !== false;
+            return t;
+        });
+        var charts = [];
+        if (pk.temp) charts.push(dev(pk.temp, 'temperature-graph', DD_FILTER.temp, { deviceIdx: pk.temp.idx, chartType: PERIOD_MAP.temp[period], title: 'Outdoor temperature' }));
+        if (pk.outTemps.length >= 2 && has('custom-chart')) charts.push(tempOverlay(K, pk.outTemps, 'Outdoor temperatures', period));
+        var rain = devItems.filter(function (it) { return DD_FILTER.rain(it.dev); })[0] || null;
+        charts.push(dev(rain, 'rain-chart', DD_FILTER.rain, rain && { deviceIdx: rain.idx, chartType: PERIOD_MAP.rain[period], title: 'Rain' }));
+        charts.push(dev(pk.wind, 'wind-chart', DD_FILTER.wind, pk.wind && { deviceIdx: pk.wind.idx, chartType: PERIOD_MAP.wind[period], title: 'Wind' }));
+        charts.push(dev(pk.baro, 'baro', DD_FILTER.baro, pk.baro && { deviceIdx: pk.baro.idx, showGraph: true }));
+        charts = charts.filter(Boolean);
+        var few = others.length <= WEATHER_FLOW_TILES, flow = charts.concat(few ? others : []), bands = [];
+        if (now.length) bands.push({ band: 'now', items: now });
+        if (flow.length) bands.push({ band: 'flow', items: flow });
+        if (!few) assignBands(others, 'weather', o, true).forEach(function (b) { bands.push(b); });
+        section('weather', 'Weather', bands);
+        return K.secs;
+    }
+
+    /* Wall panel: the hero row (clock, weather, forecast), up to WALL_CAMERAS cameras, the scenes as a side block of the
+       favourites, the favourite devices and, with the panel on, one dz-room section per room. ctx: { outdoor, location,
+       cameras (usable, in name order), plans, rooms (rooms wanted) }. Returns { hero, secs, alt, scenes }: alt is secs
+       without the scenes block (used when it finds no row to join) and scenes the scenes it holds. */
+    function buildWallpanel(pool, o, registry, esettings, ctx, skipped, wm, probe) {
+        var K = baseKit(pool, o, registry), has = K.has, mk = K.mk, section = K.section, hero = [];
+        var pk = weatherPick(K.devItems, ctx.outdoor, esettings);
+        if (has('clock')) hero.push({ kind: 'synthetic', idx: '', name: 'Clock', widget: 'clock', role: 'clock', config: {}, hero: 'clock' });
+        var wx = weatherNow(K, pk);
+        if (wx) { wx.hero = 'item'; hero.push(wx); }
+        if (ctx.location && has('weather-forecast')) {
+            var fc = mk('weather-forecast', 'forecast', null, nowSpec('weather-forecast').build([], { days: 7 }), { name: 'Forecast' });
+            fc.hero = 'item'; hero.push(fc);
+        }
+        var cams = [];
+        if (has('camera-feed')) {
+            ctx.cameras.forEach(function (c, i) {
+                if (i < WALL_CAMERAS) cams.push(mk('camera-feed', 'camera', null, nowSpec('camera-feed').build([c.idx], {}), { name: headerText(c.Name, 'Camera ' + c.idx) }));
+                else skipped.push({ idx: String(c.idx), name: headerText(c.Name, 'Camera ' + c.idx), reason: 'Over the camera limit (' + WALL_CAMERAS + ')' });
+            });
+        }
+        var scenes = pool.filter(function (it) { return it.kind === 'scene' && it.role === 'scene'; }).sort(cmpItems), act = null, shown = [], secs = K.secs;
+        var at = secs.length;
+        var tiles = [];
+        if (probe) probe.n = scenes.length;
+        if (has('quick-actions') && scenes.length >= ACTIONS_MIN) {
+            /* The block joins a row of tiles (h3: actionsFit(3) lines) or a camera row (h4: actionsFit(4)). wm (the caller tries
+               several) is how many scenes it holds, 0 for none; the others are scene tiles among the favourites, up to
+               WALL_SCENE_TILES, and only the rest is reported (the last resort). */
+            var m = wm == null ? Math.min(scenes.length, WALL_BLOCK_MAX) : Math.min(wm, scenes.length);
+            if (m >= ACTIONS_MIN) {
+                shown = scenes.slice(0, m);
+                act = actionsItem(nowSpec('quick-actions').build(shown.map(sceneAction)), 'wall-actions');
+                secs.push({ key: 'wall-actions', title: 'Scenes', items: [act], bands: [], side: act, headerless: true });
+            }
+            /* the section holds ROOM_CAP items in all: the cameras and the favourites keep their places */
+            var favCount = pool.filter(function (it) { return it.kind === 'device' && it.fav; }).length;
+            tiles = scenes.slice(shown.length, shown.length + Math.max(0, Math.min(WALL_SCENE_TILES, ROOM_CAP - cams.length - favCount)));
+            scenes.slice(shown.length + tiles.length).forEach(function (it) { skipped.push({ idx: it.idx, name: it.name, reason: 'Over the scenes limit (' + (shown.length + tiles.length) + ')' }); });
+        }
+        /* the cameras and the favourites are one section: a camera row that cannot reach the full width (one camera is at most
+           12 wide) takes favourite tiles, and the scenes block (a section of its own, before it) joins a favourites row */
+        var favs = pool.filter(function (it) { return it.kind === 'device' && it.fav; }).concat(tiles);
+        /* a single tile and nothing beside it (no camera, no block) joins the hero row instead of standing alone */
+        if (favs.length === 1 && !cams.length && !act && hero.length) { favs[0].hero = 'item'; hero.push(favs.pop()); }
+        section('wall-main', 'Cameras', (cams.length ? [{ band: 'cams', items: cams }] : []).concat(assignBands(favs, 'wallpanel', o, false)));
+        if (ctx.rooms && has('dz-room')) {
+            var cnt = {};
+            pool.forEach(function (it) { if (it.room && it.room !== 'unassigned') cnt[it.room] = (cnt[it.room] || 0) + 1; });
+            ctx.plans.forEach(function (pl) {
+                if (!cnt[pl.idx]) return;
+                var r = { kind: 'synthetic', idx: pl.idx, name: pl.name, dev: null, plans: [], fav: false, widget: 'dz-room', role: 'room', compact: false, wide: false,
+                          config: { planIdx: pl.idx }, rank: RANK.room, section: pl.idx, count: cnt[pl.idx] };
+                secs.push({ key: pl.idx, title: headerText(pl.name, 'Room'), items: [r], bands: [{ band: 'room', items: [r] }], headerless: false });
+            });
+        }
+        var alt = act ? secs.filter(function (s) { return s.side !== act; }) : null;
+        return { hero: hero, secs: secs, alt: alt, scenes: act ? shown : [], actionsAt: at };
+    }
+
+    /* System template: one section, two rows. Health: status, low batteries and timeouts (all h4: system-status is at most
+       4 high, in both densities). Below: Activity, the top consumers and the Domoticz log (admin accounts only; the log
+       widget needs the rights, for whoever views the dashboard too) side by side. A lone Activity (an activity-log is at
+       most 16 wide) goes into the Health row, so no row has a gap. */
+    function buildSystem(pool, o, registry, skipped, ctx) {
+        var K = baseKit(pool, o, registry), has = K.has, mk = K.mk, section = K.section;
+        function syn(type, role, name, o2) { return has(type) ? mk(type, role, null, nowSpec(type).build([], o2 || {}), { name: name }) : null; }
+        var health = [syn('system-status', 'monitor', 'System'), syn('battery-monitor', 'monitor', 'Batteries', { threshold: 40, sortBy: 'level' }),
+                      syn('timeout-monitor', 'monitor', 'Timeouts', { sortBy: 'lastUpdate' })].filter(Boolean);
+        var act = [syn('activity-log', 'log', 'Activity', { maxItems: 15 })];
+        if (has('kwh-top-consumers') && K.devItems.filter(function (it) { return topConsumerOk(it.dev); }).length >= 2) act.push(syn('kwh-top-consumers', 'consumers', 'Top consumers'));
+        if (has('domoticz-log')) {
+            if (ctx.isAdmin) act.push(syn('domoticz-log', 'log', 'Domoticz log', { maxEntries: 50 }));
+            else skipped.push({ idx: '', name: 'Domoticz log', reason: 'Needs an admin account' });
+        }
+        act = act.filter(Boolean);
+        if (act.length === 1 && act[0].widget === 'activity-log' && health.length) health.push(act.pop());
+        section('system', 'System', [{ band: 'health', items: health }, { band: 'list', items: act }].filter(function (b) { return b.items.length; }));
+        return K.secs;
+    }
+
     /* ── generator ─────────────────────────────────────────────────── */
 
     /* Hero items and sections into widgets. sections: [{ key, title, items, bands? }] (bands: energy sections come
@@ -949,31 +1734,109 @@
        never split (with one slot left the summary goes on alone). A section holding only a dz-room gets no header
        (the room widget shows its own title); in dense mode neighbouring room-only sections share rows.
        Returns { widgets, placed, labels, kinds, bands (widget id to the band of its row), sections, dropped, warnings }. */
-    function layoutSections(hero, sections, o, registry) {
+    var PANEL_MARGIN = 2;   /* auto: the panel may be this many rows taller than the main area (at the rooms' minimum height) */
+    function layoutSections(hero, sections, o, registry, panel) {
+        if (!panel) return finishLayout(layoutOnce(hero, sections, o, registry, null));
+        var cand = sections.filter(isRoomOnly).length, auto = o.roomPanel !== 'all', r = null, k, reason = '';
+        var RLm = limitsFor('dz-room', false, registry);
+        if (!cand) reason = 'norooms';
+        /* auto: the most rooms (in order) whose minimum heights fit the main area plus a margin; the main area gets
+           narrower and shorter or longer with every try, so each count is laid out. all: every room. */
+        for (k = cand; k >= 1 && !r; k--) {
+            var t = layoutOnce(hero, sections, o, registry, Object.assign({}, panel, { limit: auto ? k : cand }));
+            if (t.mainEmpty) { reason = 'main'; if (!auto) break; continue; }
+            if (!t.panel) { reason = reason || 'cap'; if (!auto) break; continue; }
+            if (auto && t.panelMin > t.mainH + (o.template === 'wallpanel' ? 0 : PANEL_MARGIN)) { reason = 'fit'; continue; }   /* the wall panel grows its main area to the rooms (layoutOnce), so any overflow left is empty space */
+            r = t;
+            if (!auto) break;
+        }
+        /* nothing fits (or the budget / main area left no room): no panel, the rooms go full width as with the panel off */
+        if (!r) {
+            r = layoutOnce(hero, sections, o, registry, null);
+            /* auto without a panel stays identical to off (the hint is derived from the result); all says why */
+            if (!auto) r.warnings.push({ panelNone: true, mode: 'all', reason: reason || 'cap' });
+        }
+        return finishLayout(r);
+    }
+    function finishLayout(r) { delete r.mainEmpty; delete r.panelMin; return r; }
+    function isRoomOnly(s) { return s.items.length === 1 && s.items[0].widget === 'dz-room'; }
+
+    /* Room side panel: the heights of the stacked rooms. naturals: the height each room would like. Below mainH the
+       spare rows are shared in proportion to the naturals (each capped at maxH) so the panel ends where the main
+       area does. Above mainH the rooms shrink towards minH, each in proportion to the rows it has to give, before
+       any overflow is reported; overflow is what is left when every room is at minH. Shrinking is fine because the
+       list body of a dz-room scrolls in the Dynamic Dashboard (the widget body has overflow: auto). Largest
+       fraction first on ties of the remainder, the earlier room first, so the result is deterministic.
+       Returns { heights, overflow }. */
+    function panelHeights(naturals, mainH, minH, maxH) {
+        var hs = naturals.map(function (n) { return clamp(n, minH, maxH); });
+        var sum = hs.reduce(function (a, b) { return a + b; }, 0), total = sum;
+        if (!hs.length) return { heights: hs, overflow: 0 };
+        if (sum > mainH) {
+            var room = hs.map(function (h) { return h - minH; }), give = room.reduce(function (a, b) { return a + b; }, 0), need = sum - mainH;
+            if (need >= give) return { heights: hs.map(function () { return minH; }), overflow: hs.length * minH - mainH };
+            var cut = room.map(function (r) { return Math.floor(need * r / give); }), left0 = need - cut.reduce(function (a, b) { return a + b; }, 0);
+            var ord = room.map(function (r, k) { var ex = need * r / give; return { k: k, f: ex - Math.floor(ex) }; })
+                .sort(function (a, b) { return (b.f - a.f) || (a.k - b.k); });
+            for (var j = 0; left0 > 0 && j < ord.length * 2; j++) {
+                var q = ord[j % ord.length].k;
+                if (cut[q] < room[q]) { cut[q]++; left0--; }
+            }
+            return { heights: hs.map(function (h, k) { return h - cut[k]; }), overflow: 0 };
+        }
+        if (sum === mainH) return { heights: hs, overflow: 0 };
+        var extra = mainH - sum, base = hs.slice(), add = hs.map(function () { return 0; }), left = extra, i;
+        for (i = 0; i < hs.length; i++) {
+            var share = Math.floor(extra * base[i] / total);
+            add[i] = Math.min(share, maxH - base[i]);
+            left -= add[i];
+        }
+        /* the rest, one row at a time: largest fractional share first (ties: the earlier), skipping rooms at maxH */
+        var order = base.map(function (b, k) { var ex = extra * b / total; return { k: k, f: ex - Math.floor(ex) }; })
+            .sort(function (a, b) { return (b.f - a.f) || (a.k - b.k); });
+        while (left > 0) {
+            var moved = false;
+            for (i = 0; i < order.length && left > 0; i++) {
+                var kk = order[i].k;
+                if (base[kk] + add[kk] < maxH) { add[kk]++; left--; moved = true; }
+            }
+            if (!moved) break;
+        }
+        return { heights: base.map(function (b, k) { return b + add[k]; }), overflow: 0 };
+    }
+    /* provisional: a room widget shows its devices as list rows, about ROOM_PER_ROW to a row; to be tuned once the
+       real scroll behaviour of dz-room in a tall column has been checked */
+    var ROOM_PER_ROW = 2;
+    function roomNaturalH(count) { return clamp(1 + Math.ceil((count || 0) / ROOM_PER_ROW), 4, 20); }
+
+    function layoutOnce(hero, sections, o, registry, panel) {
         var template = o.template, headerOk = !!(o.headers && hasType('text-note', registry));
         var budget = o.cap, widgets = [], placed = [], labels = {}, kinds = {}, bandTag = {}, usedIds = {}, y = 0, ordinal = 0, prevEmitted = false;
-        var dropped = [], warnings = [], outSecs = [];
-        function emit(it, x, w, h, secKey, band) {
+        var dropped = [], warnings = [], outSecs = [], sideFailed = false, pending = null;
+        var xOff = panel && panel.side === 'left' ? panel.w : 0, mainW = panel ? COLS - panel.w : COLS, mainO = panel ? Object.assign({}, o, { cols: mainW }) : o;
+        function pushW(it, x, w, h, secKey, band, cfgOver) {
             var sec = it.widget === 'dz-room' && it.section ? it.section : secKey;
             var id = makeId([template, sec, it.widget, it.idx, ordinal++], usedIds);
-            var cfg = it.config;
+            var cfg = cfgOver || it.config;
             if (it.compact && it.widget === 'dz-device') { cfg = {}; Object.keys(it.config).forEach(function (k) { cfg[k] = it.config[k]; }); cfg.compact = true; }
             widgets.push({ id: id, type: it.widget, x: x, y: y, w: w, h: h, config: cfg });
             bandTag[id] = band;
             placed.push({ id: id, type: it.widget, idx: it.idx, name: it.name, role: it.role,
-                          kind: it.kind, section: sec, compact: !!it.compact });
+                          kind: it.kind, section: sec, compact: !!it.compact, guessed: !!it.guessed });
+            return id;
         }
+        function emit(it, x, w, h, secKey, band) { pushW(it, x + xOff, w, h, secKey, band); }
         function note(secKey, text) {
             var L = limitsFor('text-note', false, registry);
             var h = BAND_SPEC.header.h, id = makeId([template, secKey, 'text-note', 'header', ordinal++], usedIds);
-            widgets.push({ id: id, type: 'text-note', x: 0, y: y, w: Math.min(COLS, L.maxW), h: h,
-                           config: { content: '<span style="font-variant:small-caps;letter-spacing:.06em;font-weight:600">' + esc(text) + '</span>',
-                                     fontSize: 14, textAlign: 'left', verticalAlign: 'bottom', showDivider: true } });
+            widgets.push({ id: id, type: 'text-note', x: xOff, y: y, w: Math.min(mainW, L.maxW), h: h,
+                           config: headerConfig(text) });
             labels[id] = text; kinds[id] = 'header';
             y += h;
         }
-        function emitBands(bands, secKey) {
-            var res = packBands(bands, registry, o), base = y, hs = [];
+        function emitBands(bands, secKey, side) {
+            var res = packBands(bands, registry, mainO, side), base = y, hs = [];
+            if (side && !res.sideDone) sideFailed = true;
             res.rows.forEach(function (row) {
                 hs.push(y);
                 row.cells.forEach(function (c) { emit(c.item, c.x, c.w, row.h, secKey, row.band); });
@@ -988,8 +1851,19 @@
         budget -= heroKeep.length;
         if (heroKeep.length) emitBands([{ band: 'hero', items: heroKeep }], 'hero');
 
+        /* with a panel the room-only sections leave the main flow; they take their budget before the main sections */
+        var panelRooms = [];
+        if (panel) {
+            sections.forEach(function (rs) {
+                if (!roomOnly(rs) || panelRooms.length >= (panel.limit == null ? Infinity : panel.limit)) return;
+                if (budget >= 1) { budget--; panelRooms.push(rs); }
+                else dropped.push({ item: rs.items[0], section: rs.key });
+            });
+        }
+
         for (var si = 0; si < sections.length; si++) {
             var s = sections[si];
+            if (panel && panelRooms.indexOf(s) >= 0) continue;
             if (roomOnly(s)) {
                 var run = [s];
                 while (isDense(o) && si + 1 < sections.length && roomOnly(sections[si + 1])) run.push(sections[++si]);
@@ -1002,6 +1876,8 @@
                 prevEmitted = rooms.length > 0;
                 continue;
             }
+            /* a side item with no bands of its own waits for the next section and joins its first suitable row */
+            if (s.side && !(s.bands && s.bands.length)) { pending = s; continue; }
             var bands = s.bands ? s.bands : assignBands(s.items, template, o, false);
             /* a headerless section follows the one before it only when that one emitted (else it keeps its header) */
             var showHeader = headerOk && !(s.headerless && prevEmitted), fixed = showHeader ? 1 : 0;
@@ -1023,33 +1899,236 @@
                     });
                 }
             });
+            var sideItem = s.side || (pending && pending.side) || null, sideSec = s.side ? s : pending;
+            if (sideItem) {
+                if (budget >= 1) budget--; else { dropped.push({ item: sideItem, section: sideSec.key }); sideItem = null; }
+            }
             if (showHeader) note(s.key, s.title);
-            emitBands(restrictBands(bands, keep), s.key);
+            emitBands(restrictBands(bands, keep), s.key, sideItem);
             outSecs.push({ key: s.key, title: s.title, count: keep.length });
+            if (sideItem && sideSec !== s) outSecs.push({ key: sideSec.key, title: sideSec.title, count: 1 });
+            if (sideItem && sideSec === s) outSecs[outSecs.length - 1].count++;
+            if (sideSec === pending) pending = null;
             prevEmitted = keep.length > 0;
         }
-        return { widgets: widgets, placed: placed, labels: labels, kinds: kinds, bands: bandTag, sections: outSecs, dropped: dropped, warnings: warnings };
+        if (pending) { dropped.push({ item: pending.side, section: pending.key }); sideFailed = true; }
+        var mainH = y, panelInfo = null, mainEmpty = !widgets.length;
+        if (panel && panelRooms.length && !mainEmpty) {
+            var RL = limitsFor('dz-room', false, registry), px = panel.side === 'left' ? 0 : COLS - panel.w;
+            /* Wall panel: rooms at their minimum height that are taller than the main area would leave empty cells under it, so the
+               main area grows to meet them: the last rows that can take it (every widget of the row within its maxH) get taller. */
+            if (template === 'wallpanel') {
+                var need = panelRooms.length * RL.minH - mainH, rowYs = [], mi;
+                widgets.forEach(function (w) { if (rowYs.indexOf(w.y) < 0) rowYs.push(w.y); });
+                rowYs.sort(function (p1, p2) { return p2 - p1; });
+                rowYs.forEach(function (ry) {
+                    if (need <= 0) return;
+                    var rowW = [], room = Infinity;
+                    widgets.forEach(function (w, wi) { if (w.y === ry) { rowW.push(w); room = Math.min(room, limitsFor(w.type, placed[wi].compact, registry).maxH - w.h); } });
+                    var add = Math.min(need, room);
+                    if (add <= 0) return;
+                    rowW.forEach(function (w) { w.h += add; });
+                    widgets.forEach(function (w) { if (w.y > ry) w.y += add; });
+                    need -= add; mainH += add; y += add;
+                });
+            }
+            var ph = panelHeights(panelRooms.map(function (rs) { return roomNaturalH(rs.items[0].count); }), mainH, RL.minH, RL.maxH), ids = [], at = widgets.length, pat = placed.length;
+            y = 0;
+            panelRooms.forEach(function (rs, i) {
+                var it = rs.items[0], cfg = { planIdx: String(it.config && it.config.planIdx != null ? it.config.planIdx : rs.key), layout: true, showTabs: false };
+                ids.push(pushW(it, px, panel.w, ph.heights[i], rs.key, 'panel', cfg));
+                y += ph.heights[i];
+                outSecs.push({ key: rs.key, title: rs.title, count: 1 });
+            });
+            if (ph.overflow > 0) warnings.push({ panel: true, overflow: ph.overflow });
+            /* left: the panel comes first in the widget list */
+            if (panel.side === 'left') {
+                widgets.unshift.apply(widgets, widgets.splice(at, widgets.length - at));
+                placed.unshift.apply(placed, placed.splice(pat, placed.length - pat));
+            }
+            panelInfo = { side: panel.side, x: px, w: panel.w, ids: ids };
+        } else if (panel && panelRooms.length) {
+            panelRooms.forEach(function (rs) { dropped.push({ item: rs.items[0], section: rs.key }); });
+        }
+        return { widgets: widgets, placed: placed, labels: labels, kinds: kinds, bands: bandTag, sections: outSecs, dropped: dropped, warnings: warnings, sideFailed: sideFailed,
+                 panel: panelInfo, mainH: mainH, mainEmpty: mainEmpty,
+                 panelMin: panelInfo ? panelRooms.length * limitsFor('dz-room', false, registry).minH : 0 };
     }
 
+    /* The hint for a panel that did not work out, or null: res is a generate result, o the options (roomPanel).
+       Plain text; the caller escapes it. */
+    function panelHintText(res, o) {
+        var ws = (res && res.warnings) || [], i, w;
+        if (!o || o.roomPanel === 'off' || (o.goal && !defOf(o.goal).panel)) return null;
+        for (i = 0; i < ws.length; i++) {
+            w = ws[i];
+            if (w && w.panel && w.overflow > 2) return 'The room panel is ' + w.overflow + ' rows taller than the rest of the page. Try the \'Room panel\' option or fewer rooms.';
+            if (w && w.panelNone) {
+                if (o.goal === 'wallpanel') return 'The wall panel has no side panel for rooms: ' + (w.reason === 'norooms' ? 'there is no room to show.' : 'there is no room for it on the page.');
+                return w.reason === 'norooms' ? 'There is no room to put in the side panel.'
+                     : w.reason === 'main' ? 'The side panel was left out: nothing else would be left on the page.'
+                     : 'The side panel was left out: there is no room for it under the widget limit.';
+            }
+        }
+        if (o.roomPanel === 'auto' && res && !res.panel) {
+            var rooms = res.layout && res.layout.widgets.some(function (x) { return x.type === 'dz-room'; });
+            return rooms ? 'No room fitted the side panel without making the page taller.' : 'No room needed the side panel.';
+        }
+        return null;
+    }
+
+    /* ── summary lists ─────────────────────────────────────────────── */
+
+    var READ_ONLY_SW = /^(Contact|Door Contact|Motion Sensor)$/i;
+    var STAT_MIN_OVERVIEW = 3, STAT_MIN_TEMP = 4, ACTIONS_MIN = 2;
+    /* a sensor that only reports (the overview list); the temperature list is temperature and humidity sensors only */
+    function isReadOnlySensor(it) {
+        if (it.kind !== 'device' || it.widget !== 'dz-device') return false;
+        return it.role === 'temp' || it.role === 'weather' || (it.role === 'trigger' && READ_ONLY_SW.test(String(it.dev && it.dev.SwitchType || '')));
+    }
+    function isTempSensor(it) { return it.kind === 'device' && it.widget === 'dz-device' && it.role === 'temp'; }
+    function synthItem(widget, role, name, config, section) {
+        return { kind: 'synthetic', idx: '', name: name, dev: null, plans: [], fav: false, widget: widget, role: role,
+                 compact: false, wide: false, config: config, rank: RANK.other, section: section };
+    }
+
+    /* a scene or group as a quick-actions pick */
+    function sceneAction(it) {
+        return { kind: /^Group$/i.test(String(it.dev && it.dev.Type || '')) ? 'group' : 'scene', idx: it.idx, label: it.name };
+    }
+    /* The quick-actions block of a scenes list: a copy of cfg, small (at most ACTIONS_MAX_W columns), up to two actions
+       fit a kpi height row, more use the list layout, which needs actionsRows(n) rows (sideH). packBands puts it at the end
+       of another row (side) that is at least that high; a candidate with no such row is dropped, the scenes stay tiles. */
+    function actionsItem(cfg, sectionKey) {
+        cfg = JSON.parse(JSON.stringify(cfg));
+        var n = cfg.actions.length;
+        if (n >= ACTIONS_LIST_FROM) cfg.layout = true; else delete cfg.layout;
+        var it = synthItem('quick-actions', 'actions', 'Scenes', cfg, sectionKey);
+        it.sideH = actionsRows(n);   /* attachSide only takes a row at least this high: every action keeps its line */
+        return it;
+    }
+
+    /* The ways to move sensors (and scenes) out of the rooms into summary widgets. Each candidate is
+       { pool: what stays in the rooms, sections: the summary sections that go before them }. The caller lays them
+       out and keeps the shortest. pool holds the eligible items without the hero ones. */
+    function summaryCandidates(pool, o, registry, prep) {
+        var tempTpl = o.template === 'temperature', out = [];
+        function secRank(it) { var p = prep.planById[it.section]; return p ? p.rank : 1e9; }
+        function ordered(list) {
+            return list.slice().sort(function (a, b) { return (secRank(a) - secRank(b)) || cmpItems(a, b); }).slice(0, STAT_CAP);
+        }
+        var statTitle = tempTpl ? 'Temperatures' : 'At a glance';
+        var eligible = pool.filter(tempTpl ? isTempSensor : isReadOnlySensor);
+        var sensors = ordered(eligible), statCfg = null, statH = 0;
+        if (hasType('quick-stat', registry) && eligible.length >= (tempTpl ? STAT_MIN_TEMP : STAT_MIN_OVERVIEW)) {
+            var L = limitsFor('quick-stat', false, registry);
+            statCfg = SPEC_BY_TYPE['quick-stat'].build(sensors.map(function (it) { return it.idx; }));
+            statH = clamp(Math.ceil(sensors.length / 2), L.minH, L.maxH);
+        }
+        var scenes = tempTpl ? [] : ordered(pool.filter(function (it) { return it.kind === 'scene' && it.role === 'scene'; })), actCfg = null;
+        if (!tempTpl && hasType('quick-actions', registry) && scenes.length >= ACTIONS_MIN) {
+            actCfg = SPEC_BY_TYPE['quick-actions'].build(scenes.map(sceneAction));
+        }
+        /* every candidate gets its own copies; the items and configs are never shared or mutated. folded: the pool items
+           the widget stands in for (the caller reports them as shown inside it) */
+        function mkStat(sectionKey) {
+            var it = synthItem('quick-stat', 'statlist', statTitle, JSON.parse(JSON.stringify(statCfg)), sectionKey);
+            it.rowH = statH; it.folded = sensors; it.listTitle = statTitle;
+            return it;
+        }
+        /* the actions are a small block (at most ACTIONS_MAX_W columns) that packBands puts at the end of a row of other
+           content (the section's side item). Up to two actions fit a kpi height row; more use the list layout, which
+           needs 3 rows. */
+        function mkActs(sectionKey, list, cfg) {
+            var it = actionsItem(cfg, sectionKey);
+            it.folded = list; it.listTitle = 'Scenes';
+            return it;
+        }
+        function without(list) { return pool.filter(function (it) { return list.indexOf(it) < 0; }); }
+        function sec(key, title, item, band, headerless) {
+            return { key: key, title: title, items: [item], bands: [{ band: band, items: [item] }], headerless: !!headerless };
+        }
+        /* a section that is only a side item: no header, no row; layoutOnce joins it to the next section's first row */
+        function sideSec(a) { return { key: 'summary-actions', title: 'Scenes', items: [a], bands: [], side: a, headerless: true }; }
+        /* The block of a list of scenes. With more scenes than a block of a normal row holds (actionsFit), the block that
+           holds the first actionsFit(h) of them (h 3 and 4) is a candidate too: the other scenes stay tiles in their rooms,
+           and the caller keeps whichever way gives the fewest rows (and the fewest scenes not placed). */
+        function actCandidates(list, cfg) {
+            if (statCfg) {
+                /* in the stat list's row (the list takes the other columns) */
+                var st = mkStat('summary-stat'), shared = mkActs('summary-stat', list, cfg);
+                out.push({ pool: without(sensors.concat(list)), sections: [{ key: 'summary-stat', title: statTitle, items: [st, shared], bands: [{ band: 'list', items: [st] }], side: shared }] });
+                /* or in the first row of whatever follows the stat list */
+                out.push({ pool: without(sensors.concat(list)), sections: [sec('summary-stat', statTitle, mkStat('summary-stat'), 'list'), sideSec(mkActs('summary-actions', list, cfg))] });
+            }
+        }
+        function actOnly(list, cfg) { if (!tempTpl) out.push({ pool: without(list), sections: [sideSec(mkActs('summary-actions', list, cfg))] }); }
+        if (actCfg) actCandidates(scenes, actCfg);
+        if (statCfg) out.push({ pool: without(sensors), sections: [sec('summary-stat', statTitle, mkStat('summary-stat'), 'list')] });
+        if (actCfg) {
+            actOnly(scenes, actCfg);
+            var seenM = {};
+            [BAND_SPEC.tile.h, BAND_SPEC.tile.h + 1].forEach(function (h) {
+                var m = actionsFit(h);
+                if (m < ACTIONS_LIST_FROM || m >= scenes.length || seenM[m]) return;
+                seenM[m] = 1;
+                var part = scenes.slice(0, m);
+                var pcfg = SPEC_BY_TYPE['quick-actions'].build(part.map(sceneAction));
+                actCandidates(part, pcfg); actOnly(part, pcfg);
+            });
+        }
+        return out;
+    }
+
+    /* The wall panel tries every way to place its scenes (all in one block, a block of what a camera row or a row of tiles
+       holds with the others as tiles, or tiles only) and keeps the one that places the most scenes, then has the fewest rows;
+       the first (the whole block) wins a tie. */
     function generate(data, opts) {
+        var probe = {}, best = generateOnce(data, opts, null, probe);
+        if (!probe.n || probe.n < ACTIONS_MIN) return best;
+        function rowsOf(r) { return r.layout.widgets.reduce(function (a, w) { return Math.max(a, w.y + w.h); }, 0); }
+        var bestRows = rowsOf(best), seen = {};
+        [actionsFit(BAND_SPEC.cams.h), actionsFit(BAND_SPEC.tile.h), 0].forEach(function (m) {
+            if (seen[m] || m >= Math.min(probe.n, WALL_BLOCK_MAX) || (m > 0 && m < ACTIONS_MIN)) return;
+            seen[m] = 1;
+            var r = generateOnce(data, opts, m, null), rr = rowsOf(r);
+            if (r.skipped.length < best.skipped.length || (r.skipped.length === best.skipped.length && rr < bestRows)) { best = r; bestRows = rr; }
+        });
+        return best;
+    }
+    function generateOnce(data, opts, wm, probe) {
         data = data || {};
         var o = normaliseOpts(opts);
         var registry = data.registry || null;
         var prep = prepare(data, o);
         var planById = prep.planById;
-        var skipped = prep.skipped.slice();
+        var skipped = o.template === 'custom' ? [] : prep.skipped.slice();   /* custom: a hidden or unused pick is reported as the pick it is */
         var pool = prep.items.filter(function (it) { return !o.favoritesOnly || it.fav; });
-        var energy = o.template === 'energy';
-        var energySecs = null;
+        var def = TEMPLATE_DEF[o.template], built = !!def.built;
+        var energySecs = null, wall = null;
+        var cameras = camerasUsable(data.cameras), location = data.forecastLocation === true, admin = data.isAdmin === true;
+        var outdoor = /^(temperature|weather|wallpanel)$/.test(o.template) ? outdoorOf(prep.items, planById, data.energySettings) : {};
 
-        if (!energy) {
+        if (!built) {
             pool = pool.filter(function (it) { it.section = sectionOf(it, o); return it.section !== null; });
         } else {
-            pool.forEach(function (it) { it.section = 'energy'; });
+            pool.forEach(function (it) { it.room = sectionOf(it, o); it.section = 'energy'; });
+        }
+
+        /* Temperature: outdoor sensors belong to Weather. The graphs are made from the indoor sensors before the
+           combo pairing takes some of them. */
+        var graphSrc = null;
+        if (o.template === 'temperature') {
+            graphSrc = pool.filter(function (it) { return it.kind === 'device'; });
+            pool = pool.filter(function (it) {
+                if (it.kind !== 'device' || it.role !== 'temp' || !outdoor[it.idx]) return true;
+                skipped.push({ idx: it.idx, name: it.name, reason: 'Outdoor sensor (see Weather)' });
+                return false;
+            });
         }
 
         /* combo-thermostat: a setpoint with exactly one plain Temp sensor in a shared room */
-        if (!energy && o.template !== 'lights' && hasType('combo-thermostat', registry)) {
+        if (!built && o.template !== 'lights' && hasType('combo-thermostat', registry)) {
             var temps = pool.filter(function (it) { return it.kind === 'device' && String(it.dev.Type) === 'Temp'; });
             var claims = {}, cand = {};
             pool.filter(function (it) { return it.role === 'setpoint'; }).forEach(function (sp) {
@@ -1069,14 +2148,21 @@
             });
             pool = pool.filter(function (it) { return !(it.kind === 'device' && it.role === 'temp' && consumed[it.idx]); });
         }
+        pool.forEach(function (it) {
+            /* a Thermostat 6 is a plain tile when the registry has no thermostat6 widget */
+            if (it.role === 'thermostat6' && !hasType('thermostat6', registry)) { it.widget = 'dz-device'; it.config = { deviceIdx: it.idx }; }
+            /* temperature: a setpoint that found no sensor to pair with is a dial (DD picks the dial mode itself) */
+            if (o.template === 'temperature' && it.role === 'setpoint' && it.widget === 'setpoint' && hasType('dial', registry)) { it.widget = 'dial'; it.config = { deviceIdx: it.idx }; }
+        });
         pool.forEach(function (it) { it.rank = rankOf(it); });
+        var preHero = pool.slice();
 
         /* hero row (overview only) */
         var hero = [];
         if (o.template === 'overview' && o.hero) {
-            var OUT = /buiten|outdoor|outside|garden|tuin|exterieur|aussen|außen|dehors/i;
+            var OUT = RE_OUT;
             var sorted = pool.slice().sort(cmpItems);
-            var outdoor = sorted.filter(function (it) {
+            var outItem = sorted.filter(function (it) {
                 return (it.role === 'temp' || it.role === 'weather') && it.widget === 'dz-device' &&
                     (OUT.test(it.name) || it.plans.some(function (p) { return OUT.test(planById[p].name); }));
             })[0];
@@ -1087,10 +2173,10 @@
                     return (pa - pb) || cmpItems(a, b);
                 })[0];
             var clockOk = hasType('clock', registry);
-            var found = (clockOk ? 1 : 0) + (outdoor ? 1 : 0) + (p1 ? 1 : 0) + (combo ? 1 : 0);
+            var found = (clockOk ? 1 : 0) + (outItem ? 1 : 0) + (p1 ? 1 : 0) + (combo ? 1 : 0);
             if (found >= 2) {
                 if (clockOk) hero.push({ kind: 'synthetic', idx: '', name: 'Clock', widget: 'clock', role: 'clock', config: {}, hero: 'clock' });
-                [outdoor, p1, combo].forEach(function (it) { if (it) { it.hero = 'item'; it.compact = false; hero.push(it); } });
+                [outItem, p1, combo].forEach(function (it) { if (it) { it.hero = 'item'; it.compact = false; hero.push(it); } });
                 pool = pool.filter(function (it) { return !it.hero; });
             }
         }
@@ -1098,13 +2184,25 @@
         /* template filter */
         var ROLES = {
             lights: { light: 1, dimmer: 1, color: 1, scene: 1 },
-            climate: { setpoint: 1, combo: 1, temp: 1, weather: 1, baro: 1 }
+            temperature: { setpoint: 1, combo: 1, thermostat6: 1, temp: 1 }
         }[o.template];
         if (ROLES) pool = pool.filter(function (it) { return ROLES[it.role]; });
-        if (energy) {
-            energySecs = buildEnergy(pool, o, registry, data.energySettings, skipped);
-            pool = [];
-            energySecs.forEach(function (s) { s.items.forEach(function (it) { pool.push(it); }); });
+
+        /* Room side panel (overview, lights, wall panel): rooms stacked in a column at one edge. 'all' puts every room in
+           it and counts a room's devices before the hero row and the summary lists took theirs, so a room whose items
+           all moved still gets its widget. */
+        var RL = hasType('dz-room', registry) ? limitsFor('dz-room', false, registry) : null;
+        var panelOn = !!def.panel && !!RL && o.roomPanel !== 'off';
+
+        if (built) {
+            var bctx = { outdoor: outdoor, location: location, cameras: cameras, isAdmin: admin, rooms: panelOn, plans: prep.plans };
+            if (o.template === 'energy') energySecs = buildEnergy(pool, o, registry, data.energySettings, skipped);
+            else if (o.template === 'insights') energySecs = buildInsights(pool, o, registry, data.energySettings, skipped, prep.plans);
+            else if (o.template === 'custom') energySecs = customSections(pool, o, registry, o.selection, skipped, bctx);
+            else if (o.template === 'weather') energySecs = buildWeather(pool, o, registry, data.energySettings, bctx);
+            else if (o.template === 'system') energySecs = buildSystem(pool, o, registry, skipped, bctx);
+            else { wall = buildWallpanel(pool, o, registry, data.energySettings, bctx, skipped, wm, probe); energySecs = wall.secs; hero = wall.hero; }
+            pool = itemsOf(energySecs);
         }
 
         /* widget types the registry does not know */
@@ -1118,65 +2216,125 @@
         pool = pool.filter(known);
         hero = hero.filter(function (it) { return it.hero === 'clock' || known(it); });
 
-        /* sections */
-        var sections = [], bySec = {};
-        pool.forEach(function (it) {
-            (bySec[it.section] = bySec[it.section] || []).push(it);
-        });
-        if (energy) {
-            energySecs.forEach(function (s) {
-                var keep = s.items.filter(function (it) { return pool.indexOf(it) >= 0; });
-                if (keep.length) sections.push({ key: s.key, title: s.title, items: keep, bands: s.bands, energy: true, headerless: s.headerless });
+        var panelCfg = panelOn ? { side: o.panelSide, w: clamp(o.panelW, RL.minW, RL.maxW) } : null;
+        var allRooms = panelOn && !built && o.roomPanel === 'all', roomCount = {};
+        if (allRooms) {
+            preHero.forEach(function (it) {
+                if (ROLES && !ROLES[it.role]) return;
+                if (it.hero !== 'item' && !hasType(it.widget, registry)) return;
+                roomCount[it.section] = (roomCount[it.section] || 0) + 1;
             });
-        } else {
-            prep.plans.forEach(function (p) {
-                if (bySec[p.idx]) sections.push({ key: p.idx, title: headerText(p.name, 'Room'), planName: p.name, items: bySec[p.idx] });
-            });
-            if (bySec.unassigned) sections.push({ key: 'unassigned', title: 'Unassigned', items: bySec.unassigned });
         }
-        /* Every section holds at most ROOM_CAP items. A room over the cap collapses into one
-           dz-room widget (its items go to inRoomWidget: they are still shown); any other
-           section (Unassigned, Energy, or a room when dz-room is unknown) is trimmed and the
-           rest is reported as not placed. */
-        var inRoom = [];
-        sections.forEach(function (s) {
-            s.items.sort(cmpItems);
-            if (s.items.length <= ROOM_CAP) return;
-            if (s.key !== 'unassigned' && !s.energy && hasType('dz-room', registry)) {
-                s.items.forEach(function (it) {
-                    inRoom.push({ idx: it.idx, name: it.name, kind: it.kind, section: s.key, room: s.planName || s.title });
+
+        /* sections, rows and the widget cap for one pool; pre: sections that go before the rooms. Everything it
+           reports comes back in the result (nothing is pushed to `skipped` here), so variants can be compared. */
+        function arrange(poolV, pre, post, secsV) {
+            var sections = [], bySec = {}, addSkipped = [], inRoom = [];
+            poolV.forEach(function (it) {
+                (bySec[it.section] = bySec[it.section] || []).push(it);
+            });
+            if (built) {
+                (secsV || energySecs).forEach(function (s) {
+                    var keep = s.items.filter(function (it) { return poolV.indexOf(it) >= 0; });
+                    if (keep.length) sections.push({ key: s.key, title: s.title, items: keep, bands: s.bands, energy: true, headerless: s.headerless, side: s.side, custom: s.custom });
                 });
-                s.items = [{ kind: 'synthetic', idx: s.key, name: s.planName || s.title, widget: 'dz-room', role: 'room',
-                             config: o.density === 'dense' ? { planIdx: s.key, layout: true } : { planIdx: s.key }, rank: RANK.room, section: s.key }];
             } else {
-                s.items.slice(ROOM_CAP).forEach(function (it) {
-                    skipped.push({ idx: it.idx, name: it.name, reason: 'Over the section limit (' + ROOM_CAP + ')' });
+                (pre || []).forEach(function (ps) { sections.push(ps); });
+                prep.plans.forEach(function (p) {
+                    if (bySec[p.idx] || (allRooms && roomCount[p.idx])) sections.push({ key: p.idx, title: headerText(p.name, 'Room'), planName: p.name, plan: true, items: bySec[p.idx] || [] });
                 });
-                s.items = s.items.slice(0, ROOM_CAP);
+                if (bySec.unassigned) sections.push({ key: 'unassigned', title: 'Unassigned', items: bySec.unassigned });
+                /* sections after the rooms (the Temperature graphs); they carry their own bands */
+                (post || []).forEach(function (ps) { sections.push(ps); });
             }
-        });
+            /* Every section holds at most ROOM_CAP items. A room over the cap collapses into one
+               dz-room widget (its items go to inRoomWidget: they are still shown); any other
+               section (Unassigned, Energy, or a room when dz-room is unknown) is trimmed and the
+               rest is reported as not placed. */
+            sections.forEach(function (s) {
+                s.items.sort(cmpItems);
+                if (s.custom) return;   /* custom: the user chose these; only the widget cap applies */
+                var forced = allRooms && s.key !== 'unassigned' && !s.energy && s.plan && hasType('dz-room', registry);
+                if (s.items.length <= ROOM_CAP && !forced) return;
+                if (s.key !== 'unassigned' && !s.energy && hasType('dz-room', registry)) {
+                    s.items.forEach(function (it) {
+                        inRoom.push({ idx: it.idx, name: it.name, kind: it.kind, section: s.key, room: s.planName || s.title });
+                    });
+                    s.items = [{ kind: 'synthetic', idx: s.key, name: s.planName || s.title, widget: 'dz-room', role: 'room',
+                                 config: o.density === 'dense' ? { planIdx: s.key, layout: true } : { planIdx: s.key }, rank: RANK.room, section: s.key,
+                                 count: forced ? Math.max(roomCount[s.key] || 0, s.items.length) : s.items.length }];
+                } else {
+                    s.items.slice(ROOM_CAP).forEach(function (it) {
+                        addSkipped.push({ idx: it.idx, name: it.name, reason: 'Over the section limit (' + ROOM_CAP + ')' });
+                    });
+                    s.items = s.items.slice(0, ROOM_CAP);
+                }
+            });
 
-        sections.forEach(function (s) { if (s.energy) s.bands = restrictBands(s.bands, s.items); });
+            sections.forEach(function (s) { if (s.energy) s.bands = restrictBands(s.bands, s.items); });
 
-        /* headers (text-note) */
-        var headerOk = o.headers && hasType('text-note', registry);
-        if (o.headers && !headerOk) {
-            skipped.push({ idx: '', name: 'Section headers', reason: 'Widget type "text-note" is not available' });
+            /* headers (text-note) */
+            var headerOk = o.headers && hasType('text-note', registry);
+            if (o.headers && !headerOk) {
+                addSkipped.push({ idx: '', name: 'Section headers', reason: 'Widget type "text-note" is not available' });
+            }
+
+            /* bands, widget cap, rows */
+            var lay = layoutSections(hero, sections, o, registry, panelCfg);
+            lay.dropped.forEach(function (d) {
+                var it = d.item;
+                if (it.widget === 'dz-room' && !it.custom) {
+                    /* the room widget did not fit: what it would have shown is not placed after all */
+                    inRoom = inRoom.filter(function (e) {
+                        if (e.section !== it.section) return true;
+                        addSkipped.push({ idx: e.idx, name: e.name, reason: 'Over the widget limit (' + o.cap + ')' });
+                        return false;
+                    });
+                } else if (!it.folded) addSkipped.push({ idx: it.idx, name: it.name, reason: 'Over the widget limit (' + o.cap + ')' });
+            });
+            /* sensors and scenes folded into a summary list: shown inside it, or not placed when the list was dropped */
+            (pre || []).forEach(function (ps) {
+                ps.items.forEach(function (li) {
+                    if (!li.folded) return;
+                    var gone = lay.dropped.some(function (d) { return d.item === li; });
+                    li.folded.forEach(function (f) {
+                        if (gone) addSkipped.push({ idx: f.idx, name: f.name, reason: 'Over the widget limit (' + o.cap + ')' });
+                        else inRoom.push({ idx: f.idx, name: f.name, kind: f.kind, section: li.section, room: 'in ' + li.listTitle });
+                    });
+                });
+            });
+            var rows = lay.widgets.reduce(function (a, w) { return Math.max(a, w.y + w.h); }, 0);
+            return { lay: lay, inRoom: inRoom, skipped: addSkipped, rows: rows, mainRows: lay.mainH, failed: !!lay.sideFailed };
         }
 
-        /* bands, widget cap, rows */
-        var lay = layoutSections(hero, sections, o, registry);
-        lay.dropped.forEach(function (d) {
-            var it = d.item;
-            if (it.widget === 'dz-room') {
-                /* the room widget did not fit: what it would have shown is not placed after all */
-                inRoom = inRoom.filter(function (e) {
-                    if (e.section !== it.section) return true;
-                    skipped.push({ idx: e.idx, name: e.name, reason: 'Over the widget limit (' + o.cap + ')' });
-                    return false;
-                });
-            } else skipped.push({ idx: it.idx, name: it.name, reason: 'Over the widget limit (' + o.cap + ')' });
-        });
+        /* Summary lists (overview, temperature): read-only sensors leave their rooms for one quick-stat, the scenes and
+           groups (overview) for one quick-actions. Each way of arranging them is laid out and the shortest wins; the
+           plain layout stays unless one is strictly shorter. */
+        var chosen = null, post = null;
+        if (def.post === 'graphs' && hasType('temperature-graph', registry)) {
+            post = temperatureGraphs(graphSrc, o, registry, prep.plans, outdoor);
+        }
+        if (!built && o.summaryLists && def.summary) {
+            var cands = summaryCandidates(pool, o, registry, prep);
+            var base = arrange(pool, null, post), best = base;
+            cands.forEach(function (c) {
+                var r = arrange(c.pool, c.sections, post);
+                if (r.failed) return;   /* the actions found no row to join: that way is not offered */
+                if (r.skipped.length < best.skipped.length || (r.skipped.length === best.skipped.length && r.mainRows < best.mainRows)) { best = r; }
+            });
+            chosen = best;
+        }
+        /* wall panel: the scenes block joins a row of the favourites; with no row to join it is left out and its scenes are not placed */
+        if (!chosen && wall && wall.alt) {
+            chosen = arrange(pool, null, null, energySecs);
+            if (chosen.failed) {
+                chosen = arrange(itemsOf(wall.alt), null, null, wall.alt);
+                wall.scenes.forEach(function (sc) { skipped.push({ idx: sc.idx, name: sc.name, reason: 'No row to place the scenes block in' }); });
+            }
+        }
+        if (!chosen) chosen = arrange(pool, null, post);
+        chosen.skipped.forEach(function (e) { skipped.push(e); });
+        var inRoom = chosen.inRoom, lay = chosen.lay;
         var widgets = lay.widgets, placed = lay.placed, labels = lay.labels;
 
         function byName(a, b) { return String(a.name).localeCompare(String(b.name)) || cmpIdx(a.idx, b.idx); }
@@ -1184,7 +2342,7 @@
         return {
             layout: { version: 2, columns: COLS, rowHeight: ROW_HEIGHT, margin: 8, animate: true, widgets: widgets },
             placed: placed, skipped: skipped, inRoomWidget: inRoom, labels: labels,
-            sections: lay.sections, warnings: lay.warnings, kinds: lay.kinds, bands: lay.bands
+            sections: lay.sections, warnings: lay.warnings, kinds: lay.kinds, bands: lay.bands, panel: lay.panel
         };
     }
 
@@ -1198,12 +2356,246 @@
         blinds: 'fa-window-maximize', scene: 'fa-film', combo: 'fa-temperature-half', setpoint: 'fa-temperature-half',
         temp: 'fa-temperature-half', baro: 'fa-gauge', weather: 'fa-cloud-sun', p1: 'fa-bolt', gas: 'fa-fire',
         kwh: 'fa-plug', text: 'fa-font', solar: 'fa-sun', water: 'fa-droplet', battery: 'fa-battery-half', ev: 'fa-charging-station',
-        heatpump: 'fa-fan', chart: 'fa-chart-column', cop: 'fa-gauge', trigger: 'fa-toggle-on', room: 'fa-door-open', dash: 'fa-bolt', clock: 'fa-clock' };
+        heatpump: 'fa-fan', chart: 'fa-chart-column', cop: 'fa-gauge', trigger: 'fa-toggle-on', room: 'fa-door-open', dash: 'fa-bolt', clock: 'fa-clock',
+        thermostat6: 'fa-temperature-half', statlist: 'fa-table-cells-large', actions: 'fa-play', consumers: 'fa-ranking-star' };
 
-    /* h.esc escapes, h.icon(placedEntry) returns a Font Awesome class string */
+    /* ── schematic preview ─────────────────────────────────────────── */
+
+    var FAMILY = {
+        'dz-device': 'tile', 'dz-scene': 'scene', 'dz-room': 'room', 'dz-favorites': 'favorites', 'text-note': 'header',
+        'clock': 'clock', 'weather': 'weather', 'energy-weather': 'weather', 'weather-forecast': 'forecast',
+        'sun-info': 'sunmoon', 'moon-phase': 'sunmoon', 'setpoint': 'setpoint', 'combo-thermostat': 'setpoint', 'gauge': 'gauge',
+        'kwh-summary': 'energy-stat', 'gas-summary': 'energy-stat', 'p1-electricity': 'energy-stat', 'stat-counter': 'energy-stat',
+        'energy-dashboard': 'energy-dash', 'self-sufficiency': 'energy-dash', 'battery-status': 'energy-dash',
+        'energy-chart': 'chart', 'custom-chart': 'chart', 'temperature-graph': 'chart', 'rain-chart': 'chart', 'wind-chart': 'chart', 'baro': 'chart',
+        'domoticz-log': 'log', 'activity-log': 'log', 'text-sensor': 'tile',
+        'water-summary': 'energy-stat', 'kwh-top-consumers': 'list', 'quick-stat': 'statlist', 'quick-actions': 'actions',
+        'camera-feed': 'camera', 'dial': 'dial', 'thermostat6': 'thermostat6',
+        'system-status': 'monitor', 'battery-monitor': 'monitor', 'timeout-monitor': 'monitor',
+        'google-calendar': 'url', 'rss-feed': 'url', 'html-widget': 'url', 'image-widget': 'url', 'iframe-embed': 'url'
+    };
+    var TYPE_LABEL = { 'dz-scene': 'Scene', 'dz-room': 'Room', 'dz-favorites': 'Favorites', 'text-note': 'Section', 'clock': 'Clock',
+        'weather': 'Weather', 'energy-weather': 'Energy weather', 'weather-forecast': 'Forecast',
+        'sun-info': 'Sun', 'moon-phase': 'Moon', 'setpoint': 'Setpoint', 'combo-thermostat': 'Thermostat', 'gauge': 'Gauge',
+        'kwh-summary': 'Energy', 'gas-summary': 'Gas', 'p1-electricity': 'Electricity', 'stat-counter': 'Counter',
+        'energy-dashboard': 'Energy dashboard', 'self-sufficiency': 'Self-sufficiency', 'battery-status': 'Battery',
+        'energy-chart': 'Energy chart', 'custom-chart': 'Chart', 'temperature-graph': 'Temperature graph', 'rain-chart': 'Rain chart',
+        'wind-chart': 'Wind chart', 'baro': 'Barometer', 'domoticz-log': 'Log', 'activity-log': 'Activity', 'text-sensor': 'Text',
+        'water-summary': 'Water', 'kwh-top-consumers': 'Top consumers', 'quick-stat': 'Stat list', 'quick-actions': 'Actions',
+        'camera-feed': 'Camera', 'dial': 'Dial', 'thermostat6': 'Thermostat 6', 'system-status': 'System', 'battery-monitor': 'Batteries',
+        'timeout-monitor': 'Timeouts', 'google-calendar': 'Calendar', 'rss-feed': 'RSS feed', 'html-widget': 'HTML', 'image-widget': 'Image',
+        'iframe-embed': 'Embed' };
+    var CATEGORY = {
+        energy: { name: 'Energy', icon: 'fa-bolt' }, climate: { name: 'Climate', icon: 'fa-temperature-half' },
+        light: { name: 'Lights and scenes', icon: 'fa-lightbulb' }, info: { name: 'Info', icon: 'fa-circle-info' }
+    };
+    var CAT_ORDER = ['energy', 'climate', 'light', 'info'];
+
+    /* widget type to preview family; unknown types are 'generic' */
+    function familyOf(widgetType, config) {
+        var t = String(widgetType == null ? '' : widgetType);
+        if (t === 'dz-device') return config && config.compact ? 'pill' : 'tile';
+        return Object.prototype.hasOwnProperty.call(FAMILY, t) ? FAMILY[t] : 'generic';
+    }
+    function devType(d) { return d ? String(d.Type || '') : ''; }
+    function categoryOf(widget, device) {
+        var t = String((widget && (widget.type || widget.widget)) || ''), cfg = (widget && widget.config) || {}, ty = devType(device);
+        var title = String(cfg.title || cfg.label || '');
+        if (/^(kwh-summary|gas-summary|p1-electricity|energy-dashboard|self-sufficiency|battery-status|energy-chart|water-summary|kwh-top-consumers)$/.test(t)) return 'energy';
+        if (/^(temperature-graph|rain-chart|wind-chart|baro|weather|energy-weather|weather-forecast|sun-info|moon-phase|setpoint|combo-thermostat|thermostat6)$/.test(t)) return 'climate';
+        if (t === 'dz-scene' || t === 'quick-actions' || t === 'dz-favorites') return 'light';
+        if (t === 'quick-stat') return /temp/i.test(title) ? 'climate' : 'info';
+        if (t === 'gauge' || t === 'dial') return /batt|cop|power|energy|kwh|solar|grid/i.test(title) ? 'energy' : (/temp/i.test(title) || /Temp|Thermostat|Setpoint/.test(ty) ? 'climate' : 'info');
+        if (t === 'custom-chart') return /temp|rain|wind|humid|baro/i.test(title) ? 'climate' : (/energy|power|kwh/i.test(title) ? 'energy' : 'info');
+        if (t === 'dz-device' || t === 'stat-counter' || t === 'text-sensor') {
+            if (/Temp|Humidity|Baro|Wind|Rain|Thermostat|Setpoint|UV/.test(ty) || (device && /Temp/.test(String(device.SubType || '')))) return 'climate';
+            if (/Energy|Usage|P1|Meter|Current|RFXMeter/.test(ty) || (ty === 'General' && /kWh|Counter|Managed/.test(String(device.SubType || '')))) return 'energy';
+            if (/Light|Switch|Color|Blind|Group|Scene/.test(ty) || (device && device.SwitchType)) return 'light';
+        }
+        return 'info';
+    }
+    /* short cleaned value of a device, HTML-escaped (safe to place in markup) */
+    function valueText(device) {
+        if (!device || typeof device !== 'object') return '';
+        var raw = device.Data != null && device.Data !== '' ? device.Data : (device.Status != null ? device.Status : '');
+        var s = String(raw).replace(/<[^>]*>/g, ' ');
+        /* Domoticz Data can carry entities such as &deg;: decode the common ones, then drop any markup the decoding produced; esc() below keeps it safe */
+        s = s.replace(/&(deg|amp|lt|gt|quot|apos|nbsp|#\d{1,4}|#x[0-9a-f]{1,4});/gi, function (m, e) {
+            var k = e.toLowerCase();
+            if (k === 'deg') return '\u00b0'; if (k === 'amp') return '&'; if (k === 'lt') return '<'; if (k === 'gt') return '>';
+            if (k === 'quot') return '"'; if (k === 'apos') return "'"; if (k === 'nbsp') return ' ';
+            var c = k.charAt(1) === 'x' ? parseInt(k.slice(2), 16) : parseInt(k.slice(1), 10);
+            return c >= 32 && c < 0xd800 ? String.fromCharCode(c) : ' ';
+        });
+        s = s.replace(/[<>]/g, ' ').replace(/\s+/g, ' ').trim();
+        if (s.length > 24) s = s.slice(0, 23) + '…';
+        return esc(s);
+    }
+    /* fill level 0..1 from Level/MaxDimLevel or a percentage in the data; null when there is none */
+    function fractionOf(device) {
+        if (!device || typeof device !== 'object') return null;
+        var f = null, m, lv = parseFloat(device.Level), mx = parseFloat(device.MaxDimLevel);
+        if (isFinite(lv) && isFinite(mx) && mx > 0) f = lv / mx;
+        else if ((m = /(-?\d+(?:[.,]\d+)?)\s*%/.exec(String(device.Data == null ? '' : device.Data)))) f = parseFloat(m[1].replace(',', '.')) / 100;
+        else if (isFinite(parseFloat(device.Percentage))) f = parseFloat(device.Percentage) / 100;
+        else if (isFinite(parseFloat(device.BatteryLevel)) && parseFloat(device.BatteryLevel) <= 100) f = parseFloat(device.BatteryLevel) / 100;
+        if (f == null || !isFinite(f)) return null;
+        return Math.max(0, Math.min(1, f));
+    }
+    function ariaLabel(categoryName, typeLabel, name, w, h) {
+        return [categoryName, typeLabel, name, (w | 0) + ' by ' + (h | 0)].filter(function (x) { return x !== '' && x != null; }).join(', ');
+    }
+    function plainText(s) { return String(s == null ? '' : s).replace(/<[^>]*>/g, ' ').replace(/[<>]/g, ' ').replace(/\s+/g, ' ').trim(); }
+
+    function chartKind(type, cfg) {
+        var ct = String((cfg && cfg.chartType) || '');
+        if (type === 'rain-chart') return 'bars';
+        if (type === 'energy-chart') return 'bars';
+        if (type === 'wind-chart' && ct === 'direction') return 'compass';
+        return 'line';
+    }
+    var SVG_OPEN = '<svg class="dzw-pv-svg" viewBox="0 0 48 24" preserveAspectRatio="none" aria-hidden="true" focusable="false">';
+    function svgBars() {
+        var hs = [8, 14, 10, 18, 12, 20, 15, 9], o = SVG_OPEN;
+        hs.forEach(function (v, i) { o += '<rect x="' + (i * 6 + 1) + '" y="' + (24 - v) + '" width="4" height="' + v + '" fill="currentColor"/>'; });
+        return o + '</svg>';
+    }
+    function svgLine(pts) {
+        return SVG_OPEN + '<polyline points="' + (pts || '1,18 8,12 15,15 22,6 29,10 36,4 47,9') + '" fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>';
+    }
+    function svgArc(f) {
+        var a = Math.PI * (1 - f), x = 24 + 18 * Math.cos(a), y = 22 - 18 * Math.sin(a);
+        return '<svg class="dzw-pv-svg dzw-pv-svg--arc" viewBox="0 0 48 26" aria-hidden="true" focusable="false">' +
+               '<path d="M6 22 A18 18 0 0 1 42 22" fill="none" stroke="currentColor" stroke-opacity="0.25" stroke-width="4"/>' +
+               '<path d="M6 22 A18 18 0 0 1 ' + x.toFixed(1) + ' ' + y.toFixed(1) + '" fill="none" stroke="currentColor" stroke-width="4"/></svg>';
+    }
+    function svgCompass() {
+        return '<svg class="dzw-pv-svg dzw-pv-svg--sq" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2"/>' +
+               '<polygon points="12,4 15,13 12,11.5 9,13" fill="currentColor"/></svg>';
+    }
+    function svgBattery(f) {
+        return '<svg class="dzw-pv-svg dzw-pv-svg--bat" viewBox="0 0 48 24" aria-hidden="true" focusable="false"><rect x="1" y="3" width="42" height="18" rx="3" fill="none" stroke="currentColor" stroke-width="2"/>' +
+               '<rect x="44" y="9" width="3" height="6" fill="currentColor"/><rect x="4" y="6" width="' + (36 * f).toFixed(1) + '" height="12" fill="currentColor"/></svg>';
+    }
+    function barHtml(f) { return '<span class="dzw-pv-bar"><span style="width:' + Math.round(f * 100) + '%"></span></span>'; }
+    function lines(n) {
+        var o = '<span class="dzw-pv-lines" aria-hidden="true">', i, ws = [90, 70, 82, 60];
+        for (i = 0; i < n; i++) o += '<span style="width:' + ws[i % 4] + '%"></span>';
+        return o + '</span>';
+    }
+    /* the readings of a quick-stat as small cells (escaped values from the lookup); at most 8 */
+    function statCells(cfg, deviceById) {
+        var l = Array.isArray(cfg.devices) ? cfg.devices.slice(0, 8) : [], o = '<span class="dzw-pv-cells" aria-hidden="true">';
+        l.forEach(function (e) { o += '<span>' + (valueText(lookup(deviceById, e && e.idx)) || '&middot;') + '</span>'; });
+        return o + '</span>';
+    }
+    function glyph(c) { return '<i class="fa-solid ' + c + '" aria-hidden="true"></i>'; }
+
+    function lookup(deviceById, idx) {
+        if (idx == null || idx === '' || !deviceById) return null;
+        var d = typeof deviceById === 'function' ? deviceById(String(idx)) : deviceById[String(idx)];
+        return d || null;
+    }
+    function deviceOf(widget, deviceById) {
+        var c = (widget && widget.config) || {};
+        return lookup(deviceById, c.deviceIdx != null && c.deviceIdx !== '' ? c.deviceIdx : (c.idx != null && c.idx !== '' ? c.idx : c.tempIdx));
+    }
+    function tileLabel(widget, dev) {
+        var sw = dev ? String(dev.SwitchType || '') : '';
+        if (/Dimmer/i.test(sw)) return 'Dimmer';
+        if (/Selector/i.test(sw)) return 'Selector';
+        if (/Blinds/i.test(sw)) return 'Blinds';
+        if (/Motion|Contact|Door|Smoke|Push/i.test(sw)) return sw;
+        if (sw) return 'Switch';
+        return dev ? 'Sensor' : 'Device';
+    }
+    function typeLabelOf(widget, dev, family) {
+        var t = widget.type, cfg = widget.config || {};
+        if (family === 'tile' || family === 'pill') return t === 'text-sensor' ? 'Text' : tileLabel(widget, dev);
+        var base = TYPE_LABEL[t] || plainText(t) || 'Widget';
+        if (t === 'energy-chart' || t === 'temperature-graph' || t === 'rain-chart' || t === 'wind-chart') {
+            var ct = String(cfg.chartType || '');
+            if (t === 'wind-chart' && ct === 'direction') return 'Wind direction';
+            if (ct) return base + ' · ' + plainText(ENERGY_TYPE_LABEL[ct] || ct.replace(/[_-]+/g, ' '));
+        }
+        return base;
+    }
+    function controlHint(dev) {
+        var sw = dev ? String(dev.SwitchType || '') : '';
+        if (/Dimmer/i.test(sw)) return '<span class="dzw-pv-slider" aria-hidden="true"><span></span></span>';
+        if (/Selector/i.test(sw)) return '<span class="dzw-pv-seg" aria-hidden="true"><span></span><span></span><span></span></span>';
+        if (/Blinds/i.test(sw)) return '<span class="dzw-pv-ctl" aria-hidden="true">' + glyph('fa-chevron-up') + glyph('fa-stop') + glyph('fa-chevron-down') + '</span>';
+        if (sw && !/Motion|Contact|Door|Smoke/i.test(sw)) return '<span class="dzw-pv-toggle" aria-hidden="true"><span></span></span>';
+        return '';
+    }
+
+    /* One schematic card. opts: { esc, icon (class string), pos (style string), label (header text), name, guessed } */
+    function previewCardHtml(widget, deviceById, opts) {
+        opts = opts || {};
+        var E = opts.esc || esc, cfg = widget.config || {}, dev = deviceOf(widget, deviceById);
+        var fam = familyOf(widget.type, cfg), cat = categoryOf(widget, dev), ty = widget.type;
+        var tl = typeLabelOf(widget, dev, fam);
+        var name = String(opts.name != null ? opts.name : (dev && dev.Name) || cfg.title || cfg.label || (fam === 'header' ? opts.label : '') || '');
+        var val = fam === 'header' ? '' : valueText(dev);
+        var f = fractionOf(dev);
+        var icon = opts.icon || ('fa-solid ' + (opts.roleIcon || CATEGORY[cat].icon));
+        var sub = '', big = '';
+        switch (fam) {
+        case 'tile': sub = controlHint(dev); break;
+        case 'pill': break;
+        case 'scene': sub = glyph('fa-play'); break;
+        case 'room': sub = lines(4); break;
+        case 'favorites': sub = lines(3); break;
+        case 'clock': big = '<span class="dzw-pv-big">12:34</span>'; break;
+        case 'weather': sub = '<span class="dzw-pv-ctl" aria-hidden="true">' + glyph('fa-cloud-sun') + glyph('fa-droplet') + '</span>'; break;
+        case 'forecast': sub = '<span class="dzw-pv-days" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></span>'; break;
+        case 'sunmoon': sub = '<span class="dzw-pv-ctl" aria-hidden="true">' + glyph(ty === 'moon-phase' ? 'fa-moon' : 'fa-sun') + '</span>'; break;
+        case 'setpoint': big = '<span class="dzw-pv-big">' + (val || '21.0') + '</span>'; sub = '<span class="dzw-pv-ctl" aria-hidden="true">' + glyph('fa-minus') + glyph('fa-plus') + '</span>'; break;
+        case 'gauge': sub = svgArc(f == null ? 0.6 : f); break;
+        case 'energy-stat': sub = svgLine('1,16 8,14 15,17 22,9 29,12 36,6 47,8'); break;
+        case 'energy-dash': sub = ty === 'self-sufficiency' ? barHtml(f == null ? 0.65 : f) : svgBattery(f == null ? 0.7 : f); if (ty === 'energy-dashboard') sub = svgBars(); break;
+        case 'chart': { var ck = chartKind(ty, cfg); sub = ck === 'bars' ? svgBars() : (ck === 'compass' ? svgCompass() : svgLine()); break; }
+        case 'log': sub = lines(4); break;
+        case 'list': sub = lines(4); break;
+        case 'statlist': sub = statCells(cfg, deviceById); break;
+        case 'actions': sub = '<span class="dzw-pv-btns" aria-hidden="true"><span></span><span></span><span></span></span>'; break;
+        case 'camera': sub = '<span class="dzw-pv-cam" aria-hidden="true">' + glyph('fa-video') + '</span>'; break;
+        case 'dial': sub = svgArc(f == null ? 0.5 : f); break;
+        case 'thermostat6': big = '<span class="dzw-pv-big">' + (val || '21.0') + '</span>'; sub = '<span class="dzw-pv-ctl" aria-hidden="true">' + glyph('fa-minus') + glyph('fa-plus') + '</span>'; break;
+        case 'monitor': sub = barHtml(0.6) + barHtml(0.35) + barHtml(0.8); break;
+        case 'url': sub = '<span class="dzw-pv-frame" aria-hidden="true">' + glyph(ty === 'image-widget' ? 'fa-image' : (ty === 'rss-feed' ? 'fa-rss' : (ty === 'google-calendar' ? 'fa-calendar-days' : (ty === 'html-widget' ? 'fa-code' : 'fa-window-maximize')))) + '</span>'; break;
+        case 'header': break;
+        default: break;
+        }
+        var cls = 'dzw-pv dzw-pv--' + fam + ' dzw-pv--c-' + cat;
+        var al = ariaLabel(fam === 'header' ? '' : CATEGORY[cat].name, tl, name, widget.w, widget.h);
+        var badge = opts.guessed ? '<span class="dzw-pv-badge">Guessed</span>' : '';
+        var catIcon = '<i class="fa-solid ' + CATEGORY[cat].icon + '" aria-hidden="true"></i>';
+        var body = fam === 'header'
+            ? '<span class="dzw-pv-name dzw-pv-name--head">' + E(name) + '</span><span class="dzw-pv-rule" aria-hidden="true"></span>'
+            : '<span class="dzw-pv-type">' + catIcon + ' ' + E(tl) + badge + '</span>' +
+              '<span class="dzw-pv-row"><i class="dzw-pv-cat fa-solid ' + CATEGORY[cat].icon + '" aria-hidden="true"></i><i class="dzw-pv-ico ' + E(icon) + '" aria-hidden="true"></i>' +
+              (name ? '<span class="dzw-pv-name">' + E(name) + '</span>' : (fam === 'generic' ? '<span class="dzw-pv-name">' + E(tl) + '</span>' : '')) +
+              (val ? '<span class="dzw-pv-val">' + val + '</span>' : '') + '</span>' +
+              (big ? '<span class="dzw-pv-bigwrap">' + big + '</span>' : '') +
+              (sub ? '<span class="dzw-pv-sub">' + sub + '</span>' : '');
+        return '<div class="' + cls + '" style="' + (opts.pos || '') + '" role="img" aria-label="' + E(al) + '" data-family="' + fam + '" data-cat="' + cat + '">' +
+               '<span class="dzw-pv-in">' + body + '</span></div>';
+    }
+
+    /* The legend above the preview grid (the four category glyphs and names) */
+    function previewLegendHtml(h) {
+        var E = (h && h.esc) || esc;
+        return '<div class="dzw-pvl" role="list">' + CAT_ORDER.map(function (c) {
+            return '<span class="dzw-pvl-item dzw-pv--c-' + c + '" role="listitem"><i class="fa-solid ' + CATEGORY[c].icon + '" aria-hidden="true"></i> ' + E(CATEGORY[c].name) + '</span>';
+        }).join('') + '</div><p class="dzw-hint dzw-pvl-note">Schematic preview, shapes are illustrative.</p>';
+    }
+
+    /* h.esc escapes, h.icon(placedEntry) returns a Font Awesome class string, h.devices lists the devices (for names, values, levels) */
     function previewHtml(res, h) {
         h = h || {};
-        var E = h.esc || esc;
+        var map = {};
+        (h.devices || []).forEach(function (d) { if (d && d.idx != null) map[String(d.idx)] = d; });
         var meta = {};
         res.placed.forEach(function (p) { meta[p.id] = p; });
         return res.layout.widgets.map(function (w) {
@@ -1211,14 +2603,10 @@
             var p = meta[w.id];
             if (!p) {
                 if (!res.kinds || res.kinds[w.id] !== 'header') return '';
-                return '<div class="dzw-mini dzw-mini--head" style="' + pos + '"><span class="dzw-mini-name">' +
-                       E(res.labels[w.id] || '') + '</span></div>';
+                return previewCardHtml(w, map, { esc: h.esc, pos: pos, label: (res.labels || {})[w.id] || '', name: (res.labels || {})[w.id] || '' });
             }
-            var icon = (h.icon && h.icon(p)) || ('fa-solid ' + (ROLE_ICON[p.role] || 'fa-cube'));
-            return '<div class="dzw-mini' + (w.w < 4 ? ' dzw-mini--narrow' : '') + '" style="' + pos + '" title="' +
-                   E(p.name + ' (' + p.type + ')') + '"><i class="' + E(icon) + '" aria-hidden="true"></i>' +
-                   '<span class="dzw-mini-name">' + E(p.name) + '</span>' +
-                   '<span class="dzw-mini-type">' + E(p.type) + '</span></div>';
+            var ic = (h.icon && h.icon(p)) || ('fa-solid ' + (ROLE_ICON[p.role] || CATEGORY[categoryOf(w, deviceOf(w, map))].icon));
+            return previewCardHtml(w, map, { esc: h.esc, pos: pos, icon: ic, name: p.name, guessed: !!p.guessed });
         }).join('');
     }
 
@@ -1257,7 +2645,8 @@
     }
 
     /* env: { listLayouts(), saveLayout(meta, layout), readBack(id), newId() }.
-       One create only: no delete, no copy, no overwrite, no retry. */
+       One create only (a fresh id, isDefault false): no delete, no copy, no overwrite, no retry. Replacing the
+       open dashboard is updateFlow, a separate path with its own checks. */
     function saveFlow(env, name, layout) {
         var nm = String(name == null ? '' : name).trim();
         if (!nm) return Promise.resolve(fail('noname'));
@@ -1275,6 +2664,8 @@
             if (ids.indexOf(id) >= 0) return fail('id_clash');
             var meta = { id: id, name: nm, isDefault: false };
             return attempt(function () { return env.saveLayout(meta, layout); }).then(function (s) {
+                /* a dropped connection on the POST is ambiguous: the server may have created it */
+                if (!s.ok && s.err.type === 'network') return fail('create_unknown', { detail: s.err.message });
                 if (!s.ok) return fail(reasonOf(s.err, 'refused'), { detail: s.err.message });
                 return attempt(function () { return env.readBack(id); }).then(function (b) {
                     if (!b.ok) return fail('readback_failed', { saved: true, id: id, detail: b.err.message });
@@ -1282,6 +2673,134 @@
                     if (got !== count) return fail('mismatch', { saved: true, id: id, expected: count, got: got });
                     return { ok: true, id: id, name: nm, count: count,
                              meta: { id: id, name: nm, isDefault: false, updated: new Date().toISOString() } };
+                });
+            });
+        });
+    }
+
+    /* ── replace the open dashboard ────────────────────────────────── */
+
+    function isTrue(v) { return v === true || v === 'true'; }
+    /* the same layout whatever the whitespace or key spacing of the stored string */
+    function canon(x) {
+        try { return JSON.stringify(typeof x === 'string' ? JSON.parse(x) : x); } catch (e) { return String(x); }
+    }
+    function sameBase(a, b) {
+        if (!a || !b) return false;
+        if (canon(a.layout) !== canon(b.layout)) return false;
+        if (String(a.name) !== String(b.name)) return false;
+        if (isTrue(a.isDefault) !== isTrue(b.isDefault)) return false;
+        if (a.updated != null && b.updated != null && String(a.updated) !== String(b.updated)) return false;
+        return true;
+    }
+    function repFail(reason, extra) { var r = fail(reason, extra); r.mode = 'replace'; return r; }
+    function undoFail(reason, extra) { var r = fail(reason, extra); r.mode = 'undo'; return r; }
+    function editingNow(env) { try { return typeof env.isEditing === 'function' && !!env.isEditing(); } catch (e) { return false; } }
+    /* Leave DD's edit mode (no save) right before a write, so DD does not keep an old snapshot that Cancel would restore.
+       An env without leaveEdit has nothing to leave. */
+    function leaveFlow(env) {
+        if (typeof env.leaveEdit !== 'function') return Promise.resolve({ ok: true });
+        var dirty = false;
+        return attempt(function () {
+            return Promise.resolve(env.leaveEdit()).catch(function (e) { if (e && e.error === 'dirty') dirty = true; throw e; });
+        }).then(function (l) {
+            if (l.ok) return { ok: true };
+            return dirty ? { dirty: true } : { ok: false };
+        });
+    }
+    /* Browser leaveEdit as a factory so it can be driven with a fake DD scope. getScope() -> DD scope or null,
+       getTimeout() -> the injector $timeout or null (the module never uses setTimeout), digest(fn) runs fn in a digest.
+       Resolves true once editMode is off; rejects {error:'dirty'|'no_leave'|'stuck'}. Never saves. */
+    function makeLeaveEdit(getScope, getTimeout, digest) {
+        return function leaveEdit() {
+            var sc = getScope();
+            if (!sc || !sc.editMode) return Promise.resolve(true);
+            if (sc.isDirty) return Promise.reject({ error: 'dirty' });
+            var fn = typeof sc.cancelEdit === 'function' ? 'cancelEdit' : (typeof sc.toggleEditMode === 'function' ? 'toggleEditMode' : '');
+            if (!fn) return Promise.reject({ error: 'no_leave' });
+            return new Promise(function (resolve, reject) {
+                try { digest(function () { sc[fn](); }); } catch (e) { reject(e); return; }
+                /* cancelEdit clears editMode in $evalAsync, which the digest above drains; the $timeout re-check
+                   covers a digest that was already running. */
+                if (!sc.editMode) { resolve(true); return; }
+                var to = getTimeout();
+                if (!to) { reject({ error: 'stuck' }); return; }
+                to(function () { if (sc.editMode) reject({ error: 'stuck' }); else resolve(true); }, 50);
+            });
+        };
+    }
+    function rawString(v) { return typeof v === 'string' ? v : JSON.stringify(v); }
+    function inList(list, id) {
+        return (Array.isArray(list) ? list : []).some(function (l) { return l && String(l.id) === String(id); });
+    }
+
+    /* env adds: isEditing(), readLayout(id) -> {id, name, isDefault, updated, layout: raw string},
+       updateLayout(meta, layout). One write, never a retry, never an automatic undo.
+       target: {id, name, isDefault}; baseline: what readLayout returned when the user reached the save step. */
+    function updateFlow(env, target, layout, baseline) {
+        if (!target || !target.id) return Promise.resolve(repFail('no_target'));
+        if (editingNow(env)) return Promise.resolve(repFail('dd_editing', { target: target }));
+        var count;
+        try { count = layout.widgets.length; } catch (e) { count = undefined; }
+        if (typeof count !== 'number') return Promise.resolve(repFail('bad_layout', { target: target }));
+        return attempt(function () { return env.listLayouts(); }).then(function (r) {
+            if (!r.ok) return repFail(reasonOf(r.err, 'update_precheck'), { detail: r.err.message, target: target });
+            if (!inList(r.value, target.id)) return repFail('target_gone', { target: target });
+            return attempt(function () { return env.readLayout(target.id); }).then(function (f) {
+                if (!f.ok) return repFail(reasonOf(f.err, 'update_precheck'), { detail: f.err.message, target: target });
+                var fresh = f.value;
+                if (!sameBase(fresh, baseline)) return repFail('conflict', { fresh: fresh, target: target });
+                var backup = { id: target.id, name: fresh.name, isDefault: isTrue(fresh.isDefault), layout: fresh.layout };
+                var meta = { id: target.id, name: fresh.name, isDefault: backup.isDefault };
+                if (editingNow(env)) return repFail('dd_editing', { target: target });
+                var sent = JSON.stringify(layout);
+                return leaveFlow(env).then(function (left) {
+                    if (left.dirty) return repFail('dd_editing', { target: target });
+                    if (!left.ok) return repFail('dd_edit_stuck', { target: target });
+                    return attempt(function () { return env.updateLayout(meta, layout); }).then(function (w) {
+                        if (!w.ok) {
+                            if (w.err.type === 'network') return repFail('update_unknown', { written: 'unknown', backup: backup, target: target, sent: sent, wrote: sent });
+                            return repFail(reasonOf(w.err, 'update_refused'), { written: false, detail: w.err.message, target: target });
+                        }
+                        return attempt(function () { return env.readBack(target.id); }).then(function (b) {
+                            if (!b.ok) return repFail('update_readback_failed', { written: true, backup: backup, detail: b.err.message, target: target, sent: sent, wrote: sent });
+                            var got = widgetCount(b.value), back = rawString(b.value);
+                            if (got !== count) return repFail('update_mismatch', { written: true, backup: backup, expected: count, got: got, target: target, sent: sent, wrote: back });
+                            return { ok: true, mode: 'replace', id: target.id, name: fresh.name, count: count, backup: backup,
+                                     written: back, wrote: back, sent: sent };
+                        });
+                    });
+                });
+            });
+        });
+    }
+
+    /* Put the backup back. Writes only when the server still holds what the replace wrote. */
+    function undoFlow(env, backup, written, sent) {
+        if (!backup || !backup.id) return Promise.resolve(undoFail('no_target'));
+        if (editingNow(env)) return Promise.resolve(undoFail('dd_editing'));
+        return attempt(function () { return env.listLayouts(); }).then(function (r) {
+            if (!r.ok) return undoFail(reasonOf(r.err, 'update_precheck'), { detail: r.err.message });
+            if (!inList(r.value, backup.id)) return undoFail('target_gone');
+            return attempt(function () { return env.readLayout(backup.id); }).then(function (f) {
+                if (!f.ok) return undoFail(reasonOf(f.err, 'update_precheck'), { detail: f.err.message });
+                var fresh = f.value, now = canon(fresh.layout);
+                if (now === canon(backup.layout)) return { ok: true, mode: 'undo', nothing: true, id: backup.id, name: fresh.name };
+                if (now !== canon(written) && (sent == null || now !== canon(sent))) return undoFail('undo_conflict');
+                var meta = { id: backup.id, name: fresh.name, isDefault: isTrue(fresh.isDefault) };
+                if (editingNow(env)) return undoFail('dd_editing');
+                return leaveFlow(env).then(function (left) {
+                    if (left.dirty) return undoFail('dd_editing');
+                    if (!left.ok) return undoFail('dd_edit_stuck');
+                    return attempt(function () { return env.updateLayout(meta, backup.layout); }).then(function (w) {
+                        if (!w.ok) return undoFail(reasonOf(w.err, 'undo_refused'), { detail: w.err.message });
+                        return attempt(function () { return env.readBack(backup.id); }).then(function (b) {
+                            if (!b.ok) return undoFail(reasonOf(b.err, 'undo_refused'), { written: true, detail: b.err.message });
+                            var want = widgetCount(backup.layout), got = widgetCount(b.value);
+                            if (got !== want) return undoFail('undo_refused', { written: true, expected: want, got: got });
+                            return { ok: true, mode: 'undo', id: backup.id, name: fresh.name, count: got };
+                        });
+                    });
                 });
             });
         });
@@ -1297,14 +2816,36 @@
         name_taken: 'A dashboard with this name already exists. The name was changed; check it and save again.',
         id_clash: 'Could not get a free dashboard id. Nothing was saved. Try again.',
         mismatch: 'The dashboard was saved, but Domoticz stored a different number of widgets than expected. Open it from the dashboard list and check it.',
-        readback_failed: 'The dashboard was saved, but it could not be read back to verify it. Open it from the dashboard list and check it.'
+        readback_failed: 'The dashboard was saved, but it could not be read back to verify it. Open it from the dashboard list and check it.',
+        create_unknown: 'The connection dropped while saving. The dashboard may have been created; check the dashboard list before saving again.',
+        no_target: 'No dashboard is open, so there is nothing to replace. Save it as a new dashboard instead.',
+        dd_editing: 'The dashboard has unsaved edits. Save or cancel them there first. Nothing was written.',
+        dd_edit_stuck: "Could not leave the dashboard's edit mode, so nothing was written. Press Done or Cancel in the dashboard and try again.",
+        target_gone: 'The dashboard to replace no longer exists. Nothing was written. Save it as a new dashboard instead.',
+        update_precheck: 'Could not read the current dashboard, so nothing was written. You can still download the JSON.',
+        conflict: 'This dashboard was changed elsewhere after you opened this step. Nothing was written. The widget count below is updated: confirm again to replace it.',
+        update_refused: 'Domoticz refused to update the dashboard. Nothing was changed.',
+        update_unknown: 'The connection dropped while writing. The dashboard may or may not have been replaced. Its previous layout is kept here: use Undo or download it.',
+        update_mismatch: 'The dashboard was replaced, but Domoticz stored a different number of widgets than expected. Use Undo to restore the previous layout.',
+        update_readback_failed: 'The dashboard was replaced, but it could not be read back to verify it. Check it, or use Undo.',
+        undo_conflict: 'The dashboard changed again after the replace, so Undo wrote nothing. Download the previous layout to keep it.',
+        undo_refused: 'Domoticz refused to restore the previous layout. The dashboard still has the new one; download the previous layout to keep it.',
+        bad_layout: 'The generated layout is not valid, so nothing was written. Go back and try again.',
+        undo_nothing: 'The dashboard already has its previous layout; nothing was written.'
     };
 
     /* Text for a failed save. When the dashboard was already created (read-back failed
        or did not match) it names the new dashboard, so a retry does not create a duplicate. */
     function failureText(r, name) {
         var t = MESSAGES[r.reason] || 'Saving failed.';
-        if (r.reason === 'refused' && r.detail) t += ' (' + r.detail + ')';
+        if (r.reason === 'refused' && r.detail && r.mode !== 'replace' && r.mode !== 'undo') t += ' (' + r.detail + ')';
+        if (r.mode === 'replace' || r.mode === 'undo') {
+            var tn = (r.target && r.target.name != null) ? r.target.name : name;
+            if ((r.reason === 'update_refused' || r.reason === 'undo_refused') && r.detail) t += ' (' + r.detail + ')';
+            if (tn) t += ' Dashboard: "' + String(tn) + '".';
+            if (r.mode === 'replace' && (r.written === true || r.written === 'unknown')) t += ' Undo is available below.';
+            return t;
+        }
         if (r.saved) {
             t += ' It was created as "' + String(name == null ? '' : name) + '" (id ' + r.id + '). Do not save again: that would create a second copy.';
         }
@@ -1330,29 +2871,677 @@
     /* False while a save is running: the wizard must not close then */
     function mayClose(st) { return !(st && st.busy); }
 
+    var PERIOD_NOTE = 'Small counter graphs and the barometer always show the last 24 hours.';
+    var PERIOD_LABEL = { day: 'Day', week: 'Week', month: 'Month', year: 'Year' };
+    /* the Insights period chips (pure markup; chip is the UI's chip builder) */
+    function periodChips(period, chip, esc) {
+        return '<div class="dzw-field"><span class="dzw-label" id="dzw-period">Period</span><div class="dzw-chips" role="group" aria-labelledby="dzw-period">' +
+            PERIODS.map(function (p) {
+                return chip('data-act="period" data-v="' + esc(p) + '" data-k="period-' + esc(p) + '"', p === period, esc(PERIOD_LABEL[p]));
+            }).join('') + '</div><span class="dzw-hint">' + esc(PERIOD_NOTE) + '</span></div>';
+    }
+    /* the period chips belong to Insights only; '' for every other goal */
+    function periodChipsFor(goal, period, chip, esc) { return defOf(goal).period ? periodChips(period, chip, esc) : ''; }
+    /* step 1 needs a room (or Unassigned) for the goals that group by room; energy and insights do not (Insights
+       only uses rooms for its Climate section, which is dropped when none is picked) */
+    function roomsRequired(goal) { return !!defOf(goal).rooms; }
+    /* the Summary lists option belongs to the Overview and Climate goals */
+    function summaryOptionApplies(goal) { return !!defOf(goal).summary; }
+    var EMPTY_TEXT = {
+        insights: 'There is nothing to chart yet. Insights needs energy meters, temperature sensors or weather sensors (rain, wind, barometer). Go back and pick more rooms or another goal.',
+        temperature: 'No indoor temperature sensors or thermostats match these choices. Outdoor sensors are in Weather. Go back and pick more rooms or another goal.',
+        weather: 'There is nothing to show yet. Weather needs an outdoor temperature, wind, rain or pressure sensor, or a location set in Domoticz for the sun and the forecast.',
+        wallpanel: 'There is nothing for a wall panel yet. It needs favourites, at least two scenes, a camera, an outdoor sensor or a location set in Domoticz.',
+        system: 'This Domoticz offers no system widgets, so there is nothing to show.',
+        custom: 'Nothing to place yet. Go back and pick widgets and devices.'
+    };
+    function emptyText(goal) {
+        return EMPTY_TEXT[templateId(goal)] || 'Nothing matches these choices. Go back and pick more rooms or another goal.';
+    }
+    /* a generate result with nothing worth saving: no widget, or (wall panel) only the clock */
+    function resultEmpty(res, goal) {
+        var ws = (res && res.layout && res.layout.widgets) || [];
+        if (templateId(goal) === 'wallpanel') ws = ws.filter(function (w) { return w.type !== 'clock'; });
+        return !ws.length;
+    }
+    /* Goals the data cannot fill are shown disabled with the reason. data: { devices, scenes, plans, cameras, registry,
+       energySettings, forecastLocation }. null when the goal is available. */
+    var GOAL_OFF = {
+        weather: 'No weather sensor and no location set in Domoticz',
+        wallpanel: 'No favourites, scenes, cameras or weather to show',
+        system: 'This Domoticz has no system status widget'
+    };
+    var GOAL_OFF_UNREAD = 'Could not read the location setting';   /* weather: forecastLocation null (the read failed) and no weather device */
+    /* What goalAvailable needs from the data, worked out once per data set: prepare() and outdoorOf() are not cheap and the
+       goal cards ask on every render. The key is the identity of every input (S.data's arrays do not change between loads). */
+    var AVAIL_KEYS = ['devices', 'scenes', 'plans', 'cameras', 'registry', 'energySettings', 'forecastLocation'], availMemo = null, availComputes = 0;
+    function availFacts(data) {
+        if (availMemo && AVAIL_KEYS.every(function (k) { return availMemo.key[k] === data[k]; })) return availMemo.facts;
+        availComputes++;
+        var prep = prepare(data, { compact: true }), out = outdoorOf(prep.items, prep.planById, data.energySettings), key = {};
+        AVAIL_KEYS.forEach(function (k) { key[k] = data[k]; });
+        var facts = {
+            temp: prep.items.some(function (it) { return it.kind === 'device' && it.role === 'temp' && out[it.idx]; }),
+            wx: prep.items.some(function (it) { return it.kind === 'device' && (it.role === 'weather' || it.role === 'baro'); }),
+            favs: prep.items.some(function (it) { return it.kind === 'device' && it.fav; }),
+            scenes: prep.items.filter(function (it) { return it.kind === 'scene'; }).length >= ACTIONS_MIN,
+            cameras: camerasUsable(data.cameras).length > 0
+        };
+        availMemo = { key: key, facts: facts };
+        return facts;
+    }
+    function goalAvailable(goal, data) {
+        goal = templateId(goal);
+        if (!GOAL_OFF[goal]) return null;
+        data = data || {};
+        if (goal === 'system') return hasType('system-status', data.registry) ? null : GOAL_OFF.system;
+        var f = availFacts(data), loc = data.forecastLocation === true;
+        if (goal === 'weather') return (f.temp || f.wx || loc) ? null : (data.forecastLocation === null ? GOAL_OFF_UNREAD : GOAL_OFF.weather);
+        return (f.favs || f.scenes || f.cameras || f.temp || f.wx || loc) ? null : GOAL_OFF.wallpanel;
+    }
+    /* the goal cards (pure; esc escapes text): an unavailable goal is aria-disabled (not disabled: the card stays focusable and
+       the reason is read with it) with its reason in a visible span inside the button (part of its name, so it is read once:
+       no aria-describedby), and data-off="1" so the wizard's enable pass and the click handler leave it alone */
+    function goalCardsMarkup(current, data, esc) {
+        return GOALS.map(function (g) {
+            var on = g.id === current, off = goalAvailable(g.id, data);
+            return '<button type="button" aria-pressed="' + on + '" class="dzw-goal' + (on ? ' dzw-goal--on' : '') + '"' +
+                   (off ? ' aria-disabled="true" data-off="1"' : '') +
+                   ' data-act="goal" data-v="' + esc(g.id) + '" data-k="goal-' + esc(g.id) + '"><i class="fa-solid ' + esc(g.icon) + '" aria-hidden="true"></i>' +
+                   '<span class="dzw-goal-name">' + esc(g.label) + '</span><span class="dzw-goal-desc">' + esc(g.desc) + '</span>' +
+                   (off ? '<span class="dzw-goal-off">' + esc(off) + '</span>' : '') + '</button>';
+        }).join('');
+    }
+    /* ── Custom mode ───────────────────────────────────────────────── */
+
+    /* The steps by id; stepsFor() lists the ones a goal goes through. Custom replaces Rooms with Widgets and Devices. */
+    var STEP_DEF = {
+        goal:    { label: 'Goal', icon: 'fa-bullseye' },
+        widgets: { label: 'Widgets', icon: 'fa-puzzle-piece' },
+        devices: { label: 'Devices', icon: 'fa-list-check' },
+        rooms:   { label: 'Rooms', icon: 'fa-door-open' },
+        options: { label: 'Options', icon: 'fa-sliders' },
+        preview: { label: 'Preview', icon: 'fa-eye' },
+        save:    { label: 'Save', icon: 'fa-floppy-disk' }
+    };
+    function stepsFor(goal) {
+        return templateId(goal) === 'custom' ? ['goal', 'widgets', 'devices', 'options', 'preview', 'save'] : ['goal', 'rooms', 'options', 'preview', 'save'];
+    }
+
+    var CUSTOM_CAT_ORDER = ['devices', 'climate', 'energy', 'info', 'system', 'content'];
+    var CUSTOM_CAT_LABEL = { devices: 'Devices', climate: 'Climate', energy: 'Energy', info: 'Info', system: 'System', content: 'Content' };
+    var CUSTOM_MAX_SPECS = 64, CUSTOM_MAX_PICKS = 200, PICK_PAGE = 50;
+    var PICK_NOUN = { device: 'device', scenes: 'scene', camera: 'camera', plans: 'room' };
+    var PICK_KEY_RE = /^(deviceIdx|sceneIdx|devices|actions|layout|cameraIdx|planIdx|tempDeviceIdx|setpointDeviceIdx|tempIdx|windIdx|baroIdx|device\d+|metric\d+)$/;
+
+    function stripPickKeys(cfg) {
+        var out = {};
+        if (!cfg || typeof cfg !== 'object') return out;
+        Object.keys(cfg).forEach(function (k) { if (!PICK_KEY_RE.test(k)) out[k] = cfg[k]; });
+        return out;
+    }
+    /* 'each': one widget per pick (device, scene, camera, room); 'slots': one widget over positional devices; 'one': one
+       widget (an aggregate over its picks, or nothing to pick); 'none': not a spec */
+    function instanceMode(spec) {
+        if (!spec) return 'none';
+        if (spec.slots) return 'slots';
+        if (/^(device|scenes|camera|plans)$/.test(spec.needs) && spec.max === 1) return 'each';
+        return 'one';
+    }
+    function needsPicks(spec) {
+        var m = instanceMode(spec);
+        return m === 'each' || m === 'slots' || (m === 'one' && /^(devices|actions)$/.test(spec.needs));
+    }
+    function pickMaxOf(spec) { return instanceMode(spec) === 'each' ? CUSTOM_MAX_PICKS : spec.max; }
+    /* the key a pick is known by: the idx, or kind:idx for an action (a scene and a switch can share an idx) */
+    function pickKey(p) { return p && typeof p === 'object' ? String(p.kind || p.type || '') + ':' + String(p.idx) : String(p); }
+    function digitsOf(v) {
+        var s = v && typeof v === 'object' ? v.idx : v;
+        if (typeof s === 'number') s = String(s);
+        return typeof s === 'string' && /^\d{1,12}$/.test(s) ? s : '';
+    }
+    function cleanConfig(cfg) {
+        var out = {};
+        if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) return out;
+        Object.keys(cfg).forEach(function (k) {
+            if (!/^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(k)) return;
+            var v = cfg[k];
+            if (typeof v === 'string') out[k] = v.slice(0, 200);
+            else if ((typeof v === 'number' && isFinite(v)) || typeof v === 'boolean') out[k] = v;
+        });
+        return stripPickKeys(out);
+    }
+    function cleanPicks(spec, picks) {
+        var list = Array.isArray(picks) ? picks : [], out = [], seen = {}, i, a, k, p;
+        if (!needsPicks(spec)) return out;
+        if (spec.slots) {
+            for (i = 0; i < spec.slots.length; i++) out.push(digitsOf(list[i]));
+            while (out.length && out[out.length - 1] === '') out.pop();
+            return out;
+        }
+        for (i = 0; i < list.length && out.length < CUSTOM_MAX_PICKS; i++) {
+            if (spec.needs === 'actions') {
+                a = actionItem(list[i]);
+                if (!a || !digitsOf(a.idx)) continue;
+                k = a.type + ':' + a.idx;
+                if (seen[k]) continue;
+                seen[k] = 1;
+                p = { kind: a.type, idx: a.idx, label: a.label.slice(0, 200) };
+                if (a.type === 'blind') { p.hasStop = !!a.hasStop; p.hasLevel = !!a.hasLevel; }
+                if (a.switchcmd) p.switchcmd = a.switchcmd.slice(0, 40);
+                out.push(p);
+            } else {
+                k = digitsOf(list[i]);
+                if (!k || seen[k]) continue;
+                seen[k] = 1;
+                out.push(k);
+            }
+        }
+        return out;
+    }
+    /* The selection model: { template, specs: [{ type, picks, config }] }. Everything that comes in goes through here. */
+    function normaliseSelection(sel) {
+        var out = { template: '', specs: [] };
+        if (!sel || typeof sel !== 'object') return out;
+        if (typeof sel.template === 'string' && sel.template !== 'custom' && TEMPLATES.indexOf(sel.template) >= 0) out.template = sel.template;
+        (Array.isArray(sel.specs) ? sel.specs : []).forEach(function (e) {
+            if (out.specs.length >= CUSTOM_MAX_SPECS || !e || typeof e !== 'object') return;
+            var type = typeof e.type === 'string' ? e.type : '', spec = Object.prototype.hasOwnProperty.call(SPEC_BY_TYPE, type) ? SPEC_BY_TYPE[type] : null;
+            if (!spec || type === 'text-note') return;
+            out.specs.push({ type: type, picks: cleanPicks(spec, e.picks), config: cleanConfig(e.config) });
+        });
+        return out;
+    }
+    function cloneSel(sel) { return JSON.parse(JSON.stringify(sel)); }
+    function selectionToggleType(sel, type, on) {
+        var has = sel.specs.some(function (e) { return e.type === type; });
+        if (!!on === has) return sel;
+        return normaliseSelection({ template: sel.template, specs: on ? sel.specs.concat([{ type: type, picks: [], config: {} }]) : sel.specs.filter(function (e) { return e.type !== type; }) });
+    }
+    /* pick: an idx string, or an action object; a pick over the limit of its widget is refused (the selection is returned as it was) */
+    function selectionTogglePick(sel, i, pick, on) {
+        var e = sel.specs[i], spec = e && SPEC_BY_TYPE[e.type];
+        if (!spec) return sel;
+        var key = pickKey(pick), rest = e.picks.filter(function (p) { return pickKey(p) !== key; });
+        if (on && rest.length >= pickMaxOf(spec)) return sel;
+        var specs = cloneSel(sel).specs;
+        specs[i].picks = on ? rest.concat([pick]) : rest;
+        return normaliseSelection({ template: sel.template, specs: specs });
+    }
+    function selectionSetSlot(sel, i, j, idx) {
+        var e = sel.specs[i], spec = e && SPEC_BY_TYPE[e.type];
+        if (!spec || !spec.slots || j < 0 || j >= spec.slots.length) return sel;
+        var specs = cloneSel(sel).specs, picks = [];
+        for (var k = 0; k < spec.slots.length; k++) picks.push(k === j ? String(idx == null ? '' : idx) : (e.picks[k] || ''));
+        specs[i].picks = picks;
+        return normaliseSelection({ template: sel.template, specs: specs });
+    }
+    function customWidgetCount(sel) {
+        var n = 0;
+        ((sel && sel.specs) || []).forEach(function (e) {
+            var spec = SPEC_BY_TYPE[e.type];
+            if (!spec) return;
+            n += instanceMode(spec) === 'each' ? Math.max(1, (e.picks || []).length) : 1;
+        });
+        return n;
+    }
+    /* why a type cannot be placed with this data, or null: not in the registry, no location (forecast, sun, moon), not an
+       admin (the Domoticz log), no usable camera */
+    function contextReason(type, location, admin) {
+        if (/^(weather-forecast|sun-info|moon-phase)$/.test(type) && location !== true) return 'Needs a location set in Domoticz';
+        if (type === 'domoticz-log' && admin !== true) return 'Needs an admin account';
+        return null;
+    }
+    function customAvailable(type, data) {
+        data = data || {};
+        if (!Object.prototype.hasOwnProperty.call(SPEC_BY_TYPE, type) || !hasType(type, data.registry)) return 'Not available in this Domoticz';
+        var r = contextReason(type, data.forecastLocation, data.isAdmin === true);
+        if (r) return r;
+        if (type === 'camera-feed' && !camerasUsable(data.cameras).length) return 'No cameras found';
+        return null;
+    }
+    var CAND_KEYS = ['devices', 'scenes', 'plans', 'cameras'], candMemo = null;
+    /* The things a widget type can be given: [{ idx, name, room, kind, key }] in name order (key: the idx, or kind:idx for an
+       action). slot: the position of a slot of a widget with slots. Memoised on the identity of the data arrays and the type. */
+    function customCandidates(data, type, slot) {
+        data = data || {};
+        var spec = Object.prototype.hasOwnProperty.call(SPEC_BY_TYPE, type) ? SPEC_BY_TYPE[type] : null;
+        if (!spec) return [];
+        if (!candMemo || !CAND_KEYS.every(function (k) { return candMemo.key[k] === data[k]; })) {
+            candMemo = { key: {}, by: {} };
+            CAND_KEYS.forEach(function (k) { candMemo.key[k] = data[k]; });
+        }
+        var mk = type + (slot != null ? ':' + slot : '');
+        if (candMemo.by[mk]) return candMemo.by[mk];
+        var out = [];
+        if (spec.needs === 'plans') {
+            summarize(data, {}).plans.forEach(function (p) { out.push({ idx: p.idx, name: p.name, room: '', kind: 'plan', key: p.idx, count: p.count }); });
+        } else if (spec.needs === 'camera') {
+            camerasUsable(data.cameras).forEach(function (c) {
+                out.push({ idx: String(c.idx), name: headerText(c.Name, 'Camera ' + c.idx), room: '', kind: 'camera', key: String(c.idx) });
+            });
+        } else {
+            var prep = prepare(data, { compact: true });
+            var filt = spec.slots && slot != null && spec.slots[slot] ? DD_FILTER[spec.slots[slot].filter] : (spec.filter ? DD_FILTER[spec.filter] : null);
+            function room(it) { return it.plans.length ? prep.planById[it.plans[0]].name : ''; }
+            prep.items.forEach(function (it) {
+                if (spec.needs === 'scenes') {
+                    if (it.kind === 'scene') out.push({ idx: it.idx, name: it.name, room: room(it), kind: 'scene', key: it.idx });
+                } else if (spec.needs === 'actions') {
+                    if (it.kind === 'scene') { var sa = sceneAction(it); out.push({ idx: it.idx, name: it.name, room: room(it), kind: sa.kind, key: sa.kind + ':' + it.idx }); }
+                    else if (DD_FILTER['switch'](it.dev)) {
+                        out.push({ idx: it.idx, name: it.name, room: room(it), kind: 'switch', key: 'switch:' + it.idx });   /* the widget finds out blinds, dimmers and selectors itself */
+                    }
+                } else if (it.kind === 'device' && (!filt || filt(it.dev))) {
+                    out.push({ idx: it.idx, name: it.name, room: room(it), kind: 'device', key: it.idx });
+                }
+            });
+        }
+        out.sort(function (a, b) { return String(a.name).localeCompare(String(b.name)) || cmpIdx(a.idx, b.idx) || (a.kind < b.kind ? -1 : (a.kind > b.kind ? 1 : 0)); });
+        candMemo.by[mk] = out;
+        return out;
+    }
+    /* the candidates whose name or room contains q (any case), the picked ones first; limit: how many are returned (total: how many match) */
+    function filterCandidates(list, q, picked, limit) {
+        var needle = String(q == null ? '' : q).trim().toLowerCase(), pk = {};
+        (Array.isArray(picked) ? picked : []).forEach(function (p) { pk[pickKey(p)] = 1; });
+        var m = (Array.isArray(list) ? list : []).filter(function (c) {
+            return !needle || String(c.name).toLowerCase().indexOf(needle) >= 0 || String(c.room).toLowerCase().indexOf(needle) >= 0;
+        });
+        var all = m.filter(function (c) { return pk[c.key]; }).concat(m.filter(function (c) { return !pk[c.key]; }));
+        return { items: limit > 0 ? all.slice(0, limit) : all, total: all.length };
+    }
+    /* the period the user picked, as the chart widgets name it (PERIOD_MAP) */
+    function periodCfg(type, period) {
+        var p = PERIODS.indexOf(period) >= 0 ? period : DEFAULT_PERIOD;
+        if (type === 'energy-chart') return { chartType: PERIOD_MAP.energy[p][0] };
+        if (type === 'custom-chart') return { range: PERIOD_MAP.custom[p] };
+        if (type === 'temperature-graph') return { chartType: PERIOD_MAP.temp[p] };
+        if (type === 'rain-chart') return { chartType: PERIOD_MAP.rain[p] };
+        if (type === 'wind-chart') return { chartType: PERIOD_MAP.wind[p] };
+        return {};
+    }
+    function pickKeyOf(spec) { return spec.needs === 'plans' ? 'planIdx' : (spec.needs === 'scenes' ? 'sceneIdx' : (spec.needs === 'camera' ? 'cameraIdx' : 'deviceIdx')); }
+    /* the picks a widget config stands for (the reverse of spec.build) */
+    function configPicks(spec, cfg) {
+        var out = [], i;
+        if (spec.slots) return spec.slots.map(function (s) { return cfg[s.key] != null ? String(cfg[s.key]) : ''; });
+        if (spec.needs === 'actions') {
+            (Array.isArray(cfg.actions) ? cfg.actions : []).forEach(function (a) {
+                if (a && typeof a === 'object') out.push({ kind: a.type, idx: a.idx, label: a.label, hasStop: a.hasStop, hasLevel: a.hasLevel, switchcmd: a.switchcmd });
+            });
+        } else if (spec.type === 'quick-stat') {
+            (Array.isArray(cfg.devices) ? cfg.devices : []).forEach(function (d) { if (d && typeof d === 'object') out.push(d.idx); });
+        } else if (spec.type === 'custom-chart') {
+            for (i = 1; i <= INSIGHTS_OVERLAY; i++) if (cfg['device' + i] != null) out.push(cfg['device' + i]);
+        }
+        return out;
+    }
+    /* A generate result as a selection ("Start from"): the 'each' types merge into one entry per type, every other widget
+       is an entry of its own with the picks read back from its config and the rest of the config kept. Headers are dropped. */
+    function selectionFromResult(res, template) {
+        var specs = [], byType = {};
+        var ws = res && res.layout && Array.isArray(res.layout.widgets) ? res.layout.widgets : [];
+        ws.forEach(function (w) {
+            var spec = w && Object.prototype.hasOwnProperty.call(SPEC_BY_TYPE, w.type) ? SPEC_BY_TYPE[w.type] : null;
+            if (!spec || w.type === 'text-note') return;
+            var cfg = w.config && typeof w.config === 'object' ? w.config : {};
+            if (instanceMode(spec) === 'each') {
+                var v = cfg[pickKeyOf(spec)], e;
+                if (v == null || v === '') return;
+                v = String(v);
+                /* one entry per type; a device that is placed again (the same chart over another period) is an entry of its own, with its settings */
+                e = (byType[w.type] = byType[w.type] || []).filter(function (x) { return x.picks.indexOf(v) < 0; })[0];
+                if (!e) { e = { type: w.type, picks: [], config: byType[w.type].length ? stripPickKeys(cfg) : {} }; byType[w.type].push(e); specs.push(e); }
+                e.picks.push(v);
+            } else specs.push({ type: w.type, picks: configPicks(spec, cfg), config: stripPickKeys(cfg) });
+        });
+        return normaliseSelection({ template: template, specs: specs });
+    }
+
+    /* The sections of a custom dashboard. selection: the user's choices; each entry becomes widgets in a section per
+       category (headers) or one section (no headers). Every pick that cannot be placed is reported in `skipped` (a pick that
+       is a part of a widget that is placed has part: true). ctx: { location, isAdmin, cameras, plans }. */
+    function customSections(pool, o, registry, selection, skipped, ctx) {
+        var K = baseKit(pool, o, registry), sel = normaliseSelection(selection), byCat = {}, all = [], rooms = [], act = null;
+        var devBy = {}, sceneBy = {}, planBy = {}, camBy = {}, roomCount = {};
+        pool.forEach(function (it) {
+            (it.kind === 'scene' ? sceneBy : devBy)[it.idx] = it;
+            it.plans.forEach(function (p) { roomCount[p] = (roomCount[p] || 0) + 1; });
+        });
+        (ctx.plans || []).forEach(function (p) { if (p.name !== HIDDEN_PLAN) planBy[p.idx] = p; });
+        (ctx.cameras || []).forEach(function (c) { camBy[String(c.idx)] = c; });
+        function skip(idx, name, reason, part) {
+            var s = { idx: String(idx), name: name, reason: reason };
+            if (part) s.part = true;
+            skipped.push(s);
+        }
+        function add(spec, it) { (byCat[spec.ddCategory] = byCat[spec.ddCategory] || []).push(it); all.push(it); }
+        function cfgOf(spec, picks, e, name) {
+            var c = spec.build(picks, Object.assign({ name: name }, periodCfg(spec.type, o.period)));
+            if (!/^(url|content)$/.test(spec.needs)) Object.assign(c, e.config);   /* a url or content widget is always placed empty */
+            return c;
+        }
+        sel.specs.forEach(function (e) {
+            var spec = SPEC_BY_TYPE[e.type], mode = instanceMode(spec), label = spec.label, why = contextReason(e.type, ctx.location, ctx.isAdmin), picks = e.picks, it;
+            if (why) { skip('', label, why); return; }
+            if (mode === 'each') {
+                if (!picks.length) { skip('', label, 'No ' + PICK_NOUN[spec.needs] + ' picked'); return; }
+                picks.forEach(function (idx) {
+                    var base, cfg;
+                    if (spec.needs === 'plans') {
+                        var pl = planBy[idx];
+                        if (!pl) { skip(idx, '#' + idx, 'Room not available'); return; }
+                        cfg = cfgOf(spec, [idx], e, pl.name);
+                        if (isDense(o)) cfg.layout = true;
+                        it = { kind: 'synthetic', idx: pl.idx, name: pl.name, dev: null, plans: [], fav: false, widget: 'dz-room', role: 'room', compact: false, wide: false,
+                               config: cfg, rank: RANK.room, section: pl.idx, count: roomCount[pl.idx] || 0, custom: true };
+                        rooms.push(it);
+                    } else if (spec.needs === 'camera') {
+                        var cam = camBy[idx];
+                        if (!cam) { skip(idx, '#' + idx, 'Camera not available'); return; }
+                        var cn = headerText(cam.Name, 'Camera ' + idx);
+                        add(spec, K.mk(spec.type, 'camera', null, cfgOf(spec, [idx], e, cn), { name: cn }));
+                    } else if (spec.needs === 'scenes') {
+                        base = sceneBy[idx];
+                        if (!base) { skip(idx, '#' + idx, 'Device not available (hidden, unused or removed)'); return; }
+                        it = K.mk(spec.type, 'scene', null, cfgOf(spec, [idx], e, base.name), { name: base.name });
+                        it.kind = 'scene'; it.idx = idx; it.dev = base.dev;
+                        add(spec, it);
+                    } else {
+                        base = devBy[idx];
+                        if (!base) { skip(idx, '#' + idx, 'Device not available (hidden, unused or removed)'); return; }
+                        if (spec.filter && !DD_FILTER[spec.filter](base.dev)) { skip(idx, base.name, 'Not a ' + label + ' device'); return; }
+                        it = K.mk(spec.type, base.role, { idx: idx }, cfgOf(spec, [idx], e, base.name), { name: base.name });
+                        if (spec.type === 'dz-device') { it.compact = !!base.compact; it.wide = !!base.wide; }
+                        add(spec, it);
+                    }
+                });
+                return;
+            }
+            if (mode === 'slots') {
+                if (!picks.some(function (p) { return p; })) { skip('', label, 'No device picked'); return; }
+                var vals = [], bad = false, parts = [];
+                spec.slots.forEach(function (sl, j) {
+                    var idx = picks[j] || '', b = idx ? devBy[idx] : null, why2 = '';
+                    if (bad) return;
+                    if (idx && !b) why2 = 'Device not available (hidden, unused or removed)';
+                    else if (idx && !DD_FILTER[sl.filter](b.dev)) why2 = 'Not a ' + sl.label.toLowerCase() + ' device';
+                    else if (!idx && !sl.optional) { skip('', label, 'No ' + sl.label.toLowerCase() + ' picked'); bad = true; return; }
+                    if (why2) {
+                        if (sl.optional) { parts.push([idx, b ? b.name : '#' + idx, why2]); idx = ''; }
+                        else { skip(idx, b ? b.name : '#' + idx, why2); bad = true; return; }
+                    }
+                    vals.push(idx);
+                });
+                if (bad) return;
+                parts.forEach(function (q) { skip(q[0], q[1], q[2], true); });
+                var lead = devBy[vals[0]];
+                it = K.mk(spec.type, spec.family, { idx: vals[0] }, Object.assign(spec.build(vals, periodCfg(spec.type, o.period)), e.config), { name: lead ? lead.name : label });
+                add(spec, it);
+                return;
+            }
+            /* 'one': an aggregate over its picks, or a widget with nothing to pick */
+            var cfg1, okPicks = [];
+            if (needsPicks(spec)) {
+                if (!picks.length) { skip('', label, 'No device picked'); return; }
+                var drops = [];
+                picks.forEach(function (p) {
+                    var idx = pickIdx(p), isScene = spec.needs === 'actions' && (p.kind === 'scene' || p.kind === 'group'), b = (isScene ? sceneBy : devBy)[idx], nm = b ? b.name : (p && p.label ? String(p.label) : '#' + idx);
+                    if (!b) drops.push([idx, nm, 'Device not available (hidden, unused or removed)']);
+                    else if (spec.needs === 'devices' && spec.filter && !DD_FILTER[spec.filter](b.dev)) drops.push([idx, nm, 'Not a ' + label + ' device']);
+                    else if (okPicks.length >= spec.max) drops.push([idx, nm, 'Over the limit (' + spec.max + ')']);
+                    else okPicks.push(p);
+                });
+                if (!okPicks.length) {
+                    drops.forEach(function (d) { skip(d[0], d[1], d[2], true); });
+                    skip('', label, 'No usable device picked');
+                    return;
+                }
+                drops.forEach(function (d) { skip(d[0], d[1], d[2], true); });
+                cfg1 = spec.build(okPicks, Object.assign({}, periodCfg(spec.type, o.period), e.config));
+                if (spec.needs === 'devices') Object.assign(cfg1, e.config);
+            } else cfg1 = cfgOf(spec, [], e, label);
+            if (spec.needs === 'actions') {
+                it = actionsItem(cfg1, 'custom-actions');
+                it.name = label;
+                if (it.config.layout) it.rowH = it.sideH;
+                if (!act) { act = it; return; }
+                skip('', label, 'Only one Actions widget is placed'); return;
+            }
+            it = K.mk(spec.type, spec.family, null, cfg1, { name: label });
+            if (spec.type === 'quick-stat') {
+                var L = limitsFor('quick-stat', false, registry);
+                it.rowH = L ? clamp(Math.ceil(okPicks.length / 2), L.minH, L.maxH) : 4;
+            }
+            add(spec, it);
+        });
+        /* sections: a header each for the categories, or one section */
+        function bandsOf(list) { return assignBands(list, 'custom', o, false); }
+        if (o.headers) {
+            CUSTOM_CAT_ORDER.forEach(function (cat) { if (byCat[cat]) K.section('custom-' + cat, CUSTOM_CAT_LABEL[cat], bandsOf(byCat[cat])); });
+        } else if (all.length) K.section('custom', 'Custom', bandsOf(all));
+        /* the actions block waits as the side of the first section and joins a row of it (packBands puts it in a row of its own
+           when no row suits); with no section it goes in a list row of its own */
+        if (act) {
+            if (K.secs.length) K.secs.unshift({ key: 'custom-actions', title: 'Actions', items: [act], bands: [], side: act, headerless: true });
+            else K.section('custom-actions', 'Actions', [{ band: act.rowH ? 'list' : 'kpi', items: [act] }], false);
+        }
+        rooms.forEach(function (r) {
+            K.secs.push({ key: r.idx, title: headerText(r.name, 'Room'), items: [r], bands: [{ band: 'room', items: [r] }], headerless: false });
+        });
+        K.secs.forEach(function (s) { s.custom = true; });
+        return K.secs;
+    }
+    function buildCustom(data, selection, o) {
+        return generate(data, Object.assign({}, o, { template: 'custom', selection: selection }));
+    }
+    /* url and content widgets are placed empty: what to tell the user (plain text) */
+    function customNoteText(sel) {
+        var labels = [], types = [];
+        ((sel && sel.specs) || []).forEach(function (e) {
+            var spec = SPEC_BY_TYPE[e.type];
+            if (!spec || !/^(url|content)$/.test(spec.needs) || e.type === 'text-note') return;
+            if (labels.indexOf(spec.label) < 0) { labels.push(spec.label); types.push(e.type); }
+        });
+        if (!labels.length) return '';
+        var noun = types.every(function (t) { return t === 'html-widget'; }) ? 'content' : 'address', one = labels.length === 1;
+        return labels.join(', ') + (one ? ' is' : ' are') + ' placed empty. Set ' + (one ? 'its' : 'their') + ' ' + noun + ' in the dashboard editor.';
+    }
+    /* what generate() depends on: the same key means the same layout */
+    function genKeyOf(opts, selection) { return JSON.stringify([opts || null, selection || null]); }
+
+    /* ── Custom mode markup (pure; esc escapes text for HTML) ───────── */
+
+    function entryCount(sel, type) {
+        var n = 0;
+        sel.specs.forEach(function (e) { if (e.type === type) n += e.picks.filter(function (p) { return p !== ''; }).length; });
+        return n;
+    }
+    function widgetHint(spec, n) {
+        var m = instanceMode(spec);
+        if (/^(url|content)$/.test(spec.needs)) return 'Placed empty; set its address in the dashboard editor';
+        if (m === 'each') return 'One per ' + PICK_NOUN[spec.needs] + ' · ' + n + ' picked';
+        if (m === 'slots') return 'One widget · needs ' + spec.slots.map(function (s) { return s.label.toLowerCase(); }).join(', ');
+        if (needsPicks(spec)) return 'One widget, up to ' + spec.max + ' devices · ' + n + ' picked';
+        return 'One widget';
+    }
+    /* st: { custom: { selection, prev, ui } }; data: { devices, scenes, plans, cameras, registry, energySettings, forecastLocation, isAdmin } */
+    function widgetsStepMarkup(st, data, esc) {
+        var sel = st.custom.selection, prev = st.custom.prev, present = {}, h, offs = [];
+        sel.specs.forEach(function (e) { present[e.type] = 1; });
+        var from = GOALS.filter(function (g) { return g.id !== 'custom'; }).map(function (g) {
+            var off = goalAvailable(g.id, data);
+            if (off) offs.push(g.label + ': ' + off);
+            return chip('data-act="wfrom" data-v="' + esc(g.id) + '" data-k="from-' + esc(g.id) + '"' + (off ? ' data-off="1" aria-describedby="dzw-from-off"' : ''), sel.template === g.id, esc(g.label), !!off);
+        }).join('');
+        h = '<p class="dzw-lead">Tick the widgets you want. The next step asks which devices they show. You can start empty or from a ready made selection.</p>' +
+            '<div class="dzw-field"><span class="dzw-label" id="dzw-from">Start from</span><div class="dzw-chips" role="group" aria-labelledby="dzw-from">' +
+            chip('data-act="wfrom" data-v="" data-k="from-empty"', sel.template === '', 'Empty') + from + '</div>' +
+            (offs.length ? '<span class="dzw-hint" id="dzw-from-off">Not available here: ' + esc(offs.join('; ')) + '</span>' : '') +
+            (prev ? '<div class="dzw-actions"><button type="button" class="dzw-btn dzw-btn--quiet" data-act="wundo" data-k="wundo"><i class="fa-solid fa-rotate-left" aria-hidden="true"></i> Undo load</button></div>' : '') + '</div>' +
+            '<div class="dzw-wcats">';
+        CUSTOM_CAT_ORDER.forEach(function (cat) {
+            var specs = WIDGET_SPECS.filter(function (s) { return s.ddCategory === cat && (s.custom || present[s.type]); });
+            if (!specs.length) return;
+            h += '<fieldset class="dzw-wcat"><legend>' + esc(CUSTOM_CAT_LABEL[cat]) + '</legend>' + specs.map(function (s) {
+                var off = customAvailable(s.type, data), on = !!present[s.type], n = entryCount(sel, s.type);
+                var hint = off || widgetHint(s, n), id = 'dzw-wh-' + s.type;
+                return '<label class="dzw-check"><input type="checkbox" data-act="wtype" data-v="' + esc(s.type) + '" data-k="w-' + esc(s.type) + '" aria-describedby="' + id + '"' +
+                       (on ? ' checked' : '') + (off ? ' disabled data-off="1"' : '') + '> <span>' + esc(s.label) + (s.custom ? '' : ' (from template)') + '</span></label>' +
+                       '<span class="dzw-hint" id="' + id + '">' + esc(hint) + '</span>';
+            }).join('') + '</fieldset>';
+        });
+        return h + '</div>';
+    }
+    /* the pieces of a pick list that change while the user types or pages: the checkboxes, the count line, whether "Show more" is wanted */
+    function pickParts(st, data, i, esc) {
+        var c = st.custom, e = c.selection.specs[i], spec = SPEC_BY_TYPE[e.type], ui = c.ui || {};
+        var q = (ui.q && ui.q[i]) || '', pages = 1 + (((ui.more && ui.more[i]) | 0)), max = pickMaxOf(spec), full = e.picks.length >= max;
+        var f = filterCandidates(customCandidates(data, e.type), q, e.picks, PICK_PAGE * pages), on = {};
+        e.picks.forEach(function (p) { on[pickKey(p)] = 1; });
+        var list = f.items.length ? f.items.map(function (cd) {
+            var checked = !!on[cd.key], off = !checked && full;
+            return '<label class="dzw-check"><input type="checkbox" data-act="pick" data-i="' + i + '" data-v="' + esc(cd.key) + '" data-k="pk-' + i + '-' + esc(cd.key) + '"' +
+                   (checked ? ' checked' : '') + (off ? ' disabled data-off="1" aria-describedby="dzw-pc-' + i + '"' : '') + '> <span>' + esc(cd.name) +
+                   (cd.room ? ' <span class="dzw-pick-room">' + esc(cd.room) + '</span>' : '') + '</span></label>';
+        }).join('') : '<p class="dzw-hint">' + (q ? 'Nothing matches the search.' : 'Nothing to pick: no matching devices.') + '</p>';
+        var count = 'Showing ' + f.items.length + ' of ' + f.total + (full && spec.max !== undefined && instanceMode(spec) !== 'each' ? '. The limit of ' + max + ' is reached.' : '');
+        return { list: list, count: esc(count), more: f.total > f.items.length, full: full };
+    }
+    function pickHeadHint(spec, n) {
+        var m = instanceMode(spec);
+        return (m === 'each' ? 'One per ' + PICK_NOUN[spec.needs] : (m === 'slots' ? 'One widget' : 'One widget, up to ' + spec.max + ' devices')) + ' · ' + n + ' picked';
+    }
+    function devicesStepMarkup(st, data, esc) {
+        var sel = st.custom.selection, h = '', any = false;
+        sel.specs.forEach(function (e, i) {
+            var spec = SPEC_BY_TYPE[e.type];
+            if (!needsPicks(spec)) return;
+            any = true;
+            var mode = instanceMode(spec), n = e.picks.filter(function (p) { return p !== ''; }).length;
+            h += '<section class="dzw-pick" aria-labelledby="dzw-ph-' + i + '"><div class="dzw-pick-head"><h3 class="dzw-pick-title" id="dzw-ph-' + i + '">' + esc(spec.label) + '</h3>' +
+                 '<span class="dzw-hint" id="dzw-pn-' + i + '">' + esc(pickHeadHint(spec, n)) + '</span></div>';
+            if (mode === 'slots') {
+                h += spec.slots.map(function (sl, j) {
+                    var cur = e.picks[j] || '', id = 'dzw-sl-' + i + '-' + j;
+                    return '<div class="dzw-field"><label class="dzw-label" for="' + id + '">' + esc(sl.label) + (sl.optional ? ' (optional)' : '') + '</label>' +
+                        '<select class="dzw-input" id="' + id + '" data-act="slot" data-i="' + i + '" data-j="' + j + '" data-k="sl-' + i + '-' + j + '"><option value="">' + (sl.optional ? 'None' : 'Choose a device') + '</option>' +
+                        customCandidates(data, e.type, j).map(function (cd) {
+                            return '<option value="' + esc(cd.idx) + '"' + (cd.idx === cur ? ' selected' : '') + '>' + esc(cd.name) + (cd.room ? ' (' + esc(cd.room) + ')' : '') + '</option>';
+                        }).join('') + '</select></div>';
+                }).join('');
+            } else if (spec.needs === 'plans') {
+                var on = {};
+                e.picks.forEach(function (p) { on[p] = 1; });
+                h += '<div class="dzw-chips" role="group" aria-labelledby="dzw-ph-' + i + '">' + customCandidates(data, e.type).map(function (cd) {
+                    return chip('data-act="pplan" data-i="' + i + '" data-v="' + esc(cd.idx) + '" data-k="pl-' + i + '-' + esc(cd.idx) + '"', !!on[cd.idx], esc(cd.name) + ' <span class="dzw-chip-n">' + (+cd.count | 0) + '</span>');
+                }).join('') + '</div>';
+            } else {
+                var parts = pickParts(st, data, i, esc), q = (st.custom.ui && st.custom.ui.q && st.custom.ui.q[i]) || '';
+                h += '<input type="search" class="dzw-input" data-act="psearch" data-i="' + i + '" data-k="ps-' + i + '" aria-label="' + esc('Search devices for ' + spec.label) + '" placeholder="Search" value="' + esc(q) + '">' +
+                     '<div class="dzw-pick-list" id="dzw-pl-' + i + '" role="group" aria-labelledby="dzw-ph-' + i + '">' + parts.list + '</div>' +
+                     '<div class="dzw-pick-more"><span class="dzw-hint" id="dzw-pc-' + i + '" aria-live="polite">' + parts.count + '</span>' +
+                     '<button type="button" class="dzw-btn dzw-btn--quiet" data-act="pmore" data-i="' + i + '" data-k="pm-' + i + '"' + (parts.more ? '' : ' hidden') + '>Show ' + PICK_PAGE + ' more</button></div>';
+            }
+            h += '</section>';
+        });
+        if (!any) h += '<p class="dzw-lead">Nothing to pick: the widgets you chose need no devices.</p>';
+        var note = customNoteText(sel);
+        if (note) h += '<p class="dzw-hint" role="note">' + esc(note) + '</p>';
+        return '<p class="dzw-lead">Pick what each widget shows. A widget without a pick is listed as not placed.</p>' + h +
+               '<p class="dzw-hint" id="dzw-ptotal">' + customWidgetCount(sel) + ' widget' + (customWidgetCount(sel) === 1 ? '' : 's') + ' to place.</p>';
+    }
+
+    /* ── save step markup (pure; esc escapes text for HTML) ────────── */
+
+    /* st: { target, saveMode, baseState, baseline, baseErr, editing, count, name }. */
+    function replaceAvail(st) {
+        if (!st || !st.target) return { shown: false, ok: false, hint: '' };
+        if (st.editing) return { shown: true, ok: false, hint: 'Unavailable: the dashboard has unsaved edits. Save or cancel them first.' };
+        if (st.baseState === 'failed') return { shown: true, ok: false, hint: st.baseErr || MESSAGES.update_precheck };
+        if (st.baseState !== 'ready' || !st.baseline) return { shown: true, ok: false, hint: 'Reading the current dashboard...' };
+        var n = widgetCount(st.baseline.layout);
+        return { shown: true, ok: true, hint: 'Now ' + (n >= 0 ? n : '?') + ' widgets; becomes ' + st.count + '. Name, link and default setting are kept; edit mode is closed; you can undo.' };
+    }
+    /* the choice that is really in force: Replace falls back to New while it is not available */
+    function saveModeOf(st) {
+        if (st && st.saveMode === 'download') return 'download';
+        if (st && st.saveMode === 'replace' && replaceAvail(st).ok) return 'replace';
+        return 'new';
+    }
+    function saveChoicesMarkup(st, esc) {
+        var mode = saveModeOf(st), ra = replaceAvail(st);
+        function row(v, label, hint, disabled) {
+            return '<div class="dzw-choice"><label class="dzw-check"><input type="radio" class="dzw-radio" name="dzw-savemode" value="' + v + '" data-act="savemode" data-v="' + v +
+                '" data-k="mode-' + v + '" aria-describedby="dzw-mode-' + v + '-hint"' + (mode === v ? ' checked' : '') + (disabled ? ' disabled data-off="1"' : '') + '> ' +
+                '<span>' + label + '</span></label><span class="dzw-hint" id="dzw-mode-' + v + '-hint">' + esc(hint) + '</span></div>';
+        }
+        var h = '<fieldset class="dzw-field dzw-choices" role="radiogroup"><legend class="dzw-label">How to save</legend>' +
+            row('new', 'Save as new dashboard', 'Creates a new dashboard. Existing dashboards are not touched, and it is not made your default.', false);
+        if (ra.shown) {
+            h += row('replace', 'Replace current dashboard &#39;' + esc(st.target.name) + '&#39;', ra.hint, !ra.ok);
+        }
+        h += row('download', 'Download JSON', 'Saves the layout as a file you can import yourself.', false) + '</fieldset>';
+        if (mode === 'new') {
+            h += '<div class="dzw-field"><label class="dzw-label" for="dzw-name">Dashboard name</label>' +
+                '<input type="text" id="dzw-name" class="dzw-input" maxlength="80" value="' + esc(st.name) + '" data-k="name"></div>';
+        }
+        return h;
+    }
+    function replaceConfirmMarkup(st, esc) {
+        var n = st.baseline ? widgetCount(st.baseline.layout) : -1, nm = esc(st.target.name);
+        return '<div class="dzw-confirm" role="group" aria-labelledby="dzw-confirm-text"><p class="dzw-lead" id="dzw-confirm-text">Replace all ' + (n >= 0 ? n : '?') +
+            ' widgets of &#39;' + nm + '&#39; with these ' + st.count + ' widgets? The current layout is kept so you can undo it or download it.</p>' +
+            '<div class="dzw-actions"><button type="button" class="dzw-btn dzw-btn--quiet" data-act="replace-cancel" data-k="replace-cancel">Cancel</button>' +
+            '<button type="button" class="dzw-btn dzw-btn--danger" data-act="replace-confirm" data-k="replace-confirm"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> Replace &#39;' + nm + '&#39;</button></div></div>';
+    }
+    /* Undo / download of the kept layout. o: { lead, close } (lead is plain text). */
+    function undoBlockMarkup(o, esc) {
+        return '<div class="dzw-confirm dzw-done" role="group" aria-label="Replaced dashboard"><p class="dzw-lead">' + esc(o.lead) + '</p><div class="dzw-actions">' +
+            '<button type="button" class="dzw-btn" data-act="undo" data-k="undo"><i class="fa-solid fa-rotate-left" aria-hidden="true"></i> Undo</button>' +
+            '<button type="button" class="dzw-btn dzw-btn--quiet" data-act="download-old" data-k="download-old"><i class="fa-solid fa-download" aria-hidden="true"></i> Download previous layout</button>' +
+            (o.close ? '<button type="button" class="dzw-btn dzw-btn--quiet" data-act="done-close" data-k="done-close">Close</button>' : '') + '</div></div>';
+    }
+
     var P = {
-        BAND_SPEC: BAND_SPEC, SPLITS: SPLITS, rowCounts: rowCounts, fitRow: fitRow, packBands: packBands, bandOf: bandOf,
+        BAND_SPEC: BAND_SPEC, SPLITS: SPLITS, scaleSplit: scaleSplit, splitsFor: splitsFor, panelHeights: panelHeights, panelHintText: panelHintText, roomNaturalH: roomNaturalH, rowCounts: rowCounts, fitRow: fitRow, packBands: packBands, bandOf: bandOf, camerasFrom: camerasFrom,
         assignBands: assignBands, layoutSections: layoutSections, COLS: COLS, MIN_CAP: MIN_CAP, MAX_CAP: MAX_CAP, ROW_HEIGHT: ROW_HEIGHT, ROOM_CAP: ROOM_CAP, GOALS: GOALS, FALLBACK_LIMITS: FALLBACK_LIMITS,
         MESSAGES: MESSAGES, resolveEnergyRoles: resolveEnergyRoles, energyRoles: energyRoles, isUnsetId: isUnsetId,
         classify: classify, generate: generate, summarize: summarize, limitsFor: limitsFor, scaleW: scaleW,
         uniqueName: uniqueName, defaultName: defaultName, headerText: headerText, makeId: makeId, fnv1a: fnv1a,
-        buildExport: buildExport, previewHtml: previewHtml, saveFlow: saveFlow, classifyError: classifyError,
+        buildExport: buildExport, previewHtml: previewHtml, previewCardHtml: previewCardHtml, previewLegendHtml: previewLegendHtml, familyOf: familyOf, categoryOf: categoryOf, valueText: valueText, fractionOf: fractionOf, ariaLabel: ariaLabel, saveFlow: saveFlow, classifyError: classifyError,
         guessKwhToken: guessKwhToken, energyKwhToken: energyKwhToken, DD_FILTER: DD_FILTER, energyLoadState: energyLoadState, pruneExclude: pruneExclude, energyRolesMarkup: energyRolesMarkup, failureText: failureText, revisionFrom: revisionFrom, mayClose: mayClose,
-        reasonOf: reasonOf
+        makeLeaveEdit: makeLeaveEdit, reasonOf: reasonOf, updateFlow: updateFlow, undoFlow: undoFlow, canon: canon, sameBase: sameBase, replaceAvail: replaceAvail, saveModeOf: saveModeOf,
+        saveChoicesMarkup: saveChoicesMarkup, replaceConfirmMarkup: replaceConfirmMarkup, undoBlockMarkup: undoBlockMarkup, widgetCount: widgetCount,
+        PERIOD_MAP: PERIOD_MAP, PERIODS: PERIODS, DEFAULT_PERIOD: DEFAULT_PERIOD, TEMPLATES: TEMPLATES, energyKit: energyKit, buildInsights: buildInsights,
+        PERIOD_NOTE: PERIOD_NOTE, emptyText: emptyText, periodChips: periodChips, periodChipsFor: periodChipsFor, roomsRequired: roomsRequired,
+        WIDGET_SPECS: WIDGET_SPECS, TYPE_LABEL: TYPE_LABEL, summaryOptionApplies: summaryOptionApplies,
+        outdoorOf: outdoorOf, forecastLocationFrom: forecastLocationFrom, isAdmin: isAdmin, camerasUsable: camerasUsable, goalAvailable: goalAvailable, actionsRows: actionsRows, actionsFit: actionsFit, availComputes: function () { return availComputes; },
+        goalCardsMarkup: goalCardsMarkup, TEMPLATE_DEF: TEMPLATE_DEF, resultEmpty: resultEmpty, defOf: defOf,
+        STEP_DEF: STEP_DEF, stepsFor: stepsFor, instanceMode: instanceMode, normaliseSelection: normaliseSelection, stripPickKeys: stripPickKeys,
+        customAvailable: customAvailable, customCandidates: customCandidates, filterCandidates: filterCandidates, customWidgetCount: customWidgetCount,
+        selectionFromResult: selectionFromResult, customSections: customSections, periodCfg: periodCfg, buildCustom: buildCustom, customNoteText: customNoteText,
+        widgetsStepMarkup: widgetsStepMarkup, pickHeadHint: pickHeadHint, devicesStepMarkup: devicesStepMarkup, pickParts: pickParts, genKeyOf: genKeyOf,
+        selectionToggleType: selectionToggleType, selectionTogglePick: selectionTogglePick, selectionSetSlot: selectionSetSlot, PICK_PAGE: PICK_PAGE
     };
     window._ngDashWizardPure = P;
     /* browser-side pieces, exposed so tests can drive them with a stubbed fetch / ngApiMutate */
+    P.panelOptionsHtml = panelOptionsHtml;
     P.io = { getResult: getResult, getJson: getJson, makeEnv: makeEnv, getRevision: getRevision };
 
     /* ══ UI (browser only) ═════════════════════════════════════════════ */
 
-    var STEPS = [
-        { id: 'goal', label: 'Goal', icon: 'fa-bullseye' },
-        { id: 'rooms', label: 'Rooms', icon: 'fa-door-open' },
-        { id: 'options', label: 'Options', icon: 'fa-sliders' },
-        { id: 'preview', label: 'Preview', icon: 'fa-eye' },
-        { id: 'save', label: 'Save', icon: 'fa-floppy-disk' }
-    ];
+    /* the steps of the goal in use (ids; STEP_DEF has their labels): S.step indexes this list */
+    function curSteps() { return stepsFor(S.goal); }
+    function curId() { return curSteps()[S.step] || 'goal'; }
+    function railHtml(ids) {
+        return ids.map(function (id, i) {
+            var s = STEP_DEF[id];
+            return '<li><button type="button" class="dzw-stop" data-step="' + i + '" data-k="stop-' + id + '" aria-label="Step ' + (i + 1) + ': ' + s.label + '">' +
+                   '<i class="fa-solid ' + s.icon + '" aria-hidden="true"></i><span class="dzw-stop-label">' + s.label + '</span></button></li>';
+        }).join('');
+    }
 
     var root = null, S = null, restoreFocus = null;
 
@@ -1390,6 +3579,12 @@
                 });
             });
     }
+    /* getcameras reply to a plain list sorted by Name (it has no order parameter); anything unexpected is no cameras */
+    function camerasFrom(resp) {
+        var l = Array.isArray(resp) ? resp : [];
+        return l.filter(function (c) { return c && typeof c === 'object'; })
+            .sort(function (a, b) { return String(a.Name || '').localeCompare(String(b.Name || '')); });
+    }
     /* result array of an OK reply; an ERR reply is an error, never an empty list */
     function getResult(query) {
         return getJson(query).then(function (d) {
@@ -1426,18 +3621,56 @@
             throw d || {};
         });
     }
-    /* The only write: savedashboardlayout, a new id, isDefault 'false', through the theme's POST helper. */
+    /* The wizard button sits in DD's edit toolbar, so the wizard is normally opened IN edit mode. Edit mode alone is
+       harmless (the server copy is what the baseline reads); only unsaved edits (isDirty) would be lost or clash. */
+    function isEditing() { var sc = ddScope(); return !!(sc && sc.editMode && sc.isDirty); }
+    /* Before a write: if DD is in edit mode (it is clean here, isEditing() was checked), leave it WITHOUT saving.
+       DD keeps a snapshot from entering edit mode; Cancel would restore it and a later save would write the old
+       layout back over the replace. cancelEdit drops the snapshot and clears editMode/isDirty (it clears them in
+       $evalAsync, so wait for editMode to go false). Never saveCurrentLayout. With no cancelEdit, toggleEditMode
+       only when not dirty. After this, switchLayout -> confirmIfDirty sees editMode false and shows no prompt. */
+    var leaveEdit = makeLeaveEdit(ddScope, function () { var inj = injector(); return inj && inj.get('$timeout'); }, digest);
+    function mutate(params) {
+        if (typeof window.ngApiMutate !== 'function') {
+            return Promise.reject({ error: 'no_helper', message: 'ngApiMutate is not available' });
+        }
+        return Promise.resolve(window.ngApiMutate(params))
+            .then(function (d) { if (d && d.status === 'OK') return d; throw d || {}; });
+    }
+    /* The only writes: savedashboardlayout through the theme's POST helper. A create uses a new id and
+       isDefault 'false'; a replace uses the existing id and passes the dashboard's own isDefault through. */
     function makeEnv() {
         return {
+            isEditing: isEditing,
+            leaveEdit: leaveEdit,
+            readLayout: function (id) {
+                return getJson('type=command&param=getdashboardlayout&id=' + encodeURIComponent(id)).then(function (d) {
+                    if (!(d && d.status === 'OK' && d.result)) throw d || {};
+                    var res = d.result, layout = res.layout;
+                    if (layout == null) throw { error: 'no_layout' };
+                    var meta = { id: id, name: res.name, isDefault: res.isDefault, updated: res.updated,
+                                 layout: typeof layout === 'string' ? layout : JSON.stringify(layout) };
+                    if (meta.name != null && meta.isDefault !== undefined) { meta.isDefault = isTrue(meta.isDefault); return meta; }
+                    return listExisting().then(function (list) {
+                        var e = (list || []).filter(function (l) { return l && String(l.id) === String(id); })[0] || {};
+                        if (meta.name == null) meta.name = e.name;
+                        if (meta.isDefault === undefined) meta.isDefault = e.isDefault;
+                        if (meta.updated === undefined) meta.updated = e.updated;
+                        if (meta.name == null || meta.isDefault === undefined) throw { error: 'no_meta' };
+                        meta.isDefault = isTrue(meta.isDefault);
+                        return meta;
+                    });
+                });
+            },
+            updateLayout: function (meta, layout) {
+                return mutate({ type: 'command', param: 'savedashboardlayout', id: meta.id, name: meta.name,
+                                isDefault: meta.isDefault ? 'true' : 'false', layout: typeof layout === 'string' ? layout : JSON.stringify(layout) });
+            },
             listLayouts: listExisting,
             newId: newId,
             saveLayout: function (meta, layout) {
-                if (typeof window.ngApiMutate !== 'function') {
-                    return Promise.reject({ error: 'no_helper', message: 'ngApiMutate is not available' });
-                }
-                return Promise.resolve(window.ngApiMutate({ type: 'command', param: 'savedashboardlayout', id: meta.id, name: meta.name,
-                                                            isDefault: 'false', layout: JSON.stringify(layout) }))
-                    .then(function (d) { if (d && d.status === 'OK') return d; throw d || {}; });
+                return mutate({ type: 'command', param: 'savedashboardlayout', id: meta.id, name: meta.name,
+                                isDefault: 'false', layout: JSON.stringify(layout) });
             },
             readBack: function (id) {
                 return getJson('type=command&param=getdashboardlayout&id=' + encodeURIComponent(id)).then(function (d) {
@@ -1454,19 +3687,21 @@
     /* ── state ─────────────────────────────────────────────────────── */
 
     function freshState() {
-        return { step: 0, reached: 0, load: 'loading', data: null, registry: null, summary: null,
+        return { step: 0, reached: 0, genKey: '', railKey: '', custom: { selection: { template: '', specs: [] }, prev: null, ui: { q: {}, more: {} } }, load: 'loading', data: null, registry: null, summary: null,
                  goal: 'overview', plans: null, unassigned: true, favoritesOnly: false,
-                 density: 'dense', compact: true, headers: true, hero: true, cap: 48, energySettings: null, exclude: [],
-                 result: null, name: '', nameTouched: false, existing: [], busy: false, msg: null };
+                 period: DEFAULT_PERIOD, density: 'dense', compact: true, headers: true, hero: true, summaryLists: true, roomPanel: 'auto', panelSide: 'right', panelW: 6, cap: 48, energySettings: null, exclude: [],
+                 result: null, name: '', nameTouched: false, existing: [], busy: false, msg: null,
+                 target: null, saveMode: 'new', baseline: null, baseState: 'loading', baseErr: '', confirm: false, done: null };
     }
     function genOpts() {
-        return { template: S.goal, density: S.density, compact: S.compact, headers: S.headers, hero: S.hero,
-                 cap: S.cap, plans: S.plans, unassigned: S.unassigned, favoritesOnly: S.favoritesOnly,
-                 energyExclude: S.exclude };
+        return { template: S.goal, period: S.period, density: S.density, compact: S.compact, headers: S.headers, hero: S.hero, summaryLists: S.summaryLists,
+                 roomPanel: S.roomPanel, panelSide: S.panelSide, panelW: S.panelW, cap: S.cap, plans: S.plans, unassigned: S.unassigned, favoritesOnly: S.favoritesOnly,
+                 energyExclude: S.exclude, selection: S.custom.selection };
     }
     function summaryOpts() { return { favoritesOnly: S.favoritesOnly }; }
     function genData() {
-        return { devices: S.data.devices, scenes: S.data.scenes, plans: S.data.plans, registry: S.registry, energySettings: S.energySettings };
+        return { devices: S.data.devices, scenes: S.data.scenes, plans: S.data.plans, cameras: S.data.cameras, forecastLocation: S.data.forecastLocation,
+                 isAdmin: S.data.isAdmin === true, registry: S.registry, energySettings: S.energySettings };
     }
     function refreshSummary() {
         S.summary = P.summarize({ devices: S.data.devices, scenes: S.data.scenes, plans: S.data.plans }, summaryOpts());
@@ -1480,16 +3715,26 @@
             getResult('type=command&param=getdevices&filter=all&used=true&order=Name'),
             getResult('type=command&param=getscenes'),
             getResult('type=command&param=getplans'),
+            /* cameras for the camera widget; read-only, and a failed read is just no cameras */
+            getResult('type=command&param=getcameras').then(camerasFrom, function () { return []; }),
+            /* is a location set (for the sun and the forecast)? Only a yes or no is kept, never the coordinates */
+            getJson('type=command&param=getforecastconfig').then(forecastLocationFrom, function () { return null; }),
             /* Setup > Settings > Energy Dashboard; read-only. A failed read is told apart from empty settings */
             getJson('type=command&param=getenergydashboarddevices').then(function (d) {
                 return P.energyLoadState(d, false);
             }, function () { return P.energyLoadState(null, true); })
         ]).then(function (r) {
             if (!S) return;
-            S.data = { devices: r[0], scenes: r[1], plans: r[2] };
-            S.energySettings = r[3].settings;
-            S.energyState = r[3].state;
+            S.data = { devices: r[0], scenes: r[1], plans: r[2], cameras: r[3], forecastLocation: r[4], isAdmin: isAdmin(window.my_config) };
+            S.energySettings = r[5].settings;
+            S.energyState = r[5].state;
             S.registry = getService('widgetRegistry');
+            /* a goal this Domoticz cannot fill is not offered */
+            var off = P.goalAvailable(S.goal, genData());
+            if (off) {
+                S.msg = { kind: 'info', text: 'The ' + (P.GOALS.filter(function (g) { return g.id === S.goal; })[0] || { label: S.goal }).label + ' goal is not available here (' + off.charAt(0).toLowerCase() + off.slice(1) + '), so Overview is selected.' };
+                S.goal = 'overview';
+            }
             refreshSummary();
             S.load = 'ready';
             render();
@@ -1503,22 +3748,25 @@
                (disabled ? ' disabled' : '') + ' ' + attrs + '>' + html + '</button>';
     }
 
+    function stepWidgets() { return P.widgetsStepMarkup(S, genData(), escUi); }
+    function stepDevices() { return P.devicesStepMarkup(S, genData(), escUi); }
+
     function stepGoal() {
-        return '<p class="dzw-lead">What should the new dashboard be for? Nothing is saved until the last step, and an existing dashboard is never changed.</p>' +
-            '<div class="dzw-goals" role="group" aria-label="Goal">' + P.GOALS.map(function (g) {
-                var on = g.id === S.goal;
-                return '<button type="button" aria-pressed="' + on + '" class="dzw-goal' + (on ? ' dzw-goal--on' : '') +
-                       '" data-act="goal" data-v="' + escUi(g.id) + '" data-k="goal-' + escUi(g.id) + '"><i class="fa-solid ' + g.icon + '" aria-hidden="true"></i>' +
-                       '<span class="dzw-goal-name">' + escUi(g.label) + '</span><span class="dzw-goal-desc">' + escUi(g.desc) + '</span></button>';
-            }).join('') + '</div>';
+        return '<p class="dzw-lead">What should the dashboard be for? Nothing is saved until the last step. You can save it as a new dashboard, or replace the open one after a confirm (the old layout is kept so you can undo it).</p>' +
+            '<div class="dzw-goals" role="group" aria-label="Goal">' + P.goalCardsMarkup(S.goal, genData(), escUi) + '</div>';
     }
 
     function stepRooms() {
         var sm = S.summary, h = '';
+        var noRooms = S.goal === 'energy' || S.goal === 'weather' || S.goal === 'system';
         h += '<p class="dzw-lead">' + (S.goal === 'energy'
             ? 'The energy dashboard uses all your meters, whatever room they are in.'
-            : 'Pick the rooms (plans) to include. Devices are grouped by their first selected room.') + '</p>';
-        if (S.goal !== 'energy') {
+            : S.goal === 'weather' ? 'The weather dashboard uses your outdoor sensors, whatever room they are in.'
+            : S.goal === 'system' ? 'The system dashboard does not depend on rooms.'
+            : S.goal === 'wallpanel' ? 'Pick the rooms for the side panel. Favourites, scenes, cameras and the weather do not depend on rooms.'
+            : (S.goal === 'insights' ? 'Pick the rooms (plans) to chart temperatures for. Energy and weather charts use all your sensors.'
+                : 'Pick the rooms (plans) to include. Devices are grouped by their first selected room.')) + '</p>';
+        if (!noRooms) {
             h += '<div class="dzw-chips" role="group" aria-label="Rooms">' + sm.plans.map(function (p) {
                 return chip('data-act="plan" data-v="' + escUi(p.idx) + '" data-k="plan-' + escUi(p.idx) + '"', planOn(p.idx),
                             escUi(p.name) + ' <span class="dzw-chip-n">' + (+p.count | 0) + '</span>');
@@ -1533,8 +3781,14 @@
     /* Energy goal: which device each role got, with a checkbox per role to leave it out.
        Pure (no state), so the tests can render it; opt-outs for roles not in the list are kept in S.exclude
        and simply ignored while the role is absent. */
-    function energyRolesMarkup(res, energyState, esc) {
-        var h = '<div class="dzw-field"><span class="dzw-label" id="dzw-roles">Using your Energy Dashboard settings</span>';
+    var INSIGHTS_ROLE_KEYS = ['p1', 'solar', 'gas', 'water', 'outside', 'extra1', 'extra2', 'extra3', 'ev', 'heatpump'];
+    function energyRolesMarkup(res, energyState, esc, goal) {
+        if (goal === 'insights') {   /* only the roles Insights reads: the meters and the outside temperature */
+            res = { configured: res.configured, lost: (res.lost || []).filter(function (l) { return INSIGHTS_ROLE_KEYS.indexOf(l.key) >= 0; }),
+                    list: res.list.filter(function (r) { return INSIGHTS_ROLE_KEYS.indexOf(r.key) >= 0; }) };
+        }
+        var h = '<div class="dzw-field"><span class="dzw-label" id="dzw-roles">' +
+            (goal === 'insights' ? 'Using your Energy Dashboard settings for the meters' : 'Using your Energy Dashboard settings') + '</span>';
         var none = !res.list.length;
         if (energyState === 'failed') {
             if (!none) h += '<span class="dzw-hint">Couldn\'t read your Energy Dashboard settings, so the devices below are guessed.</span>';
@@ -1554,7 +3808,26 @@
     function energyRolesHtml() {
         var res = P.energyRoles({ devices: S.data.devices, scenes: S.data.scenes, plans: S.data.plans, energySettings: S.energySettings },
                                 { favoritesOnly: S.favoritesOnly, energyExclude: S.exclude });
-        return P.energyRolesMarkup(res, S.energyState, escUi);
+        return P.energyRolesMarkup(res, S.energyState, escUi, S.goal);
+    }
+
+    /* Room side panel options (overview and lights): chips in labelled groups like the density ones */
+    function panelOptionsHtml(st) {
+        if (!defOf(st.goal).panel) return '';
+        var off = st.roomPanel === 'off';
+        function group(id, label, items) {
+            return '<div class="dzw-field"><span class="dzw-label" id="dzw-' + id + '">' + escUi(label) + '</span>' +
+                   '<div class="dzw-chips" role="group" aria-labelledby="dzw-' + id + '">' + items + '</div></div>';
+        }
+        return group('rpan', 'Room panel', (st.goal === 'wallpanel' ? [['off', 'No rooms'], ['auto', 'Large rooms as side panel'], ['all', 'All rooms as side panel']] : [['off', 'In the page'], ['auto', 'Large rooms as side panel'], ['all', 'All rooms as side panel']]).map(function (c) {
+                   return chip('data-act="rpanel" data-v="' + c[0] + '" data-k="rpan-' + c[0] + '"', st.roomPanel === c[0], escUi(c[1]));
+               }).join('')) +
+               group('rside', 'Panel side', [['right', 'Right'], ['left', 'Left']].map(function (c) {
+                   return chip('data-act="pside" data-v="' + c[0] + '" data-k="pside-' + c[0] + '"', st.panelSide === c[0], escUi(c[1]), off);
+               }).join('')) +
+               group('rwid', 'Panel width (of 24 columns)', [6, 8].map(function (n) {
+                   return chip('data-act="pwidth" data-v="' + n + '" data-k="pwidth-' + n + '"', st.panelW === n, escUi(String(n)), off);
+               }).join(''));
     }
 
     function stepOptions() {
@@ -1562,18 +3835,26 @@
             return '<label class="dzw-check"><input type="checkbox" data-opt="' + key + '" data-k="opt-' + key + '"' + (on ? ' checked' : '') +
                    (disabled ? ' disabled' : '') + '> <span>' + label + '</span></label>';
         }
+        var wall = S.goal === 'wallpanel';
         var h = '<div class="dzw-field"><span class="dzw-label" id="dzw-dens">Density</span><div class="dzw-chips" role="group" aria-labelledby="dzw-dens">' +
-            chip('data-act="density" data-v="comfortable" data-k="dens-c"', S.density === 'comfortable', 'Comfortable') +
-            chip('data-act="density" data-v="dense" data-k="dens-d"', S.density === 'dense', 'Dense') + '</div></div>' +
+            chip('data-act="density" data-v="comfortable" data-k="dens-c"', S.density === 'comfortable' || wall, 'Comfortable', wall) +
+            chip('data-act="density" data-v="dense" data-k="dens-d"', S.density === 'dense' && !wall, 'Dense', wall) + '</div></div>' +
             '<div class="dzw-field">' +
             check('compact', 'Compact tiles for plain on/off switches, push buttons, contacts, motion sensors and sensors (temperature, weather, meters)', S.compact) +
-            check('headers', 'Section headers (room names)', S.headers) +
+            check('headers', 'Section headers (room names)', S.headers && !wall, wall) +
             check('hero', 'Hero row (clock, outdoor temperature, power, thermostat; Overview only)', S.hero, S.goal !== 'overview') +
-            '</div>' +
+            check('summaryLists', 'Summary lists (a list of sensors and a scenes block; Overview and Temperature only)', S.summaryLists, !P.summaryOptionApplies(S.goal)) +
+            '</div>' + panelOptionsHtml(S) +
             '<div class="dzw-field"><label class="dzw-label" for="dzw-cap">Widget limit (24 to 48)</label>' +
             '<input type="number" id="dzw-cap" class="dzw-input dzw-input--num" min="' + P.MIN_CAP + '" max="' + P.MAX_CAP + '" step="1" value="' + (+S.cap | 0) + '" data-opt="cap" data-k="opt-cap">' +
             '<span class="dzw-hint">A dashboard never has more than ' + P.MAX_CAP + ' widgets and a section never more than ' + P.ROOM_CAP + '. A room over that becomes one room widget; anything else over a limit is listed as not placed.</span></div>';
-        if (S.goal === 'energy') h += energyRolesHtml();
+        h = P.periodChipsFor(S.goal, S.period, chip, escUi) + h;
+        if (S.goal === 'energy' || S.goal === 'insights') h += energyRolesHtml();
+        if (S.goal === 'wallpanel') h += '<p class="dzw-hint" role="note">The wall panel always uses large tiles and no headers. The forecast comes from api.open-meteo.com using the location in Domoticz. Cameras need an admin account.</p>';
+        /* the location read failed (null, not "not set"): the sun and the forecast are missing because of that, which the page cannot show otherwise */
+        if (/^(weather|wallpanel)$/.test(S.goal) && S.data && S.data.forecastLocation === null) h += '<p class="dzw-hint" role="note">The location setting in Domoticz could not be read, so the ' + (S.goal === 'weather' ? 'sun and ' : '') + 'forecast ' + (S.goal === 'weather' ? 'are' : 'is') + ' left out. Reload the wizard to try again.</p>';
+        if (S.goal === 'weather') h += '<p class="dzw-hint" role="note">The forecast comes from api.open-meteo.com using the location set in Domoticz (Setup &gt; Settings &gt; Themes / Location).</p>';
+        if (S.goal === 'system') h += '<p class="dzw-hint" role="note">The Domoticz log needs an admin account, for you and for whoever views the dashboard.</p>';
         return h;
     }
 
@@ -1593,31 +3874,60 @@
     function stepPreview() {
         var r = S.result, n = r.layout.widgets.length, sk = r.skipped, ir = r.inRoomWidget || [];
         var h = '<p class="dzw-lead">' + n + ' widget' + (n === 1 ? '' : 's') + ' on a 24 column grid' +
-            (ir.length ? ', ' + ir.length + ' shown inside room widgets' : '') +
+            (ir.length ? ', ' + ir.length + ' shown inside room and list widgets' : '') +
             (sk.length ? ', ' + sk.length + ' not placed' : '') + '. This is a scaled preview.</p>';
-        if (!n) return h + '<p class="dzw-note">Nothing matches these choices. Go back and pick more rooms or another goal.</p>';
-        h += '<div class="dzw-preview" role="group" aria-label="Dashboard preview">' + P.previewHtml(r, { esc: escUi, icon: iconFor }) + '</div>';
+        if (P.resultEmpty(r, S.goal)) return h + '<p class="dzw-note">' + escUi(P.emptyText(S.goal)) + '</p>';
+        var cn = S.goal === 'custom' ? P.customNoteText(S.custom.selection) : '';
+        if (cn) h += '<p class="dzw-hint" role="note">' + escUi(cn) + '</p>';
+        var ph = P.panelHintText(r, { roomPanel: S.roomPanel, goal: S.goal });
+        if (ph) h += '<p class="dzw-hint" role="note">' + escUi(ph) + '</p>';
+        h += P.previewLegendHtml({ esc: escUi }) + '<div class="dzw-preview-wrap" tabindex="0" role="region" aria-label="Dashboard preview"><div class="dzw-preview">' + P.previewHtml(r, { esc: escUi, icon: iconFor, devices: S.data ? S.data.devices : [] }) + '</div></div>';
         function list(title, items, note) {
             return '<details class="dzw-skipped"><summary>' + title + ' (' + items.length + ')</summary><ul>' + items.slice(0, 60).map(function (s) {
                 return '<li><span>' + escUi(s.name) + '</span> <span class="dzw-hint">' + escUi(note(s)) + '</span></li>';
             }).join('') + (items.length > 60 ? '<li class="dzw-hint">and ' + (items.length - 60) + ' more</li>' : '') + '</ul></details>';
         }
-        if (ir.length) h += list('Shown inside room widgets', ir, function (s) { return s.room || ''; });
+        if (ir.length) h += list('Shown inside room and list widgets', ir, function (s) { return s.room || ''; });
         if (sk.length) h += list('Not placed', sk, function (s) { return s.reason; });
         return h;
     }
 
+    /* the last replace of this page session, kept in memory so Undo survives closing the wizard:
+       { id, name, backup, written, count }. Never stored. */
+    var lastReplace = {};
+
+    function saveView() {
+        return { target: S.target, saveMode: S.saveMode, baseState: S.baseState, baseline: S.baseline, baseErr: S.baseErr, editing: isEditing(),
+                 count: S.result ? S.result.layout.widgets.length : 0, name: S.name };
+    }
+    function undoOffer() {
+        return S.target && lastReplace[S.target.id] ? lastReplace[S.target.id] : null;
+    }
     function stepSave() {
-        return '<p class="dzw-lead">Saving creates a new dashboard. Existing dashboards are not touched, and it is not made your default.</p>' +
-            '<div class="dzw-field"><label class="dzw-label" for="dzw-name">Dashboard name</label>' +
-            '<input type="text" id="dzw-name" class="dzw-input" maxlength="80" value="' + escUi(S.name) + '" data-k="name"></div>' +
-            '<div class="dzw-actions"><button type="button" class="dzw-btn" data-act="save" data-k="save">' +
-            '<i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> Save as new dashboard</button>' +
-            '<button type="button" class="dzw-btn dzw-btn--quiet" data-act="download" data-k="download">' +
-            '<i class="fa-solid fa-download" aria-hidden="true"></i> Download JSON</button></div>';
+        var v = saveView(), mode = P.saveModeOf(v);
+        if (S.done) {
+            var d = S.done;
+            return P.undoBlockMarkup({ lead: (d.ok ? 'Replaced \'' + d.mem.name + '\' (' + d.mem.count + ' widgets).' : 'The replace did not finish cleanly. Its previous layout is kept here.') + (d.reload ? RELOAD : ''), close: true }, escUi);
+        }
+        var h = '<p class="dzw-lead">Choose how to save. A new dashboard is never made your default; replacing keeps the open dashboard\'s name, link and default setting.</p>' +
+            P.saveChoicesMarkup(v, escUi);
+        var offer = undoOffer();
+        if (S.confirm && mode === 'replace') return h + P.replaceConfirmMarkup(v, escUi);
+        if (mode === 'replace') {
+            h += '<div class="dzw-actions"><button type="button" class="dzw-btn" data-act="replace" data-k="replace">' +
+                '<i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i> Replace current dashboard</button></div>';
+        } else if (mode === 'download') {
+            h += '<div class="dzw-actions"><button type="button" class="dzw-btn" data-act="download" data-k="download">' +
+                '<i class="fa-solid fa-download" aria-hidden="true"></i> Download JSON</button></div>';
+        } else {
+            h += '<div class="dzw-actions"><button type="button" class="dzw-btn" data-act="save" data-k="save">' +
+                '<i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> Save as new dashboard</button></div>';
+        }
+        if (offer) h += P.undoBlockMarkup({ lead: 'Undo restores the layout of \'' + offer.name + '\' from before your first replace this session.', close: false }, escUi);
+        return h;
     }
 
-    var RENDER = [stepGoal, stepRooms, stepOptions, stepPreview, stepSave];
+    var RENDER = { goal: stepGoal, widgets: stepWidgets, devices: stepDevices, rooms: stepRooms, options: stepOptions, preview: stepPreview, save: stepSave };
 
     /* ── shell ─────────────────────────────────────────────────────── */
 
@@ -1640,12 +3950,14 @@
             b.disabled = busy || i > S.reached || !ready;
         });
         var back = root.querySelector('.dzw-back'), next = root.querySelector('.dzw-next'), x = root.querySelector('.dzw-x');
+        var id = curId();
         back.disabled = busy || S.step === 0;
-        next.hidden = S.step === STEPS.length - 1;
-        next.disabled = busy || !ready || (S.step === 3 && !S.result.layout.widgets.length) ||
-                        (S.step === 1 && S.goal !== 'energy' && !S.summary.plans.some(function (p) { return planOn(p.idx); }) && !S.unassigned);
+        next.hidden = S.step === curSteps().length - 1;
+        next.disabled = busy || !ready || (id === 'preview' && P.resultEmpty(S.result, S.goal)) || (id === 'widgets' && !S.custom.selection.specs.length) ||
+                        (id === 'rooms' && P.roomsRequired(S.goal) && !S.summary.plans.some(function (p) { return planOn(p.idx); }) && !S.unassigned);
         if (x) x.disabled = busy;
-        Array.prototype.forEach.call(root.querySelectorAll('[data-act="save"],[data-act="download"],#dzw-name'), function (b) { b.disabled = busy; });
+        /* markup-disabled controls must carry data-off="1" or this pass re-enables them */
+        Array.prototype.forEach.call(root.querySelectorAll('[data-act="save"],[data-act="download"],[data-act="replace"],[data-act="replace-confirm"],[data-act="replace-cancel"],[data-act="undo"],[data-act="download-old"],[data-act="done-close"],[data-act="savemode"],#dzw-name'), function (b) { b.disabled = busy || b.getAttribute('data-off') === '1'; });
     }
 
     function render() {
@@ -1653,7 +3965,12 @@
         var active = document.activeElement, key = active && active.getAttribute ? active.getAttribute('data-k') : null;
         var body = root.querySelector('.dzw-body');
         body.setAttribute('aria-busy', S.load === 'loading' ? 'true' : 'false');
-        root.querySelector('.dzw-title').textContent = STEPS[S.step].label;
+        var ids = curSteps(), rail = root.querySelector('.dzw-rail');
+        if (S.railKey !== ids.join()) {
+            if (S.railKey) S.reached = S.step;   /* the goal changed the list of steps: the ones reached under the old list no longer count */
+            rail.innerHTML = railHtml(ids); S.railKey = ids.join();
+        }
+        root.querySelector('.dzw-title').textContent = STEP_DEF[ids[S.step]].label;
         Array.prototype.forEach.call(root.querySelectorAll('.dzw-stop'), function (b, i) {
             b.classList.toggle('dzw-stop--here', i === S.step);
             b.classList.toggle('dzw-stop--lit', i <= S.reached);
@@ -1663,7 +3980,7 @@
         else if (S.load === 'error') {
             body.innerHTML = '<p class="dzw-lead">' + (S.loadErr === 'auth' ? 'Could not read your devices: sign in with a user account first.'
                 : (S.loadErr === 'network' ? 'Could not read your devices: Domoticz could not be reached.' : 'Could not read your devices from Domoticz.')) + '</p><div class="dzw-actions"><button type="button" class="dzw-btn" data-act="retry" data-k="retry">Try again</button></div>';
-        } else body.innerHTML = RENDER[S.step]();
+        } else body.innerHTML = RENDER[ids[S.step]]();
         renderStatus();
         var target = null;
         if (key) {
@@ -1674,18 +3991,24 @@
 
     function go(n) {
         if (!S || S.load !== 'ready' || S.busy) return;
-        n = clamp(n, 0, STEPS.length - 1);
+        var ids = curSteps();
+        n = clamp(n, 0, ids.length - 1);
         if (n > S.step + 1) n = S.step + 1;
-        if (n === 3 || n === 4) {
-            S.result = P.generate(genData(), genOpts());
+        var nid = ids[n];
+        if (nid === 'preview' || nid === 'save') {
+            /* the layout is made when the preview opens; the save step keeps it unless a choice changed since */
+            var gk = P.genKeyOf(genOpts(), S.custom.selection);
+            if (nid === 'preview' || !S.result || S.genKey !== gk) { S.result = P.generate(genData(), genOpts()); S.genKey = gk; }
         }
         S.step = n;
         S.reached = Math.max(S.reached, n);
         S.msg = null;
-        if (n === 4) {
+        if (nid !== 'save') { S.confirm = false; S.done = null; }
+        if (nid === 'save') {
+            loadBaseline();
             if (!S.nameTouched) S.name = P.defaultName(S.goal, S.existing);
             listExisting().then(function (list) {
-                if (!S || S.step !== 4) return;
+                if (!S || curId() !== 'save') return;
                 S.existing = list.map(function (l) { return l && l.name; });
                 if (!S.nameTouched) {
                     var inp = root.querySelector('#dzw-name');
@@ -1693,7 +4016,7 @@
                     if (inp) inp.value = S.name;
                 }
             }, function (e) {
-                if (!S || S.step !== 4) return;
+                if (!S || curId() !== 'save') return;
                 var c = P.classifyError(e);   /* no identity (403), an ERR reply and a rejected request read differently */
                 if (c.type === 'auth') S.msg = { kind: 'info', text: P.MESSAGES.no_identity };
                 else if (c.type === 'network') S.msg = { kind: 'error', text: P.MESSAGES.network };
@@ -1705,6 +4028,24 @@
         render();
         var h = root.querySelector('.dzw-title');
         if (h) h.focus();
+    }
+
+    /* read the open dashboard as it is now; the replace is checked against this copy */
+    function loadBaseline() {
+        if (!S.target) return;
+        var id = S.target.id;
+        S.baseState = 'loading'; S.baseline = null; S.baseErr = '';
+        makeEnv().readLayout(id).then(function (b) {
+            if (!S || !S.target || S.target.id !== id) return;
+            S.baseline = b; S.baseState = 'ready'; render();
+        }, function (e) {
+            if (!S || !S.target || S.target.id !== id) return;
+            var c = P.classifyError(e);
+            try { console.warn('[Nightglass] dashboard wizard: could not read the dashboard to replace', e); } catch (_) { /* no console */ }
+            S.baseState = 'failed';
+            S.baseErr = c.type === 'auth' ? P.MESSAGES.no_identity : (c.type === 'network' ? P.MESSAGES.network : P.MESSAGES.update_precheck);
+            render();
+        });
     }
 
     function doSave() {
@@ -1735,12 +4076,14 @@
     }
     /* Show the new dashboard: DD's own switchLayout when its scope is reachable, else a route change to
        #/Dashboard?id=<id> (the DD controller opens ?id on init and the route reloads on a search change). */
-    function switchToNew(r) {
+    /* r.meta is present for a new dashboard (it is added to the list); a replace or undo has none, so
+       the list is left alone and switchLayout re-reads the dashboard from the server. */
+    function showLayout(r) {
         var sc = ddScope();
         if (sc) {
             try {
                 digest(function () {
-                    if (!sc.layouts.some(function (l) { return l && l.id === r.id; }) && entryShapeOk(sc.layouts)) sc.layouts.push(r.meta);
+                    if (r.meta && !sc.layouts.some(function (l) { return l && l.id === r.id; }) && entryShapeOk(sc.layouts)) sc.layouts.push(r.meta);
                     sc.switchLayout(r.id);
                 });
                 return true;
@@ -1749,16 +4092,84 @@
         try {
             var inj = injector(), loc = inj && inj.get('$location');
             if (loc && document.querySelector('.dd-page')) {
-                digest(function () { loc.path('/Dashboard'); loc.search({ id: r.id }); });
+                var rt = inj.has('$route') ? inj.get('$route') : null;
+                digest(function () { loc.path('/Dashboard'); loc.search({ id: r.id }); if (!r.meta && rt && rt.reload) rt.reload(); });
                 return true;
             }
         } catch (e2) { /* reload toast */ }
         return false;
     }
 
+    var RELOAD = ' Reload the page before editing this dashboard.';
+    function doReplace() {
+        if (S.busy || !S.target || !S.baseline) return;
+        S.busy = true; S.msg = { kind: 'info', text: 'Replacing...' }; renderStatus();
+        var layout = S.result.layout, written = JSON.stringify(layout), tgt = S.target;
+        P.updateFlow(makeEnv(), tgt, layout, S.baseline).then(function (r) {
+            if (!S) return;
+            S.busy = false;
+            if (r.reason === 'conflict' && r.fresh) {
+                S.baseline = r.fresh; S.confirm = true;
+                S.msg = { kind: 'error', text: P.failureText(r, tgt.name) };
+                render();
+                var cc = root && root.querySelector('[data-k="replace-cancel"]'); if (cc) cc.focus();
+                return;
+            }
+            if (r.ok || r.written === true || r.written === 'unknown') {
+                var prev = lastReplace[tgt.id];
+                var mem = { id: tgt.id, name: r.ok ? r.name : tgt.name, backup: prev ? prev.backup : r.backup,
+                            written: r.wrote || written, sent: r.sent || written, count: layout.widgets.length };
+                lastReplace[tgt.id] = mem;
+                S.done = { ok: !!r.ok, r: r, mem: mem }; S.confirm = false;
+                var shown = showLayout({ id: tgt.id });
+                S.done.reload = !shown;
+                S.msg = r.ok ? { kind: shown ? 'info' : 'error', text: shown ? 'Dashboard replaced.' : 'Dashboard replaced.' + RELOAD } : { kind: 'error', text: P.failureText(r, tgt.name) + (shown ? '' : RELOAD) };
+                if (!shown) toast('device', 'fa-wand-magic-sparkles', 'Reload the page', RELOAD.trim());
+                render();
+                var u = root && root.querySelector('[data-k="undo"]'); if (u) u.focus();
+                return;
+            }
+            S.confirm = false;
+            S.msg = { kind: 'error', text: P.failureText(r, tgt.name) };
+            render();
+            var fb = root && (root.querySelector('[data-k="replace"]') || root.querySelector('.dzw-title')); if (fb) fb.focus();
+        });
+    }
+
+    function doUndo() {
+        var mem = undoOffer() || (S.done && S.done.mem);
+        if (S.busy || !mem) return;
+        S.busy = true; S.msg = { kind: 'info', text: 'Restoring the previous layout...' }; renderStatus();
+        P.undoFlow(makeEnv(), mem.backup, mem.written, mem.sent).then(function (r) {
+            if (!S) return;
+            S.busy = false;
+            if (!r.ok) { S.msg = { kind: 'error', text: P.failureText(r, mem.name) }; render(); return; }
+            delete lastReplace[mem.id]; S.done = null; S.confirm = false;
+            if (r.nothing) S.msg = { kind: 'info', text: P.MESSAGES.undo_nothing };
+            else if (showLayout({ id: mem.id })) S.msg = { kind: 'info', text: 'The previous layout was restored.' };
+            else { S.msg = { kind: 'error', text: 'The previous layout was restored.' + RELOAD }; toast('device', 'fa-wand-magic-sparkles', 'Reload the page', RELOAD.trim()); }
+            loadBaseline();
+            render();
+        });
+    }
+
+    function doDownloadOld() {
+        var mem = undoOffer() || (S.done && S.done.mem);
+        if (!mem) return;
+        getRevision().then(function (rev) {
+            var text;
+            try { text = P.buildExport(mem.backup.name, rev, JSON.parse(mem.backup.layout)); } catch (e) { text = String(mem.backup.layout); }
+            var blob = new Blob([text], { type: 'application/json' }), url = URL.createObjectURL(blob), a = document.createElement('a');
+            a.href = url; a.download = String(mem.backup.name || 'dashboard').replace(/[^a-z0-9_\-]/gi, '_') + '_previous.json';
+            document.body.appendChild(a); a.click(); document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            if (S) { S.msg = { kind: 'info', text: 'Downloaded the previous layout. Import it from the dashboard menu (export / import).' }; renderStatus(); }
+        });
+    }
+
     function finishSaved(r) {
         close();
-        var switched = switchToNew(r);
+        var switched = showLayout(r);
         if (switched) toast('device', 'fa-wand-magic-sparkles', 'Dashboard created', r.name + ' (' + r.count + ' widgets)');
         else toast('device', 'fa-wand-magic-sparkles', 'Dashboard saved', r.name + ' was saved. Reload the page to open it.');
     }
@@ -1786,21 +4197,100 @@
         else if (act === 'back') go(S.step - 1);
         else if (act === 'next') go(S.step + 1);
         else if (act === 'retry') loadData();
-        else if (act === 'goal') { S.goal = v; S.nameTouched = false; render(); }
+        else if (act === 'goal') { if (t.getAttribute('data-off') === '1' || P.goalAvailable(v, genData())) return; S.goal = v; S.nameTouched = false; render(); }
         else if (act === 'plan') {
             var all = allPlanIdx(), cur = S.plans ? S.plans.slice() : all.slice(), i = cur.indexOf(v);
             if (i >= 0) cur.splice(i, 1); else cur.push(v);
             S.plans = cur.length === all.length ? null : cur; render();
         }
+        else if (act === 'wtype') { S.custom.selection = P.selectionToggleType(S.custom.selection, v, !!t.checked); render(); }
+        else if (act === 'wfrom') loadPreset(v);
+        else if (act === 'wundo') {
+            if (S.custom.prev) { S.custom.selection = S.custom.prev; S.custom.prev = null; S.custom.ui = { q: {}, more: {} }; S.msg = { kind: 'info', text: 'Went back to your earlier selection.' }; }
+            render();
+        }
+        else if (act === 'pick') {
+            var pi = +t.getAttribute('data-i'), ent = S.custom.selection.specs[pi];
+            if (!ent) return;
+            var cd = P.customCandidates(genData(), ent.type).filter(function (c) { return c.key === v; })[0];
+            if (!cd) return;
+            var pk = ent.type === 'quick-actions' ? { kind: cd.kind, idx: cd.idx, label: cd.name } : cd.idx;
+            S.custom.selection = P.selectionTogglePick(S.custom.selection, pi, pk, !!t.checked);
+            refreshPick(pi, t.getAttribute('data-k'));
+        }
+        else if (act === 'pplan') {
+            var qi = +t.getAttribute('data-i'), ent2 = S.custom.selection.specs[qi];
+            if (!ent2) return;
+            S.custom.selection = P.selectionTogglePick(S.custom.selection, qi, v, ent2.picks.indexOf(v) < 0);
+            render();
+        }
+        else if (act === 'pmore') {
+            var mi = +t.getAttribute('data-i');
+            S.custom.ui.more[mi] = ((S.custom.ui.more[mi] | 0) + 1);
+            refreshPick(mi, null);
+            var mb = root.querySelector('[data-k="ps-' + mi + '"]'); if (mb) mb.focus();
+        }
         else if (act === 'unassigned') { S.unassigned = !S.unassigned; render(); }
         else if (act === 'fav') { S.favoritesOnly = !S.favoritesOnly; refreshSummary(); render(); }
+        else if (act === 'period') { S.period = PERIODS.indexOf(v) >= 0 ? v : DEFAULT_PERIOD; render(); }
         else if (act === 'density') { S.density = v === 'dense' ? 'dense' : 'comfortable'; render(); }
+        else if (act === 'rpanel') { S.roomPanel = v === 'off' || v === 'all' ? v : 'auto'; render(); }
+        else if (act === 'pside') { S.panelSide = v === 'left' ? 'left' : 'right'; render(); }
+        else if (act === 'pwidth') { S.panelW = v === '8' ? 8 : 6; render(); }
+        else if (act === 'savemode') {
+            if (v === 'replace' && !P.replaceAvail(saveView()).ok) return;   /* an unavailable choice never becomes the mode */
+            S.saveMode = v === 'replace' || v === 'download' ? v : 'new'; S.confirm = false; render(); }
+        else if (act === 'replace') { S.confirm = true; render(); var cb = root.querySelector('[data-k="replace-cancel"]'); if (cb) cb.focus(); }
+        else if (act === 'replace-cancel') { S.confirm = false; render(); var rb = root.querySelector('[data-k="replace"]'); if (rb) rb.focus(); }
+        else if (act === 'replace-confirm') doReplace();
+        else if (act === 'undo') doUndo();
+        else if (act === 'download-old') doDownloadOld();
+        else if (act === 'done-close') {
+            var nm = S.done && S.done.mem ? S.done.mem.name : '', ok = !!(S.done && S.done.ok);
+            if (P.mayClose(S)) { close(); if (ok) toast('device', 'fa-wand-magic-sparkles', 'Dashboard replaced', nm); }
+        }
         else if (act === 'save') doSave();
         else if (act === 'download') doDownload();
+    }
+    /* Start from: a goal's layout read back as a selection (the earlier one is kept for Undo) */
+    function loadPreset(t) {
+        if (t && P.goalAvailable(t, genData())) return;
+        var sel = { template: '', specs: [] }, n = 0, label = 'Empty';
+        if (t) {
+            var res = P.generate(genData(), Object.assign(genOpts(), { template: t, plans: null, favoritesOnly: false, selection: null, cap: P.MAX_CAP }));
+            sel = P.selectionFromResult(res, t);
+            n = P.customWidgetCount(sel);
+            label = (P.GOALS.filter(function (g) { return g.id === t; })[0] || { label: t }).label;
+        }
+        S.custom.prev = S.custom.selection;
+        S.custom.selection = sel;
+        S.custom.ui = { q: {}, more: {} };
+        S.msg = { kind: 'info', text: t ? 'Loaded the ' + label + ' selection (' + n + ' widget' + (n === 1 ? '' : 's') + ').' : 'Started empty.' };
+        render();
+    }
+    /* one pick list again (after a pick, a search or Show more) without touching the rest of the step: keeps the caret and the scroll */
+    function refreshPick(i, focusKey) {
+        var ent = S.custom.selection.specs[i];
+        if (!ent || !root) return;
+        var parts = P.pickParts(S, genData(), i, escUi), list = root.querySelector('#dzw-pl-' + i);
+        if (list) { var top = list.scrollTop; list.innerHTML = parts.list; list.scrollTop = top; }
+        var c = root.querySelector('#dzw-pc-' + i); if (c) c.innerHTML = parts.count;
+        var mb = root.querySelector('[data-k="pm-' + i + '"]'); if (mb) mb.hidden = !parts.more;
+        var n = root.querySelector('#dzw-pn-' + i);
+        if (n) n.textContent = P.pickHeadHint(ent, ent.picks.length);
+        var tot = root.querySelector('#dzw-ptotal'), w = P.customWidgetCount(S.custom.selection);
+        if (tot) tot.textContent = w + ' widget' + (w === 1 ? '' : 's') + ' to place.';
+        if (focusKey) { var f = root.querySelector('[data-k="' + focusKey + '"]'); if (f && !f.disabled) f.focus(); }
+        renderStatus();
     }
     function onChange(e) {
         var t = e.target;
         if (!S || !t.getAttribute) return;
+        if (t.getAttribute('data-act') === 'slot') {
+            S.custom.selection = P.selectionSetSlot(S.custom.selection, +t.getAttribute('data-i'), +t.getAttribute('data-j'), t.value);
+            render();
+            return;
+        }
         var opt = t.getAttribute('data-opt');
         if (opt === 'cap') { S.cap = clamp(parseInt(t.value, 10) || P.MAX_CAP, P.MIN_CAP, P.MAX_CAP); render(); }
         else if (opt) { S[opt] = !!t.checked; render(); }
@@ -1813,6 +4303,11 @@
     }
     function onInput(e) {
         if (S && e.target.id === 'dzw-name') { S.name = e.target.value; S.nameTouched = true; }
+        else if (S && e.target.getAttribute && e.target.getAttribute('data-act') === 'psearch') {
+            var i = +e.target.getAttribute('data-i');
+            S.custom.ui.q[i] = e.target.value; S.custom.ui.more[i] = 0;
+            refreshPick(i, null);
+        }
     }
     function onKey(e) {
         if (!root) return;
@@ -1837,6 +4332,8 @@
     function open() {
         if (root) return;
         S = freshState();
+        var sc = ddScope(), al = sc && sc.activeLayout;
+        if (al && al.id != null && String(al.id)) S.target = { id: String(al.id), name: String(al.name == null ? '' : al.name), isDefault: isTrue(al.isDefault) };
         restoreFocus = document.activeElement;
         root = el('div', 'dzw-root');
         root.setAttribute('role', 'dialog');
@@ -1846,10 +4343,7 @@
             '<div class="dzw-panel">' +
               '<div class="dzw-head"><h2 class="dzw-heading" id="dzw-heading"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Dashboard wizard: <span class="dzw-title" tabindex="-1"></span></h2>' +
               '<button type="button" class="dzw-x" data-act="close" aria-label="Close the wizard"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>' +
-              '<ol class="dzw-rail" aria-label="Steps">' + STEPS.map(function (s, i) {
-                  return '<li><button type="button" class="dzw-stop" data-step="' + i + '" aria-label="Step ' + (i + 1) + ': ' + s.label + '">' +
-                         '<i class="fa-solid ' + s.icon + '" aria-hidden="true"></i><span class="dzw-stop-label">' + s.label + '</span></button></li>';
-              }).join('') + '</ol>' +
+              '<ol class="dzw-rail" aria-label="Steps"></ol>' +
               '<div class="dzw-body"></div>' +
               '<div class="dzw-status" role="status" aria-live="polite"><i class="fa-solid fa-triangle-exclamation dzw-status-icon" aria-hidden="true" hidden></i> <span class="dzw-status-text"></span></div>' +
               '<div class="dzw-foot"><button type="button" class="dzw-btn dzw-btn--quiet dzw-back" data-act="back">Back</button>' +
@@ -1898,8 +4392,8 @@
         var b = el('button', 'btn btn-default btn-sm dzw-wand-btn',
                    '<i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i><span class="dzw-wand-label">Wizard</span>');
         b.type = 'button';
-        b.title = 'Create a new dashboard with the wizard';
-        b.setAttribute('aria-label', 'Create a new dashboard with the wizard');
+        b.title = 'Open the dashboard wizard';
+        b.setAttribute('aria-label', 'Open the dashboard wizard');
         b.addEventListener('click', open);
         host.insertBefore(b, host.firstChild);
         return true;
