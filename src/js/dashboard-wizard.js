@@ -906,6 +906,23 @@
             items.forEach(function (it) { if (!acceptsH(it, h)) single(band, it, h); else ok.push(it); });
             chunked(band, ok, h);
         }
+        /* A tile band that ended with one item alone on its row (a single favourite, or the one left after a camera row took
+           its share) joins the row before it when the two fit together with no gap (at most 5 items, the row's height
+           accepted by the tile): the alternative is a half empty row. */
+        function absorbLone() {
+            var at = rows.length - 1, last = rows[at], prev = rows[at - 1];
+            if (!last || !prev || last.cells.length !== 1 || last.degraded || cols - last.cells[0].w <= 0) return;
+            if (!/^(hero|now|cams|flow|tile|compact|kpi|list)$/.test(prev.band) || prev.cells.length > 4) return;
+            var it = last.cells[0].item;
+            if (!acceptsH(it, prev.h)) return;
+            var items = prev.cells.map(function (c) { return c.item; }).concat([it]);
+            var fit = items.every(function (m) { return acceptsH(m, prev.h); }) ? growFit(items, cols) : null;
+            if (!fit || fit.gap !== 0) return;
+            var x = 0;
+            prev.cells = items.map(function (m, j) { var c = { item: m, x: x, w: fit.widths[j] }; x += c.w; return c; });
+            rows.pop();
+            warnings = warnings.filter(function (w) { return w.row < at - 1 || (w.row === at - 1 && w.degraded); });
+        }
         function packPairs(group) {
             var k = 0;
             while (k < group.length) {
@@ -953,9 +970,11 @@
         function attachSide(it) {
             limit(it);
             var L = itemLimits(it);
-            for (var r = 0; r < rows.length; r++) {
+            /* the rows of tiles first; a camera row (the wall panel, h4) only when no row of tiles takes the block */
+            for (var r = 0, pass = 0; pass < 2; r++) {
+                if (r >= rows.length) { pass++; r = -1; continue; }
                 var row = rows[r], k = row.cells.length;
-                if (!/^(tile|compact|kpi|list)$/.test(row.band) || k > 5 || !acceptsH(it, row.h) || row.h < (it.sideH || 0)) continue;
+                if (!(pass ? /^cams$/ : /^(tile|compact|kpi|list)$/).test(row.band) || k > 5 || !acceptsH(it, row.h) || row.h < (it.sideH || 0)) continue;
                 var aw = clamp(k + 1 <= 3 ? scaleCap() : scaleSplit(SPLITS[k + 1][0], cols)[k], L.minW, L.maxW);
                 var items = row.cells.map(function (c) { return c.item; });
                 var fit = fitRow(items, row.h, splitsFor(SPLITS[k], cols - aw), cols - aw);
@@ -975,6 +994,7 @@
             var n = items.length, h = bandH(band, o), at = 0;
             if (!n) return;
             items.forEach(limit);
+            if (next) next.items.forEach(limit);   /* every candidate has its limits before capacity() reads them */
             function capacity(list) { return list.reduce(function (a, it) { return a + Math.min(itemLimits(it).maxW, cols); }, 0); }
             function pullIndex() {
                 var k = -1, j;
@@ -1019,7 +1039,7 @@
                 var rest = [];
                 b.items.forEach(function (it) { limit(it); if (!fillGap(it)) rest.push(it); });
                 plain('text', rest);
-            } else plain(b.band, b.items);
+            } else { plain(b.band, b.items); if (/^(tile|compact)$/.test(b.band)) absorbLone(); }
         }
         if (side) { sideDone = attachSide(side); if (!sideDone) plain('kpi', [side]); }
         return { rows: rows, warnings: warnings, sideDone: sideDone };
@@ -1067,7 +1087,10 @@
     var RE_WEATHER_HW = /OpenWeatherMap|Buienradar|Weather Underground|Dark ?Sky|AccuWeather|Visual Crossing|Open-?Meteo|Meteo|Tempest/i;
     /* Outdoor words of outdoorOf: a word that starts with one (Buitenlamp, Tuinlamp), not one inside another word, and not
        followed by a room word (Tuinkamer, Garden room, Buitenkamer are rooms of the house). */
-    var RE_OUTDOOR = /\b(?:buiten|outdoor|outside|garden|tuin|exterior|exterieur|aussen|au\u00dfen|dehors|terrace|terras|balcony|balkon|patio|veranda)(?![\s-]*(?:room|kamer|zimmer|raum|chambre|salle)\b)/i;
+    var RE_ROOMW = '(?:room|kamer|zimmer|raum|chambre|salle)';
+    var RE_OUTDOOR = new RegExp('(?:^|[^a-z0-9])(?:(?:buiten|exterieur|aussen|au\\u00dfen|dehors|balkon|(?:achter|voor|hof|dak|zonne|moes|kruid|stads)?(?:tuin|terras))|(?:outdoors?|outside|gardens?|exterior|terraces?|balcon(?:y|ies)|patios?|verandas?)(?![a-z0-9]))(?![\\s_-]*[a-z]{0,6}' + RE_ROOMW + ')', 'i');
+    /* an indoor word in a plan name (Balcony / Upstairs bedroom): a plan with an outdoor and an indoor word is indoor */
+    var RE_INDOOR_PLAN = new RegExp('(?:^|[^a-z0-9])(?:[a-z]*' + RE_ROOMW + 's?|upstairs|downstairs|basement|attic|kitchen|keuken|living|woon[a-z]*|slaap[a-z]*|bedrooms?|bath[a-z]*|zolder|kelder|etage|verdieping|floor|hall)(?![a-z])', 'i');
     function isStationType(d) { return d.Type === 'Wind' || d.Type === 'Rain' || d.Type === 'UV'; }
     /* The devices that measure outdoors: { idx: reason }. items: prepared items ({ kind, idx, name, plans, dev }),
        planById: plan idx to { name }, esettings: the Energy Dashboard settings or null. Any one of these is enough:
@@ -1082,7 +1105,7 @@
         var es = res.by.outside && res.by.outside.source === 'settings' ? res.by.outside : null;
         function outdoorPlans(plans) {
             var known = (plans || []).filter(function (p) { return planById && planById[p]; });
-            return known.length > 0 && known.every(function (p) { return RE_OUTDOOR.test(planById[p].name); });
+            return known.length > 0 && known.every(function (p) { var nm = planById[p].name; return RE_OUTDOOR.test(nm) && !RE_INDOOR_PLAN.test(nm); });
         }
         devs.forEach(function (it) {
             var d = it.dev, why = '';
@@ -1575,7 +1598,7 @@
        outdoor sensors as tiles among them (fill bands, see packFill); more sensors are tile rows after the charts.
        ctx: { outdoor, location }. A forecast and the sun need a location (the forecast is fetched from Open-Meteo by
        the viewer's browser). */
-    var WEATHER_FLOW_TILES = 3;
+    var WEATHER_FLOW_TILES = 3, WALL_BLOCK_MAX = 16, WALL_SCENE_TILES = 8;   /* wall panel: scenes in the block at most / as tiles at most */
     function buildWeather(pool, o, registry, esettings, ctx) {
         var K = baseKit(pool, o, registry), has = K.has, mk = K.mk, period = o.period, section = K.section;
         var devItems = K.devItems.slice().sort(cmpItems), pk = weatherPick(devItems, ctx.outdoor, esettings);
@@ -1613,7 +1636,7 @@
        favourites, the favourite devices and, with the panel on, one dz-room section per room. ctx: { outdoor, location,
        cameras (usable, in name order), plans, rooms (rooms wanted) }. Returns { hero, secs, alt, scenes }: alt is secs
        without the scenes block (used when it finds no row to join) and scenes the scenes it holds. */
-    function buildWallpanel(pool, o, registry, esettings, ctx, skipped) {
+    function buildWallpanel(pool, o, registry, esettings, ctx, skipped, wm, probe) {
         var K = baseKit(pool, o, registry), has = K.has, mk = K.mk, section = K.section, hero = [];
         var pk = weatherPick(K.devItems, ctx.outdoor, esettings);
         if (has('clock')) hero.push({ kind: 'synthetic', idx: '', name: 'Clock', widget: 'clock', role: 'clock', config: {}, hero: 'clock' });
@@ -1632,17 +1655,28 @@
         }
         var scenes = pool.filter(function (it) { return it.kind === 'scene' && it.role === 'scene'; }).sort(cmpItems), act = null, shown = [], secs = K.secs;
         var at = secs.length;
+        var tiles = [];
+        if (probe) probe.n = scenes.length;
         if (has('quick-actions') && scenes.length >= ACTIONS_MIN) {
-            /* the block joins a favourites row (h3 tiles), which holds actionsFit(3) lines; the rest are reported, like the cameras */
-            shown = scenes.slice(0, actionsFit(BAND_SPEC.tile.h));
-            scenes.slice(shown.length).forEach(function (it) { skipped.push({ idx: it.idx, name: it.name, reason: 'Over the scenes block limit (' + shown.length + ')' }); });
-            var cfg = nowSpec('quick-actions').build(shown.map(sceneAction));
-            act = actionsItem(cfg, 'wall-actions');
-            secs.push({ key: 'wall-actions', title: 'Scenes', items: [act], bands: [], side: act, headerless: true });
+            /* The block joins a row of tiles (h3: actionsFit(3) lines) or a camera row (h4: actionsFit(4)). wm (the caller tries
+               several) is how many scenes it holds, 0 for none; the others are scene tiles among the favourites, up to
+               WALL_SCENE_TILES, and only the rest is reported (the last resort). */
+            var m = wm == null ? Math.min(scenes.length, WALL_BLOCK_MAX) : Math.min(wm, scenes.length);
+            if (m >= ACTIONS_MIN) {
+                shown = scenes.slice(0, m);
+                act = actionsItem(nowSpec('quick-actions').build(shown.map(sceneAction)), 'wall-actions');
+                secs.push({ key: 'wall-actions', title: 'Scenes', items: [act], bands: [], side: act, headerless: true });
+            }
+            /* the section holds ROOM_CAP items in all: the cameras and the favourites keep their places */
+            var favCount = pool.filter(function (it) { return it.kind === 'device' && it.fav; }).length;
+            tiles = scenes.slice(shown.length, shown.length + Math.max(0, Math.min(WALL_SCENE_TILES, ROOM_CAP - cams.length - favCount)));
+            scenes.slice(shown.length + tiles.length).forEach(function (it) { skipped.push({ idx: it.idx, name: it.name, reason: 'Over the scenes limit (' + (shown.length + tiles.length) + ')' }); });
         }
         /* the cameras and the favourites are one section: a camera row that cannot reach the full width (one camera is at most
            12 wide) takes favourite tiles, and the scenes block (a section of its own, before it) joins a favourites row */
-        var favs = pool.filter(function (it) { return it.kind === 'device' && it.fav; });
+        var favs = pool.filter(function (it) { return it.kind === 'device' && it.fav; }).concat(tiles);
+        /* a single tile and nothing beside it (no camera, no block) joins the hero row instead of standing alone */
+        if (favs.length === 1 && !cams.length && !act && hero.length) { favs[0].hero = 'item'; hero.push(favs.pop()); }
         section('wall-main', 'Cameras', (cams.length ? [{ band: 'cams', items: cams }] : []).concat(assignBands(favs, 'wallpanel', o, false)));
         if (ctx.rooms && has('dz-room')) {
             var cnt = {};
@@ -1698,7 +1732,7 @@
             var t = layoutOnce(hero, sections, o, registry, Object.assign({}, panel, { limit: auto ? k : cand }));
             if (t.mainEmpty) { reason = 'main'; if (!auto) break; continue; }
             if (!t.panel) { reason = reason || 'cap'; if (!auto) break; continue; }
-            if (auto && t.panelMin > t.mainH + PANEL_MARGIN) { reason = 'fit'; continue; }
+            if (auto && t.panelMin > t.mainH + (o.template === 'wallpanel' ? 0 : PANEL_MARGIN)) { reason = 'fit'; continue; }   /* the wall panel grows its main area to the rooms (layoutOnce), so any overflow left is empty space */
             r = t;
             if (!auto) break;
         }
@@ -1867,6 +1901,23 @@
         var mainH = y, panelInfo = null, mainEmpty = !widgets.length;
         if (panel && panelRooms.length && !mainEmpty) {
             var RL = limitsFor('dz-room', false, registry), px = panel.side === 'left' ? 0 : COLS - panel.w;
+            /* Wall panel: rooms at their minimum height that are taller than the main area would leave empty cells under it, so the
+               main area grows to meet them: the last rows that can take it (every widget of the row within its maxH) get taller. */
+            if (template === 'wallpanel') {
+                var need = panelRooms.length * RL.minH - mainH, rowYs = [], mi;
+                widgets.forEach(function (w) { if (rowYs.indexOf(w.y) < 0) rowYs.push(w.y); });
+                rowYs.sort(function (p1, p2) { return p2 - p1; });
+                rowYs.forEach(function (ry) {
+                    if (need <= 0) return;
+                    var rowW = [], room = Infinity;
+                    widgets.forEach(function (w, wi) { if (w.y === ry) { rowW.push(w); room = Math.min(room, limitsFor(w.type, placed[wi].compact, registry).maxH - w.h); } });
+                    var add = Math.min(need, room);
+                    if (add <= 0) return;
+                    rowW.forEach(function (w) { w.h += add; });
+                    widgets.forEach(function (w) { if (w.y > ry) w.y += add; });
+                    need -= add; mainH += add; y += add;
+                });
+            }
             var ph = panelHeights(panelRooms.map(function (rs) { return roomNaturalH(rs.items[0].count); }), mainH, RL.minH, RL.maxH), ids = [], at = widgets.length, pat = placed.length;
             y = 0;
             panelRooms.forEach(function (rs, i) {
@@ -1974,9 +2025,9 @@
         /* the actions are a small block (at most ACTIONS_MAX_W columns) that packBands puts at the end of a row of other
            content (the section's side item). Up to two actions fit a kpi height row; more use the list layout, which
            needs 3 rows. */
-        function mkActs(sectionKey) {
-            var it = actionsItem(actCfg, sectionKey);
-            it.folded = scenes; it.listTitle = 'Scenes';
+        function mkActs(sectionKey, list, cfg) {
+            var it = actionsItem(cfg, sectionKey);
+            it.folded = list; it.listTitle = 'Scenes';
             return it;
         }
         function without(list) { return pool.filter(function (it) { return list.indexOf(it) < 0; }); }
@@ -1985,19 +2036,53 @@
         }
         /* a section that is only a side item: no header, no row; layoutOnce joins it to the next section's first row */
         function sideSec(a) { return { key: 'summary-actions', title: 'Scenes', items: [a], bands: [], side: a, headerless: true }; }
-        if (statCfg && actCfg) {
-            /* in the stat list's row (the list takes the other columns) */
-            var st = mkStat('summary-stat'), shared = mkActs('summary-stat');
-            out.push({ pool: without(sensors.concat(scenes)), sections: [{ key: 'summary-stat', title: statTitle, items: [st, shared], bands: [{ band: 'list', items: [st] }], side: shared }] });
-            /* or in the first row of whatever follows the stat list */
-            out.push({ pool: without(sensors.concat(scenes)), sections: [sec('summary-stat', statTitle, mkStat('summary-stat'), 'list'), sideSec(mkActs('summary-actions'))] });
+        /* The block of a list of scenes. With more scenes than a block of a normal row holds (actionsFit), the block that
+           holds the first actionsFit(h) of them (h 3 and 4) is a candidate too: the other scenes stay tiles in their rooms,
+           and the caller keeps whichever way gives the fewest rows (and the fewest scenes not placed). */
+        function actCandidates(list, cfg) {
+            if (statCfg) {
+                /* in the stat list's row (the list takes the other columns) */
+                var st = mkStat('summary-stat'), shared = mkActs('summary-stat', list, cfg);
+                out.push({ pool: without(sensors.concat(list)), sections: [{ key: 'summary-stat', title: statTitle, items: [st, shared], bands: [{ band: 'list', items: [st] }], side: shared }] });
+                /* or in the first row of whatever follows the stat list */
+                out.push({ pool: without(sensors.concat(list)), sections: [sec('summary-stat', statTitle, mkStat('summary-stat'), 'list'), sideSec(mkActs('summary-actions', list, cfg))] });
+            }
         }
+        function actOnly(list, cfg) { if (!tempTpl) out.push({ pool: without(list), sections: [sideSec(mkActs('summary-actions', list, cfg))] }); }
+        if (actCfg) actCandidates(scenes, actCfg);
         if (statCfg) out.push({ pool: without(sensors), sections: [sec('summary-stat', statTitle, mkStat('summary-stat'), 'list')] });
-        if (actCfg && !tempTpl) out.push({ pool: without(scenes), sections: [sideSec(mkActs('summary-actions'))] });
+        if (actCfg) {
+            actOnly(scenes, actCfg);
+            var seenM = {};
+            [BAND_SPEC.tile.h, BAND_SPEC.tile.h + 1].forEach(function (h) {
+                var m = actionsFit(h);
+                if (m < ACTIONS_LIST_FROM || m >= scenes.length || seenM[m]) return;
+                seenM[m] = 1;
+                var part = scenes.slice(0, m);
+                var pcfg = SPEC_BY_TYPE['quick-actions'].build(part.map(sceneAction));
+                actCandidates(part, pcfg); actOnly(part, pcfg);
+            });
+        }
         return out;
     }
 
+    /* The wall panel tries every way to place its scenes (all in one block, a block of what a camera row or a row of tiles
+       holds with the others as tiles, or tiles only) and keeps the one that places the most scenes, then has the fewest rows;
+       the first (the whole block) wins a tie. */
     function generate(data, opts) {
+        var probe = {}, best = generateOnce(data, opts, null, probe);
+        if (!probe.n || probe.n < ACTIONS_MIN) return best;
+        function rowsOf(r) { return r.layout.widgets.reduce(function (a, w) { return Math.max(a, w.y + w.h); }, 0); }
+        var bestRows = rowsOf(best), seen = {};
+        [actionsFit(BAND_SPEC.cams.h), actionsFit(BAND_SPEC.tile.h), 0].forEach(function (m) {
+            if (seen[m] || m >= Math.min(probe.n, WALL_BLOCK_MAX) || (m > 0 && m < ACTIONS_MIN)) return;
+            seen[m] = 1;
+            var r = generateOnce(data, opts, m, null), rr = rowsOf(r);
+            if (r.skipped.length < best.skipped.length || (r.skipped.length === best.skipped.length && rr < bestRows)) { best = r; bestRows = rr; }
+        });
+        return best;
+    }
+    function generateOnce(data, opts, wm, probe) {
         data = data || {};
         var o = normaliseOpts(opts);
         var registry = data.registry || null;
@@ -2101,7 +2186,7 @@
             else if (o.template === 'insights') energySecs = buildInsights(pool, o, registry, data.energySettings, skipped, prep.plans);
             else if (o.template === 'weather') energySecs = buildWeather(pool, o, registry, data.energySettings, bctx);
             else if (o.template === 'system') energySecs = buildSystem(pool, o, registry, skipped, bctx);
-            else { wall = buildWallpanel(pool, o, registry, data.energySettings, bctx, skipped); energySecs = wall.secs; hero = wall.hero; }
+            else { wall = buildWallpanel(pool, o, registry, data.energySettings, bctx, skipped, wm, probe); energySecs = wall.secs; hero = wall.hero; }
             pool = itemsOf(energySecs);
         }
 
@@ -2838,16 +2923,16 @@
         return (f.favs || f.scenes || f.cameras || f.temp || f.wx || loc) ? null : GOAL_OFF.wallpanel;
     }
     /* the goal cards (pure; esc escapes text): an unavailable goal is aria-disabled (not disabled: the card stays focusable and
-       the reason is read with it) with its reason in a span the card is described by, and data-off="1" so the wizard's enable
-       pass and the click handler leave it alone */
+       the reason is read with it) with its reason in a visible span inside the button (part of its name, so it is read once:
+       no aria-describedby), and data-off="1" so the wizard's enable pass and the click handler leave it alone */
     function goalCardsMarkup(current, data, esc) {
         return GOALS.map(function (g) {
             var on = g.id === current, off = goalAvailable(g.id, data);
             return '<button type="button" aria-pressed="' + on + '" class="dzw-goal' + (on ? ' dzw-goal--on' : '') + '"' +
-                   (off ? ' aria-disabled="true" aria-describedby="dzw-goal-off-' + esc(g.id) + '" data-off="1"' : '') +
+                   (off ? ' aria-disabled="true" data-off="1"' : '') +
                    ' data-act="goal" data-v="' + esc(g.id) + '" data-k="goal-' + esc(g.id) + '"><i class="fa-solid ' + esc(g.icon) + '" aria-hidden="true"></i>' +
                    '<span class="dzw-goal-name">' + esc(g.label) + '</span><span class="dzw-goal-desc">' + esc(g.desc) + '</span>' +
-                   (off ? '<span class="dzw-goal-off" id="dzw-goal-off-' + esc(g.id) + '">' + esc(off) + '</span>' : '') + '</button>';
+                   (off ? '<span class="dzw-goal-off">' + esc(off) + '</span>' : '') + '</button>';
         }).join('');
     }
     /* ── save step markup (pure; esc escapes text for HTML) ────────── */
@@ -3237,6 +3322,8 @@
         h = P.periodChipsFor(S.goal, S.period, chip, escUi) + h;
         if (S.goal === 'energy' || S.goal === 'insights') h += energyRolesHtml();
         if (S.goal === 'wallpanel') h += '<p class="dzw-hint" role="note">The wall panel always uses large tiles and no headers. The forecast comes from api.open-meteo.com using the location in Domoticz. Cameras need an admin account.</p>';
+        /* the location read failed (null, not "not set"): the sun and the forecast are missing because of that, which the page cannot show otherwise */
+        if (/^(weather|wallpanel)$/.test(S.goal) && S.data && S.data.forecastLocation === null) h += '<p class="dzw-hint" role="note">The location setting in Domoticz could not be read, so the ' + (S.goal === 'weather' ? 'sun and ' : '') + 'forecast ' + (S.goal === 'weather' ? 'are' : 'is') + ' left out. Reload the wizard to try again.</p>';
         if (S.goal === 'weather') h += '<p class="dzw-hint" role="note">The forecast comes from api.open-meteo.com using the location set in Domoticz (Setup &gt; Settings &gt; Themes / Location).</p>';
         if (S.goal === 'system') h += '<p class="dzw-hint" role="note">The Domoticz log needs an admin account, for you and for whoever views the dashboard.</p>';
         return h;

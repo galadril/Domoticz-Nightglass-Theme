@@ -794,7 +794,9 @@ eq(P.generate({ plans: [], devices: [], scenes: [], registry: REG }, {}).layout.
                                     var degraded = res.warnings.some(function (w) { return w.y === +y && w.degraded; });
                                     var tags = row.map(function (w) { return res.bands[w.id]; });
                                     ok(tags.every(function (t) { return t && t === tags[0]; }), label + ' one band per row: ' + tags.join());
-                                    ok(degraded || bandHs(tags[0], tpl === 'wallpanel' ? 'comfortable' : dens).indexOf(h) >= 0, label + ' band ' + tags[0] + ' height ' + h + ' ' + row.map(function (w) { return w.type; }).join());
+                                    var bhs = bandHs(tags[0], tpl === 'wallpanel' ? 'comfortable' : dens);
+                                    /* wall panel with rooms: the main area grows to the panel's minimum height, so a row may be taller than its band */
+                                    ok(degraded || bhs.indexOf(h) >= 0 || (tpl === 'wallpanel' && res.panel && h > Math.min.apply(null, bhs)), label + ' band ' + tags[0] + ' height ' + h + ' ' + row.map(function (w) { return w.type; }).join());
                                     if (row.some(function (w) { return w.type === 'energy-dashboard'; })) ok(h >= 4, label + ' energy-dashboard at h4 or more');
                                 }
                                 checked++;
@@ -2131,9 +2133,11 @@ eq(P.pruneExclude(null, ['p1']), []);
                         var row = ws.filter(function (w) { return w.y === q[0].y && w.x < q[0].x + q[0].w && q[0].x < w.x + w.w || w.y === q[0].y; });
                         ok(q[0].w <= 6 && q[0].w >= 4, label + ' width ' + q[0].w);
                         ok(row.length > 1, label + ' shares its row');
-                        eq(!!q[0].config.layout, n >= 3, label + ' list layout from three actions');
-                        ok(q[0].h >= P.actionsRows(n), label + ' height ' + q[0].h + ' holds ' + n + ' lines (needs ' + P.actionsRows(n) + ')');
-                        eq(q[0].config.actions.length, n, label + ' every action is in it');
+                        var inBlock = q[0].config.actions.length;
+                        eq(!!q[0].config.layout, inBlock >= 3, label + ' list layout from three actions');
+                        ok(q[0].h >= P.actionsRows(inBlock), label + ' height ' + q[0].h + ' holds ' + inBlock + ' lines (needs ' + P.actionsRows(inBlock) + ')');
+                        /* a block that is split holds what a row of 3 or 4 holds; the other scenes are tiles */
+                        ok(inBlock === n || inBlock === P.actionsFit(3) || inBlock === P.actionsFit(4), label + ' the block holds every action or a row-sized part (' + inBlock + ')');
                         eq(r.skipped.filter(function (x) { return /Scene/.test(x.name); }), [], label + ' every scene is shown inside it');
                     });
                 });
@@ -2598,14 +2602,16 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
 
         /* more outdoor words, whole-word starts, room words */
         function outOf(name, plans, pmap) { return P.outdoorOf([it(30, name, dev(30, name, 'Temp', 'x', null, null), plans || [])], pmap || planById, null)['30'] !== undefined; }
-        ['Exterior sensor', 'Terrace temp', 'Terras temp', 'Balcony temp', 'Balkon temp', 'Patio temp', 'Veranda temp', 'Buitenlamp temp', 'Tuinlamp', 'Aussen Temp', 'Außen Temp', 'Exterieur', 'Dehors', 'Garden', 'garden-temp'].forEach(function (n) { ok(outOf(n), n + ' is outdoor'); });
-        ['Tuinkamer temp', 'Garden room temp', 'Garden-room', 'Buitenkamer', 'Outdoor Room', 'Living temp', 'Houtuin', 'Hall', 'Subtuin2'].forEach(function (n) { ok(!outOf(n), n + ' is not outdoor'); });
+        ['Exterior sensor', 'Terrace temp', 'Terras temp', 'Balcony temp', 'Balkon temp', 'Patio temp', 'Veranda temp', 'Buitenlamp temp', 'Tuinlamp', 'Aussen Temp', 'Außen Temp', 'Exterieur', 'Dehors', 'Garden', 'garden-temp', 'Temp_buiten', 'Achtertuin', 'Voortuin', 'Hoftuin', 'Dakterras', 'Zonneterras', 'Outdoor_temp', 'Gardens'].forEach(function (n) { ok(outOf(n), n + ' is outdoor'); });
+        ['Tuinkamer temp', 'Garden room temp', 'Garden-room', 'Buitenkamer', 'Outdoor Room', 'Living temp', 'Houtuin', 'Hall', 'Subtuin2', 'outsider', 'Gardener', 'Tuinhuiskamer', 'Garden Rooms', 'Tuinkamers', 'Buitenkamers'].forEach(function (n) { ok(!outOf(n), n + ' is not outdoor'); });
         /* the plan name: the same words; a device in an outdoor plan and an indoor plan counts as indoor, in outdoor plans only as outdoor */
         var pm = { '4': { name: 'Buiten' }, '5': { name: 'Terras' }, '2': { name: 'Living' }, '7': { name: 'Tuinkamer' } };
         ok(outOf('Probe', ['4'], pm) && outOf('Probe', ['4', '5'], pm), 'every plan outdoor');
         ok(!outOf('Probe', ['4', '2'], pm) && !outOf('Probe', ['2', '4'], pm), 'one indoor plan makes it indoor');
         ok(!outOf('Probe', ['7'], pm) && !outOf('Probe', ['4', '7'], pm), 'a garden room plan is indoor');
         ok(outOf('Probe', ['4', '99'], pm) && !outOf('Probe', ['99'], pm) && !outOf('Probe', [], pm), 'unknown plans are ignored, no plan is not outdoor');
+        pm['8'] = { name: 'Balcony / Upstairs bedroom' };
+        ok(!outOf('Probe', ['8'], pm), 'a plan with an outdoor and an indoor word is indoor');
         ok(outOf('Garden probe', ['2'], pm), 'an outdoor name wins over an indoor plan');
     })();
 
@@ -2639,9 +2645,13 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     ok(P.goalAvailable('system', dataOf(FIXTURES.empty, { registry: registryOf({}, ['system-status']) })), 'no system-status in the registry');
     var cards = P.goalCardsMarkup('weather', dataOf(FIXTURES.empty, { registry: registryOf({}, ['system-status']) }), win.ngEsc);
     eq((cards.match(/<button/g) || []).length, 8, 'a card per goal');
-    ok(/<button[^>]*aria-pressed="false"[^>]*aria-disabled="true" aria-describedby="dzw-goal-off-system" data-off="1"[^>]*data-v="system"/.test(cards), 'system card aria-disabled, described by its reason, with data-off');
-    ok(/<button[^>]*aria-pressed="false"[^>]*aria-disabled="true" aria-describedby="dzw-goal-off-weather" data-off="1"[^>]*data-v="weather"/.test(P.goalCardsMarkup('overview', dataOf(FIXTURES.empty), win.ngEsc)), 'weather card aria-disabled');
-    ok(cards.indexOf('<span class="dzw-goal-off" id="dzw-goal-off-system">This Domoticz has no system status widget</span>') >= 0, 'the reason is shown in the span the card points at');
+    ok(/<button[^>]*aria-pressed="false"[^>]*aria-disabled="true" data-off="1"[^>]*data-v="system"/.test(cards), 'system card aria-disabled with data-off');
+    ok(cards.indexOf('aria-describedby') < 0, 'the reason is inside the button (its name), not also its description: read once');
+    ok(/<button[^>]*aria-pressed="false"[^>]*aria-disabled="true" data-off="1"[^>]*data-v="weather"/.test(P.goalCardsMarkup('overview', dataOf(FIXTURES.empty), win.ngEsc)), 'weather card aria-disabled');
+    ok(cards.indexOf('<span class="dzw-goal-off">This Domoticz has no system status widget</span>') >= 0, 'the reason is shown in a span inside the card');
+    /* the click handler leaves a disabled card (data-off) alone: it returns before it sets the goal */
+    var wizSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'js', 'dashboard-wizard.js'), 'utf8');
+    ok(/act === 'goal'\) \{ if \(t\.getAttribute\('data-off'\) === '1' \|\| P\.goalAvailable\(v, genData\(\)\)\) return; S\.goal = v;/.test(wizSrc), 'a click on a data-off goal card returns before S.goal is set');
     ok(!/<button[^>]*\sdisabled[\s>]/.test(cards), 'no native disabled: a disabled card stays focusable');
     /* a failed location read (null) is not "no location": weather stays on with a device, and says so without one */
     eq(P.goalAvailable('weather', dataOf(OX, { forecastLocation: null })), null, 'weather devices keep the goal on when the location read failed');
@@ -2791,7 +2801,7 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     eq(boxes(wp), [
         ['clock', 0, 0, 6, 3], ['weather', 6, 0, 6, 3], ['weather-forecast', 12, 0, 6, 3],
         ['camera-feed', 0, 3, 6, 4], ['camera-feed', 6, 3, 6, 4], ['camera-feed', 12, 3, 6, 4],
-        ['dz-device', 0, 7, 5, 3], ['dz-device', 5, 7, 5, 3], ['dz-device', 10, 7, 4, 3], ['quick-actions', 14, 7, 4, 3],
+        ['dz-device', 0, 7, 5, 5], ['dz-device', 5, 7, 5, 5], ['dz-device', 10, 7, 4, 5], ['quick-actions', 14, 7, 4, 5],
         ['dz-room', 18, 0, 6, 4], ['dz-room', 18, 4, 6, 4], ['dz-room', 18, 8, 6, 4]
     ], 'wall panel layout');
     ok(count(wp, 'text-note') === 0, 'no headers');
@@ -2808,11 +2818,12 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     eq(boxes(gen(Object.assign({}, OX, { cameras: OX.cameras.slice(0, 2) }), { template: 'wallpanel' })).slice(3, 5), [['camera-feed', 0, 3, 9, 4], ['camera-feed', 9, 3, 9, 4]], 'two cameras fill the row');
     eq(boxes(gen(Object.assign({}, OX, { cameras: OX.cameras.slice(0, 1) }), { template: 'wallpanel', roomPanel: 'off' })).slice(3, 5), [['camera-feed', 0, 3, 12, 4], ['dz-device', 12, 3, 12, 4]], 'without the panel');
     /* a lone camera and nothing to put beside it: the gap stays (the registry caps a camera at 12 columns) and is reported */
-    var c1n = gen(Object.assign({}, OX, { devices: OX.devices.map(function (d) { return Object.assign({}, d, { Favorite: 0 }); }), cameras: OX.cameras.slice(0, 1) }), { template: 'wallpanel', roomPanel: 'off' });
+    var c1n = gen(Object.assign({}, OX, { devices: OX.devices.map(function (d) { return Object.assign({}, d, { Favorite: 0 }); }), cameras: OX.cameras.slice(0, 1), scenes: [] }), { template: 'wallpanel', roomPanel: 'off' });
     ok(c1n.warnings.some(function (w) { return w.gap === 12; }), 'an unfillable camera row is a warning');
     /* the panel overflow is the rooms' minimum height (4 each) against a main area that is shorter: two rooms against hero + camera row (7) is 1 row over */
     var two2 = gen(Object.assign({}, OX, { plans: OX.plans.slice(0, 2), devices: OX.devices.map(function (d) { return Object.assign({}, d, { Favorite: 0 }); }), cameras: OX.cameras.slice(0, 2), scenes: [] }), { template: 'wallpanel', roomPanel: 'all' });
-    eq(two2.warnings.filter(function (w) { return w.panel; }), [{ panel: true, overflow: 1 }], 'overflow 1 is two rooms (8) over a 7 row main area');
+    eq(two2.warnings.filter(function (w) { return w.panel; }), [], 'two rooms (8) over a 7 row main area: the main area grows a row, no overflow');
+    eq(two2.layout.widgets.filter(function (w) { return w.type === 'camera-feed'; }).map(function (w) { return w.h; }), [5, 5], 'the camera row took the extra row');
     eq(two2.layout.widgets.filter(function (w) { return w.type === 'dz-room'; }).map(function (w) { return w.h; }), [4, 4]);
     /* no rooms */
     var wn = gen(OX, { template: 'wallpanel', roomPanel: 'off' });
@@ -2828,7 +2839,96 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     eq(count(s2, 'quick-actions'), 0, 'one scene is not a block');
     /* scenes and no favourites: the block has no row to join and its scenes are reported */
     var nf = gen({ plans: OX.plans, devices: OX.devices.map(function (d) { return Object.assign({}, d, { Favorite: 0 }); }), scenes: OX.scenes, cameras: [], forecastLocation: false, isAdmin: false }, { template: 'wallpanel', roomPanel: 'off' });
-    ok(count(nf, 'quick-actions') === 0 ? nf.skipped.some(function (s) { return /scenes block/.test(s.reason); }) : of(nf, 'quick-actions')[0].w <= 6, 'a block with no row is reported');
+    eq(count(nf, 'quick-actions'), 0, 'no row for a block'); eq(count(nf, 'dz-scene'), 3, 'the scenes are tiles instead'); eq(nf.skipped.filter(function (x) { return /Away|Movie|Night/.test(x.name); }), [], 'no scene is lost');
+    ok(!nf.warnings.some(function (w) { return w.gap; }), 'the scene tiles leave no gap');
+    /* ── review fixes: lone tiles, panel fit, scenes ── */
+    function favN(n) { var seen = 0; return OX.devices.map(function (d) { return d.Favorite ? Object.assign({}, d, { Favorite: ++seen <= n ? 1 : 0 }) : d; }); }
+    function wpv(nf, nc, ns, panel) { return gen(Object.assign({}, OX, { devices: favN(nf), cameras: OX.cameras.slice(0, nc), scenes: OX.scenes.slice(0, ns) }), { template: 'wallpanel', roomPanel: panel }); }
+    function gaps(r) { return r.warnings.filter(function (w) { return w.gap; }); }
+    /* a lone tile (one camera and two favourites, a single favourite, a camera pair and one favourite) finds a partner or joins a row: no gap */
+    [[2, 1, 0], [1, 0, 0], [1, 2, 0], [1, 3, 2], [2, 0, 0], [1, 1, 0], [3, 2, 3], [1, 0, 3], [2, 1, 3]].forEach(function (a) {
+        ['off', 'auto', 'all'].forEach(function (panel) { eq(gaps(wpv(a[0], a[1], a[2], panel)), [], 'wall panel favs ' + a[0] + ' cameras ' + a[1] + ' scenes ' + a[2] + ' panel ' + panel + ' has no gap'); });
+    });
+    eq(boxes(wpv(1, 1, 0, 'off')).slice(3), [['camera-feed', 0, 3, 12, 4], ['dz-device', 12, 3, 12, 4]], 'one camera and one favourite share the row');
+    ok(wpv(1, 0, 0, 'off').layout.widgets.filter(function (w) { return w.type === 'dz-device'; }).every(function (w) { return w.y === 0; }), 'a single favourite joins the hero row');
+    /* the room panel and the main area end on the same row: three rooms need 12 rows, the main area grows to them */
+    ['auto', 'all'].forEach(function (panel) {
+        var r = gen(OX, { template: 'wallpanel', roomPanel: panel }), ws = r.layout.widgets;
+        var rooms = ws.filter(function (w) { return w.type === 'dz-room'; }), rest = ws.filter(function (w) { return w.type !== 'dz-room'; });
+        eq(r.warnings.filter(function (w) { return w.panel; }), [], 'panel ' + panel + ' reports no overflow');
+        eq(rooms.length, 3, 'panel ' + panel + ' all three rooms');
+        eq(rooms.reduce(function (a, w) { return a + w.h; }, 0), rest.reduce(function (a, w) { return Math.max(a, w.y + w.h); }, 0), 'panel ' + panel + ' ends where the main area ends (no empty cells)');
+    });
+    var wpPanel = gen(OX, { template: 'wallpanel' });
+    eq(wpPanel.layout.widgets.reduce(function (a, w) { return Math.max(a, w.y + w.h); }, 0), 12, 'wall panel: 12 rows (was 10 main rows beside a 12 row panel with 2 rows of empty cells)');
+    /* scenes: all in one block while a row holds it, then a block in a camera row plus tiles, the cap only as the last resort */
+    function scs(n) { var l = []; for (var i = 0; i < n; i++) l.push({ idx: String(300 + i), Name: 'Sc' + (i < 10 ? '0' : '') + i, Type: 'Scene' }); return l; }
+    function wpScenes(n) { return gen(Object.assign({}, OX, { scenes: scs(n) }), { template: 'wallpanel' }); }
+    function sceneSkips(r) { return r.skipped.filter(function (x) { return /^Sc\d/.test(x.name); }); }
+    [[5, 5, 0, 0, 12], [6, 6, 0, 0, 12], [12, 7, 5, 0, 13], [30, 7, 6, 17, 15]].forEach(function (c) {
+        var r = wpScenes(c[0]), q = of(r, 'quick-actions');
+        eq(q.length, 1, c[0] + ' scenes: one block');
+        eq(q[0].config.actions.length, c[1], c[0] + ' scenes: ' + c[1] + ' in the block');
+        eq(count(r, 'dz-scene'), c[2], c[0] + ' scenes: ' + c[2] + ' tiles');
+        eq(sceneSkips(r).length, c[3], c[0] + ' scenes: ' + c[3] + ' not placed');
+        if (c[3]) ok(sceneSkips(r).every(function (x) { return x.reason === 'Over the scenes limit (13)'; }), c[0] + ' scenes: the reason is the limit (' + c[1] + ' + ' + c[2] + ')');
+        eq(r.layout.widgets.reduce(function (a, w) { return Math.max(a, w.y + w.h); }, 0), c[4], c[0] + ' scenes: rows');
+        eq(gaps(r), [], c[0] + ' scenes: no gap');
+        eq(r.warnings.filter(function (w) { return w.panel; }), [], c[0] + ' scenes: no panel overflow');
+    });
+    eq(of(wpScenes(6), 'quick-actions')[0].h, 4, '6 scenes need a taller host row than the favourites (the camera row)');
+    /* 12 scenes with no cameras: the block is in a favourites row (5), the rest are tiles; none is lost */
+    var s12 = gen(Object.assign({}, OX, { scenes: scs(12), cameras: [] }), { template: 'wallpanel', roomPanel: 'off' });
+    eq(sceneSkips(s12), [], 'no scene lost without cameras'); eq(of(s12, 'quick-actions')[0].config.actions.length + count(s12, 'dz-scene'), 12, 'block + tiles are the 12 scenes');
+    /* the tiles leave room for the favourites and cameras (a section holds 12 items): scene tiles are the ones cut */
+    ok(count(wpScenes(30), 'camera-feed') === 3 && count(wpScenes(30), 'dz-device') === 3, 'cameras and favourites keep their places');
+
+    /* summary lists: 7 actions where no row is 4 high: a block of 5 plus the other scenes as tiles beats no block (fewer rows) */
+    (function () {
+        var mx = FIXTURES.mixed;
+        function sc7(n) { var l = []; for (var i = 0; i < n; i++) l.push({ idx: String(100 + i), Name: 'Scene ' + i, Type: i % 3 === 2 ? 'Group' : 'Scene' }); return l; }
+        ['dense', 'comfortable'].forEach(function (d) {
+            function run(sl) { return P.generate({ plans: mx.plans, devices: mx.devices, scenes: sc7(7), registry: REG }, { density: d, roomPanel: 'off', summaryLists: sl }); }
+            function rows(r) { return r.layout.widgets.reduce(function (a, w) { return Math.max(a, w.y + w.h); }, 0); }
+            var withL = run(true), without = run(false), q = withL.layout.widgets.filter(function (w) { return w.type === 'quick-actions'; });
+            eq(q.length, 1, d + ' 7 actions: a block');
+            eq(q[0].config.actions.length, 5, d + ' 7 actions: the block holds what its h3 row holds');
+            eq(withL.layout.widgets.filter(function (w) { return w.type === 'dz-scene'; }).length, 2, d + ' 7 actions: the other two are tiles');
+            ok(withL.skipped.every(function (x) { return !/^Scene/.test(x.name); }), d + ' 7 actions: no scene lost');
+            ok(rows(withL) < rows(without), d + ' 7 actions: fewer rows with the split block (' + rows(withL) + ' against ' + rows(without) + ')');
+        });
+    })();
+
+    /* comfortable row counts of the outdoor fixture */
+    function rowsOfGen(t) { return gen(OX, { template: t, density: 'comfortable' }).layout.widgets.reduce(function (a, w) { return Math.max(a, w.y + w.h); }, 0); }
+    eq(rowsOfGen('system'), 10, 'System: 10 rows (comfortable)'); eq(rowsOfGen('weather'), 12, 'Weather: 12 rows (comfortable)');
+
+    /* the location read failed: the options say why the sun and forecast are missing */
+    var wizSrc2 = fs.readFileSync(path.join(__dirname, '..', 'src', 'js', 'dashboard-wizard.js'), 'utf8');
+    ok(/forecastLocation === null[\s\S]{0,300}could not be read/.test(wizSrc2), 'a note when the location could not be read');
+
+    /* registry fuzz (seeded, 200 runs): fill bands, the wall panel and System under random limits stay inside them and never overlap */
+    (function () {
+        var seed = 12345;
+        function rnd(n) { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; }
+        var TYPES = ['dz-device', 'dz-scene', 'clock', 'weather', 'weather-forecast', 'sun-info', 'moon-phase', 'camera-feed', 'quick-actions', 'temperature-graph', 'rain-chart', 'wind-chart', 'baro', 'custom-chart', 'system-status', 'battery-monitor', 'timeout-monitor', 'activity-log', 'domoticz-log', 'kwh-top-consumers', 'dz-room'];
+        for (var run = 0; run < 200; run++) {
+            var extra = {};
+            TYPES.forEach(function (ty) { if (rnd(2)) return; var minW = 1 + rnd(4), minH = 2 + rnd(3); extra[ty] = { minW: minW, maxW: minW + rnd(10), minH: minH, maxH: minH + rnd(6) }; });
+            var reg = registryOf(extra);
+            ['weather', 'system', 'wallpanel'].forEach(function (tpl) {
+                var o = { template: tpl, density: rnd(2) ? 'dense' : 'comfortable', roomPanel: ['off', 'auto', 'all'][rnd(3)] };
+                var ns = [0, 2, 3, 6, 12][rnd(5)], sc = []; for (var i = 0; i < ns; i++) sc.push({ idx: String(300 + i), Name: 'S' + i, Type: 'Scene' });
+                var r = gen(Object.assign({}, OX, { scenes: sc, cameras: OX.cameras.slice(0, rnd(4)) }), o, reg), ws = r.layout.widgets, lab = 'fuzz ' + run + ' ' + JSON.stringify(o);
+                ws.forEach(function (w, k) {
+                    var L = P.limitsFor(w.type, !!(w.config && w.config.compact), reg);
+                    ok(w.w >= L.minW && w.w <= L.maxW && w.h >= L.minH && w.h <= L.maxH && w.x >= 0 && w.x + w.w <= 24, lab + ' ' + w.type + ' ' + w.w + 'x' + w.h + ' within limits');
+                    for (var j = k + 1; j < ws.length; j++) { var b = ws[j]; ok(!(w.x < b.x + b.w && b.x < w.x + w.w && w.y < b.y + b.h && b.y < w.y + w.h), lab + ' overlap'); }
+                });
+            });
+        }
+    })();
+
     /* only a clock is an empty result */
     var only = gen({ plans: [], devices: [], scenes: [], cameras: [], forecastLocation: false, isAdmin: false }, { template: 'wallpanel' });
     ok(P.resultEmpty(only, 'wallpanel'), 'a clock alone is empty');
@@ -2905,10 +3005,10 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
         'weather/outdoorES/comfortable': 275756146,
         'weather/outdoor/dense': 2749871339,
         'weather/outdoorES/dense': 1722872417,
-        'wallpanel/outdoor/comfortable': 1024283380,
-        'wallpanel/outdoorES/comfortable': 615266628,
-        'wallpanel/outdoor/dense': 1024283380,
-        'wallpanel/outdoorES/dense': 615266628,
+        'wallpanel/outdoor/comfortable': 1165676858,
+        'wallpanel/outdoorES/comfortable': 1300999146,
+        'wallpanel/outdoor/dense': 1165676858,
+        'wallpanel/outdoorES/dense': 1300999146,
         'system/outdoor/comfortable': 4055838082,
         'system/outdoorES/comfortable': 3994817563,
         'system/outdoor/dense': 3290756371,
