@@ -800,13 +800,15 @@ i.dz-fa-device[data-dz-state="off"] {
     100% { outline-color: rgba(var(--dz-danger-rgb), 0); }
 }
 
-.dd-dz-device .dz-flash-on {
+.dd-dz-device .dz-flash-on,
+.dd-dz-compact .dz-flash-on {
     outline: 3px solid transparent;
     outline-offset: -3px;
     animation: dz-dd-flash-on 0.65s ease-out forwards !important;
 }
 
-.dd-dz-device .dz-flash-off {
+.dd-dz-device .dz-flash-off,
+.dd-dz-compact .dz-flash-off {
     outline: 3px solid transparent;
     outline-offset: -3px;
     animation: dz-dd-flash-off 0.65s ease-out forwards !important;
