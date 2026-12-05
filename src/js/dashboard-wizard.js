@@ -343,62 +343,224 @@
         };
     }
 
-    /* ── packing ───────────────────────────────────────────────────── */
+    /* ── band layout engine ────────────────────────────────────────── */
 
-    /* Fill rows left to right while the sum of the minimum widths fits, then
-       hand the leftover out round-robin up to each item's maxW. Any gap that
-       cannot be filled stays at the right end of the row. */
-    function packRows(items) {
-        var rows = [], i = 0;
-        while (i < items.length) {
-            var row = [], sum = 0;
-            while (i < items.length && (!row.length || sum + items[i].minW <= COLS)) {
-                items[i].w = items[i].minW;
-                sum += items[i].minW;
-                row.push(items[i]);
-                i++;
+    /* A section is a stack of bands; every row of a band has one height. Widths come from SPLITS. */
+    var BAND_SPEC = {
+        hero:    { h: 3 },
+        kpi:     { h: 2 },
+        tile:    { h: 3 },
+        compact: { h: 2 },
+        chart:   { h: 4 },
+        pair:    { h: 4, hFallback: 3 },
+        text:    { h: 2 },
+        room:    { h: 8, hDense: 6 },
+        feature: { h: 5 },
+        header:  { h: 1 },
+        spacer:  { h: 1 }
+    };
+    var BAND_ORDER = ['feature', 'kpi', 'tile', 'compact', 'text', 'pair', 'chart', 'room'];
+    var SPLITS = { 1: [[24]], 2: [[12, 12], [8, 16], [16, 8]], 3: [[8, 8, 8]], 4: [[6, 6, 6, 6]], 6: [[4, 4, 4, 4, 4, 4]] };
+    var ROW_SIZES = [6, 4, 3, 2, 1];
+    var PAIR_SPLITS = [[8, 16], [16, 8], [12, 12]];
+
+    function bandH(band, o) {
+        var s = BAND_SPEC[band];
+        return (band === 'room' && o && o.density === 'dense') ? s.hDense : s.h;
+    }
+    function bandPerRow(band, o) {
+        var dense = o && o.density === 'dense';
+        if (band === 'hero') return 4;
+        if (band === 'kpi' || band === 'tile') return dense ? 6 : 4;
+        if (band === 'compact') return 6;
+        if (band === 'chart' || band === 'text' || band === 'room') return 2;
+        return 1;
+    }
+
+    /* n items into the fewest rows with sizes from {6,4,3,2,1} not above perRow: most even split, largest
+       first, no row of 1 unless n is 1 (or no other split exists, e.g. 3 items at 2 per row). */
+    function rowCounts(n, perRow) {
+        if (n <= 0) return [];
+        var sizes = ROW_SIZES.filter(function (s) { return s <= perRow; });
+        if (!sizes.length) sizes = [1];
+        function search(allowOne) {
+            var sz = sizes.filter(function (s) { return allowOne || s > 1; });
+            if (!sz.length) return null;
+            var mx = sz[0], mn = sz[sz.length - 1];
+            for (var k = Math.ceil(n / mx); k <= n; k++) {
+                if (k * mn > n) break;
+                var best = null;
+                (function rec(left, rows, acc, cap) {
+                    if (rows === 0) { if (left === 0 && (!best || acc[0] - acc[acc.length - 1] < best[0] - best[best.length - 1])) best = acc.slice(); return; }
+                    if (left < rows * mn || left > rows * mx) return;
+                    for (var i = 0; i < sz.length; i++) {
+                        if (sz[i] > cap) continue;
+                        acc.push(sz[i]);
+                        rec(left - sz[i], rows - 1, acc, sz[i]);
+                        acc.pop();
+                    }
+                })(n, k, [], 99);
+                if (best) return best;
             }
-            var left = COLS - sum, grew = true;
-            while (left > 0 && grew) {
-                grew = false;
-                for (var k = 0; k < row.length && left > 0; k++) {
-                    if (row[k].w < row[k].maxW) { row[k].w++; left--; grew = true; }
-                }
-            }
+            return null;
+        }
+        if (n === 1) return [1];
+        return search(false) || search(true);
+    }
+
+    function itemLimits(it) { return it.limits || { minW: 1, maxW: COLS, minH: 1, maxH: 99 }; }
+    function acceptsH(it, h) { var L = itemLimits(it); return h >= L.minH && h <= L.maxH; }
+
+    /* Widths for one row of items (in order). The first split whose widths all fit the items' limits wins; otherwise
+       each split is clamped and the one with the largest total wins (ties: the earlier). Any gap stays at the row
+       end. null when nothing fits (no split for this count, a clamp overflows 24, or an item rejects h). */
+    function fitRow(items, h, splits) {
+        var n = items.length, list = splits || SPLITS[n], best = null, i, s;
+        if (!list || !n) return null;
+        for (i = 0; i < n; i++) if (!acceptsH(items[i], h)) return null;
+        for (s = 0; s < list.length; s++) {
+            var sp = list[s];
+            if (sp.length !== n) continue;
+            var inRange = sp.every(function (w, k) { var L = itemLimits(items[k]); return w >= L.minW && w <= L.maxW; });
+            if (inRange) return { widths: sp.slice(), gap: COLS - sp.reduce(function (a, b) { return a + b; }, 0) };
+        }
+        for (s = 0; s < list.length; s++) {
+            if (list[s].length !== n) continue;
+            var ws = list[s].map(function (w, k) { var L = itemLimits(items[k]); return clamp(w, L.minW, L.maxW); });
+            var sum = ws.reduce(function (a, b) { return a + b; }, 0);
+            if (sum > COLS) continue;
+            if (!best || sum > best.sum) best = { widths: ws, sum: sum };
+        }
+        return best ? { widths: best.widths, gap: COLS - best.sum } : null;
+    }
+
+    /* Band of an item (not for hero, header or pairs). */
+    function bandOf(it, template, o) {
+        var w = it.widget;
+        if (w === 'energy-dashboard') return 'feature';
+        if (w === 'stat-counter' || w === 'kwh-summary' || w === 'gas-summary') return 'kpi';
+        if (/^(energy-chart|temperature-graph|rain-chart|wind-chart|custom-chart)$/.test(w)) return 'chart';
+        if (w === 'dz-room') return 'room';
+        if (w === 'text-sensor') return 'text';
+        if (w === 'dz-device' && it.wide) return 'text';
+        if (w === 'dz-device' && it.compact && !(o && o.compact === false)) return 'compact';
+        return 'tile';
+    }
+
+    /* tile order inside a band: summaries first, then controls; per template */
+    var TILE_RANK = {
+        overview: { temp: 1, baro: 2, weather: 3, setpoint: 4, combo: 4, p1: 5, gas: 5, kwh: 5, meter: 6, other: 7,
+                    dimmer: 10, color: 11, selector: 12, blinds: 13, scene: 14, light: 15, trigger: 16 },
+        lights:   { scene: 1, dimmer: 2, color: 3, selector: 4, blinds: 5, light: 6, trigger: 7 },
+        climate:  { combo: 1, setpoint: 1, temp: 2, baro: 3, weather: 4 }
+    };
+    function tileRank(it, template) {
+        var t = TILE_RANK[template] || TILE_RANK.overview;
+        return t[it.role] != null ? t[it.role] : 30;
+    }
+
+    /* Items of one section into bands in section order. keepOrder: leave the items in the order given (energy). */
+    function assignBands(items, template, o, keepOrder) {
+        var by = {}, list = items.slice();
+        if (!keepOrder) list.sort(cmpItems);
+        list.forEach(function (it) {
+            if (o && o.compact === false) it.compact = false;
+            (by[bandOf(it, template, o)] = by[bandOf(it, template, o)] || []).push(it);
+        });
+        /* a lone compact tile would sit in a half empty row: it becomes a normal tile */
+        if (by.compact && by.compact.length === 1 && !keepOrder) {
+            by.compact[0].compact = false;
+            by.tile = (by.tile || []).concat(by.compact);
+            delete by.compact;
+        }
+        if (by.tile && !keepOrder) {
+            by.tile = by.tile.map(function (it, i) { return { it: it, i: i }; }).sort(function (a, b) {
+                return (tileRank(a.it, template) - tileRank(b.it, template)) || (a.i - b.i);
+            }).map(function (e) { return e.it; });
+        }
+        var out = [];
+        BAND_ORDER.forEach(function (b) { if (by[b] && by[b].length) out.push({ band: b, items: by[b] }); });
+        return out;
+    }
+
+    /* bands restricted to the items in `keep`; a pair that lost its chart goes on as a lone summary */
+    function restrictBands(bands, keep, template, o) {
+        var by = {}, pairs = [];
+        function put(b, it) { (by[b] = by[b] || []).push(it); }
+        bands.forEach(function (b) {
+            var kept = b.items.filter(function (it) { return keep.indexOf(it) >= 0; });
+            if (b.band === 'pair') {
+                if (kept.length === 2) pairs.push({ band: 'pair', items: kept });
+                else if (kept.length === 1) put(kept[0] === b.items[0] ? bandOf(kept[0], template, o) : 'chart', kept[0]);
+            } else kept.forEach(function (it) { put(b.band, it); });
+        });
+        var out = [];
+        BAND_ORDER.forEach(function (b) {
+            if (b === 'pair') pairs.forEach(function (p) { out.push(p); });
+            else if (by[b]) out.push({ band: b, items: by[b] });
+        });
+        return out;
+    }
+
+    function pairH(items) {
+        var s = BAND_SPEC.pair;
+        if (items.every(function (it) { return acceptsH(it, s.h); })) return s.h;
+        return s.hFallback;
+    }
+
+    /* bands: [{ band, items }] in the order to stack. Returns { rows: [{ band, h, cells: [{ item, x, w }] }], warnings }.
+       Every row has one height, widths sum to 24 or the gap is at the row end (and in warnings). */
+    function packBands(bands, registry, o) {
+        var rows = [], warnings = [];
+        function limit(it) { it.limits = limitsFor(it.widget, !!it.compact, registry) || itemLimits({}); }
+        function push(band, h, items, fit) {
+            var x = 0, cells = items.map(function (it, i) { var c = { item: it, x: x, w: fit.widths[i] }; x += fit.widths[i]; return c; });
+            var row = { band: band, h: h, cells: cells };
+            if (fit.gap > 0) warnings.push({ row: rows.length, band: band, gap: fit.gap, items: items.map(function (it) { return it.idx; }) });
             rows.push(row);
         }
-        return rows;
-    }
-
-    function rowHeight(row, desired) {
-        var minOfMax = 1e9, maxOfMin = 1;
-        row.forEach(function (it) {
-            minOfMax = Math.min(minOfMax, it.limits.maxH);
-            maxOfMin = Math.max(maxOfMin, it.limits.minH);
-        });
-        return Math.max(maxOfMin, Math.min(desired, minOfMax));
-    }
-
-    function specify(it, o, registry) {
-        var L = limitsFor(it.widget, it.compact, registry);
-        var comfy = o.density !== 'dense';
-        var pref, h;
-        it.limits = L;
-        it.rowClass = 'std';
-        if (it.compact) {
-            it.rowClass = 'compact'; pref = L.minW; h = 2;
-        } else if (it.wide) {
-            it.rowClass = 'wide'; pref = comfy ? 12 : 8; h = 2;
-        } else if (it.widget === 'energy-dashboard') {
-            it.rowClass = 'full'; pref = COLS; h = 6;
-        } else if (it.widget === 'dz-room') {
-            it.rowClass = 'room'; pref = 12; h = comfy ? 8 : 6;
-        } else {
-            pref = comfy ? 6 : 4; h = comfy ? 3 : 2;
+        function single(band, it, h) {
+            var L = itemLimits(it), hh = clamp(h, L.minH, L.maxH);
+            var fit = fitRow([it], hh) || { widths: [clamp(COLS, L.minW, L.maxW)], gap: 0 };
+            fit.gap = COLS - fit.widths[0];
+            push(band, hh, [it], fit);
+            if (hh !== h) warnings.push({ row: rows.length - 1, band: band, degraded: true, items: [it.idx] });
         }
-        it.minW = clamp(pref, L.minW, L.maxW);
-        it.maxW = it.compact ? it.minW : L.maxW;
-        it.hDesired = h;
+        function chunked(band, items, h) {
+            var n = items.length, per = bandPerRow(band, o);
+            if (!n) return;
+            var tries = ROW_SIZES.filter(function (s) { return s <= per; });
+            for (var t = 0; t < tries.length; t++) {
+                var counts = n === 1 ? [1] : rowCounts(n, tries[t]), at = 0, fits = [];
+                var good = counts.every(function (c) {
+                    var f = fitRow(items.slice(at, at + c), h); at += c; fits.push(f); return !!f;
+                });
+                if (!good) continue;
+                at = 0;
+                counts.forEach(function (c, i) { push(band, h, items.slice(at, at + c), fits[i]); at += c; });
+                return;
+            }
+            items.forEach(function (it) { single(band, it, h); });
+        }
+        function plain(band, items) {
+            var h = bandH(band, o), ok = [];
+            items.forEach(function (it) { limit(it); });
+            items.forEach(function (it) { if (!acceptsH(it, h)) single(band, it, h); else ok.push(it); });
+            chunked(band, ok, h);
+        }
+        bands.forEach(function (b) {
+            if (!b.items.length) return;
+            if (b.band === 'pair' && b.items.length === 2) {
+                b.items.forEach(limit);
+                var h = pairH(b.items), fit = fitRow(b.items, h, PAIR_SPLITS);
+                if (fit) { push('pair', h, b.items, fit); return; }
+                plain(bandOf(b.items[0], '', o), [b.items[0]]);
+                plain('chart', [b.items[1]]);
+                return;
+            }
+            plain(b.band, b.items);
+        });
+        return { rows: rows, warnings: warnings };
     }
 
     /* ── energy roles ──────────────────────────────────────────────── */
@@ -543,8 +705,8 @@
         return resolveEnergyRoles(devs, data.energySettings, o.energyExclude);
     }
 
-    /* Energy template: sections of rows, built from the resolved roles. Returns
-       [{ key, title, items, groups }]; groups are packed one block at a time. */
+    /* Energy template: sections of bands, built from the resolved roles. Returns
+       [{ key, title, items, bands }]; bands are { band, items } in section order (pairs: summary, chart). */
     function buildEnergy(pool, o, registry, esettings, skipped) {
         var devItems = pool.filter(function (it) { return it.kind === 'device'; });
         var itemOf = {};
@@ -559,51 +721,34 @@
         function fromSettings(key) { var r = live(key); return r && r.source === 'settings' ? r : null; }
         function has(t) { return hasType(t, registry); }
 
-        function mk(widget, role, r, config, h, extra) {
+        function mk(widget, role, r, config, extra) {
             var base = r ? itemOf[r.idx] : null;
             var it = { kind: base ? 'device' : 'synthetic', idx: base ? base.idx : '', name: base ? base.name : (extra && extra.name) || widget,
                        dev: base ? base.dev : null, plans: [], fav: base ? base.fav : false, widget: widget, role: role,
-                       compact: false, wide: false, h: h, config: config, rank: rank++, section: 'energy', hDesired: h };
+                       compact: false, wide: false, config: config, rank: rank++, section: 'energy' };
             it.limits = limitsFor(widget, false, registry);
             return it;
         }
-        function size(it, pref) {
-            var L = it.limits;
-            it.minW = clamp(pref, L.minW, L.maxW);
-            it.maxW = L.maxW;
-        }
-        /* n items over rows of at most perRow, as even as possible; each starts at its share of 24 and packRows widens */
-        function rowsOf(items, perRow) {
-            var n = items.length, groups = [];
-            if (!n) return groups;
-            var k = Math.ceil(n / perRow), at = 0;
-            for (var g = 0; g < k; g++) {
-                var cnt = Math.floor(n / k) + (g < n % k ? 1 : 0), grp = items.slice(at, at + cnt);
-                at += cnt;
-                grp.forEach(function (it) { size(it, Math.floor(COLS / grp.length)); });
-                groups.push(grp);
-            }
-            return groups;
-        }
         /* first widget type the registry knows */
-        function pick(role, r, types, mkConfig, h) {
-            for (var i = 0; i < types.length; i++) if (has(types[i])) return mk(types[i], role, r, mkConfig(types[i]), h);
+        function pick(role, r, types, mkConfig) {
+            for (var i = 0; i < types.length; i++) if (has(types[i])) return mk(types[i], role, r, mkConfig(types[i]));
             return null;
         }
-        function tile(role, r, h) {
-            return mk('dz-device', role, r, { deviceIdx: r.idx }, h || 3);
+        function tile(role, r) {
+            return mk('dz-device', role, r, { deviceIdx: r.idx });
         }
         function statOr(role, r, label, graph) {
             return pick(role, r, ['stat-counter', 'dz-device'], function (t) {
                 return t === 'stat-counter' ? { deviceIdx: r.idx, label: label, showGraph: !!graph } : { deviceIdx: r.idx };
-            }, 3);
+            });
         }
-        function section(key, title, groups) {
-            groups = groups.filter(function (g) { return g.length; });
+        /* items into bands by their widget, in the order given */
+        function grouped(items) { return assignBands(items.filter(Boolean), 'energy', o, true); }
+        function section(key, title, bands) {
             var items = [];
-            groups.forEach(function (g) { g.forEach(function (it) { items.push(it); }); });
+            bands.forEach(function (b) { b.items.forEach(function (it) { items.push(it); }); });
             items.forEach(function (it) { it.section = key; });
-            if (items.length) secs.push({ key: key, title: title, items: items, groups: groups });
+            if (items.length) secs.push({ key: key, title: title, items: items, bands: bands });
         }
 
         /* Top: the Energy Dashboard widget (it reads ESettings itself), then self-sufficiency, battery, SoC gauge */
@@ -611,116 +756,171 @@
         var cfg = res.list.filter(function (r) { return r.source === 'settings' && !r.excluded; });
         if (cfg.length && has('energy-dashboard')) {
             var any = function (keys) { return keys.some(function (k) { return fromSettings(k); }); };
-            var dash = mk('energy-dashboard', 'dash', null, {
+            top.push(mk('energy-dashboard', 'dash', null, {
                 showWeather: !!fromSettings('outside'), showSolar: !!fromSettings('solar'), showGas: !!fromSettings('gas'),
                 showHouse: !!fromSettings('p1'), showWater: !!fromSettings('water'), showBattery: any(BATTERY_KEYS),
                 showBalance: !!(fromSettings('p1') || fromSettings('solar')), refreshInterval: 60
-            }, 5, { name: 'Energy dashboard' });
-            size(dash, COLS);
-            top.push([dash]);
+            }, { name: 'Energy dashboard' }));
         }
-        var row = [];
         if (fromSettings('p1') && fromSettings('solar') && has('self-sufficiency')) {
-            row.push(mk('self-sufficiency', 'balance', null, { showGauge: true }, 3, { name: 'Self-sufficiency' }));
+            top.push(mk('self-sufficiency', 'balance', null, { showGauge: true }, { name: 'Self-sufficiency' }));
         }
         if (BATTERY_KEYS.some(function (k) { return fromSettings(k); }) && has('battery-status')) {
-            row.push(mk('battery-status', 'battery', null, { useEnergyDashboard: true }, 3, { name: 'Battery' }));
+            top.push(mk('battery-status', 'battery', null, { useEnergyDashboard: true }, { name: 'Battery' }));
         }
         var soc = live('batSoc');
         if (soc) {
-            var g = pick('battery', soc, ['gauge', 'stat-counter', 'dz-device'], function (t) {
+            top.push(pick('battery', soc, ['gauge', 'stat-counter', 'dz-device'], function (t) {
                 if (t === 'gauge') return { deviceIdx: soc.idx, title: 'Battery charge', min: 0, max: 100, unit: '%',
                     ranges: [{ from: 0, to: 20, color: '#df2d3a' }, { from: 20, to: 50, color: '#ffb300' }, { from: 50, to: 100, color: '#66bb6a' }] };
                 return t === 'stat-counter' ? { deviceIdx: soc.idx, label: 'Battery charge', showGraph: false } : { deviceIdx: soc.idx };
-            }, 3);
-            if (g) row.push(g);
+            }));
         }
-        rowsOf(row, 4).forEach(function (grp) { top.push(grp); });
-        section('energy-top', 'Energy overview', top);
+        section('energy-top', 'Energy overview', grouped(top));
 
-        /* Now */
-        var now = [], p1 = live('p1'), solar = live('solar'), gas = live('gas'), water = live('water');
+        /* Now: one pair per meter (summary 8 + chart 16); a meter without a chart puts its summary in the kpi / tile band */
+        var now = [], pairs = [], p1 = live('p1'), solar = live('solar'), gas = live('gas'), water = live('water');
+        function meter(r, summary, chartType, title) {
+            var ch = null;
+            if (r && has('energy-chart') && DD_FILTER.counter(r.dev)) {   /* the chart's picker only lists counters */
+                ch = mk('energy-chart', 'chart', r, { deviceIdx: r.idx, chartType: chartType, title: title });
+            }
+            if (summary && ch) pairs.push({ band: 'pair', items: [summary, ch] });
+            else if (summary) now.push(summary);
+            else if (ch) now.push(ch);
+        }
         if (p1) {
             var it1 = null;
-            if (isP1Energy(p1.dev) && DD_FILTER.p1(p1.dev) && has('p1-electricity')) it1 = mk('p1-electricity', 'p1', p1, { deviceIdx: p1.idx, showPrice: true }, 3);
-            else if (isKwhMeter(p1.dev) && DD_FILTER.kwh(p1.dev) && has('kwh-summary')) it1 = mk('kwh-summary', 'p1', p1, { deviceIdx: p1.idx, colorToken: energyKwhToken(p1.name) }, 3);
+            if (isP1Energy(p1.dev) && DD_FILTER.p1(p1.dev) && has('p1-electricity')) it1 = mk('p1-electricity', 'p1', p1, { deviceIdx: p1.idx, showPrice: true });
+            else if (isKwhMeter(p1.dev) && DD_FILTER.kwh(p1.dev) && has('kwh-summary')) it1 = mk('kwh-summary', 'p1', p1, { deviceIdx: p1.idx, colorToken: energyKwhToken(p1.name) });
             else it1 = statOr('p1', p1, 'Grid', false);
-            if (it1) now.push(it1);
+            meter(p1, it1, 'day', 'Grid, today');
         }
         if (solar) {
-            var it2 = DD_FILTER.kwh(solar.dev) && has('kwh-summary') ? mk('kwh-summary', 'solar', solar, { deviceIdx: solar.idx, colorToken: 'solar' }, 3) : statOr('solar', solar, 'Solar', false);
-            if (it2) now.push(it2);
+            meter(solar, DD_FILTER.kwh(solar.dev) && has('kwh-summary') ? mk('kwh-summary', 'solar', solar, { deviceIdx: solar.idx, colorToken: 'solar' }) : statOr('solar', solar, 'Solar', false),
+                  'day', 'Solar, today');
         }
         if (gas) {
-            var it3 = DD_FILTER.gas(gas.dev) && has('gas-summary') ? mk('gas-summary', 'gas', gas, { deviceIdx: gas.idx }, 3) : statOr('gas', gas, 'Gas', false);
-            if (it3) now.push(it3);
+            meter(gas, DD_FILTER.gas(gas.dev) && has('gas-summary') ? mk('gas-summary', 'gas', gas, { deviceIdx: gas.idx }) : statOr('gas', gas, 'Gas', false),
+                  'week', 'Gas, last 7 days');
         }
-        if (water) {
-            var it4 = statOr('water', water, 'Water', false);
-            if (it4) now.push(it4);
-        }
-        devItems.filter(function (it) { return it.dev.SubType === 'Waterflow' && !placed[it.idx]; }).forEach(function (it) {
-            if (has('dz-device')) { now.push(mk('dz-device', 'waterflow', { idx: it.idx }, { deviceIdx: it.idx }, 3)); placed[it.idx] = 1; }
-        });
-        now.forEach(function (it) { if (it.idx) placed[it.idx] = 1; });
-        section('energy-now', 'Now', rowsOf(now, 4));
+        if (water) meter(water, statOr('water', water, 'Water', false), 'week', 'Water, last 7 days');
+        [p1, solar, gas, water].forEach(function (r) { if (r) placed[r.idx] = 1; });
+        section('energy-now', 'Now', grouped(now).concat(pairs));
 
-        /* Consumers */
+        /* Consumers: kpi (battery, EV, heat pump), tile (COP, weather), text */
         var cons = [], batW = live('batWatt');
-        if (batW) { var c0 = statOr('battery', batW, 'Battery power', true); if (c0) cons.push(c0); }
+        if (batW) cons.push(statOr('battery', batW, 'Battery power', true));
         res.extras.forEach(function (r) {
             if (r.excluded) return;
-            var c = statOr(r.key === 'ev' || r.label === 'EV charging' ? 'ev' : (r.label === 'Heat pump' ? 'heatpump' : 'extra'), r,
-                           r.label === 'Other' ? r.name : r.label, true);
-            if (c) cons.push(c);
+            cons.push(statOr(r.key === 'ev' || r.label === 'EV charging' ? 'ev' : (r.label === 'Heat pump' ? 'heatpump' : 'extra'), r,
+                             r.label === 'Other' ? r.name : r.label, true));
         });
         var cop = live('cop');
         if (cop) {
-            var c1 = pick('cop', cop, ['gauge', 'stat-counter', 'dz-device'], function (t) {
+            cons.push(pick('cop', cop, ['gauge', 'stat-counter', 'dz-device'], function (t) {
                 if (t === 'gauge') return { deviceIdx: cop.idx, title: 'Heat pump COP', min: 0, max: 8, unit: '' };
                 return t === 'stat-counter' ? { deviceIdx: cop.idx, label: 'Heat pump COP', showGraph: true } : { deviceIdx: cop.idx };
-            }, 3);
-            if (c1) cons.push(c1);
+            }));
         }
         if (fromSettings('gas') && fromSettings('outside') && has('energy-weather')) {
-            cons.push(mk('energy-weather', 'weather', null, { mode: 'heat' }, 3, { name: 'Energy weather' }));
+            cons.push(mk('energy-weather', 'weather', null, { mode: 'heat' }, { name: 'Energy weather' }));
         }
-        var consGroups = rowsOf(cons, 4);
         var txt = live('text');
         if (txt) {
             var ct = pick('text', txt, DD_FILTER.text(txt.dev) ? ['text-sensor', 'dz-device'] : ['dz-device'], function (t) {
                 return t === 'text-sensor' ? { deviceIdx: txt.idx, showTitle: true } : { deviceIdx: txt.idx };
-            }, 2);
-            if (ct) { size(ct, COLS); consGroups.push([ct]); }
+            });
+            if (ct) { ct.wide = true; cons.push(ct); }
         }
         [batW, cop, txt].forEach(function (r) { if (r) placed[r.idx] = 1; });
-        section('energy-consumers', 'Consumers', consGroups);
+        cons = cons.filter(Boolean);
+        section('energy-consumers', 'Consumers', grouped(cons));
 
-        /* Trends: one chart per main meter, two to a row */
-        var charts = [];
-        if (has('energy-chart')) {
-            [['p1', p1, 'day', 'Grid, today'], ['solar', solar, 'day', 'Solar, today'],
-             ['gas', gas, 'week', 'Gas, last 7 days'], ['water', water, 'week', 'Water, last 7 days']].forEach(function (c) {
-                if (!c[1] || !DD_FILTER.counter(c[1].dev)) return;   /* the chart's picker only lists counters */
-                var ch = mk('energy-chart', 'chart', c[1], { deviceIdx: c[1].idx, chartType: c[2], title: c[3] }, 4);
-                charts.push(ch);
-            });
-        }
-        section('energy-trends', 'Trends', rowsOf(charts, 2).map(function (grp) {
-            grp.forEach(function (it) { size(it, 12); });
-            return grp;
-        }));
-
-        /* Remaining energy-like devices nobody took */
-        var rest = devItems.filter(function (it) {
+        /* More: the waterflow sensors and the energy-like devices nobody took */
+        var more = [];
+        devItems.filter(function (it) { return it.dev.SubType === 'Waterflow' && !placed[it.idx]; }).forEach(function (it) {
+            if (has('dz-device')) { more.push(mk('dz-device', 'waterflow', { idx: it.idx }, { deviceIdx: it.idx })); placed[it.idx] = 1; }
+        });
+        devItems.filter(function (it) {
             return !placed[it.idx] && /^(p1|gas|kwh|meter)$/.test(it.role);
-        }).sort(cmpItems).map(function (it) { return tile('meter', { idx: it.idx }, 3); });
-        section('energy-more', 'Other energy devices', rowsOf(rest, 4));
+        }).sort(cmpItems).forEach(function (it) { more.push(tile('meter', { idx: it.idx })); });
+        section('energy-more', 'Other energy devices', grouped(more));
 
         return secs;
     }
 
     /* ── generator ─────────────────────────────────────────────────── */
+
+    /* Hero items and sections into widgets. sections: [{ key, title, items, bands? }] (bands: energy sections come
+       with their own, in section order). The cap counts spacers and headers too; a pair costs 2 and is never split
+       (with one slot left the summary goes on alone). Returns { widgets, placed, labels, sections, dropped, warnings }. */
+    function layoutSections(hero, sections, o, registry) {
+        var template = o.template, headerOk = !!(o.headers && hasType('text-note', registry));
+        var budget = o.cap, widgets = [], placed = [], labels = {}, usedIds = {}, y = 0, ordinal = 0;
+        var dropped = [], warnings = [], outSecs = [], emitted = 0;
+        function emit(it, x, w, h, secKey) {
+            var id = makeId([template, secKey, it.widget, it.idx, ordinal++], usedIds);
+            var cfg = it.config;
+            if (it.compact && it.widget === 'dz-device') { cfg = {}; Object.keys(it.config).forEach(function (k) { cfg[k] = it.config[k]; }); cfg.compact = true; }
+            widgets.push({ id: id, type: it.widget, x: x, y: y, w: w, h: h, config: cfg });
+            placed.push({ id: id, type: it.widget, idx: it.idx, name: it.name, role: it.role,
+                          kind: it.kind, section: secKey, compact: !!it.compact });
+        }
+        function note(secKey, kind, text) {
+            var L = limitsFor('text-note', false, registry);
+            var h = clamp(1, L.minH, L.maxH), id = makeId([template, secKey, 'text-note', kind, ordinal++], usedIds);
+            widgets.push({ id: id, type: 'text-note', x: 0, y: y, w: Math.min(COLS, L.maxW), h: h,
+                           config: kind === 'header'
+                               ? { content: '<span style="font-variant:small-caps;letter-spacing:.06em;font-weight:600">' + esc(text) + '</span>',
+                                   fontSize: 14, textAlign: 'left', verticalAlign: 'bottom', showDivider: true }
+                               : { content: '', showDivider: false } });
+            labels[id] = kind === 'header' ? text : '';
+            y += h;
+        }
+        function emitBands(bands, secKey) {
+            var res = packBands(bands, registry, o), base = y, hs = [];
+            res.rows.forEach(function (row) {
+                hs.push(y);
+                row.cells.forEach(function (c) { emit(c.item, c.x, c.w, row.h, secKey); });
+                y += row.h;
+            });
+            res.warnings.forEach(function (w) { warnings.push({ y: hs[w.row], band: w.band, gap: w.gap || 0, section: secKey, degraded: !!w.degraded }); });
+            return y - base;
+        }
+        var heroKeep = hero.slice(0, budget);
+        hero.slice(budget).forEach(function (it) { dropped.push({ item: it, section: 'hero' }); });
+        budget -= heroKeep.length;
+        if (heroKeep.length) emitBands([{ band: 'hero', items: heroKeep }], 'hero');
+
+        sections.forEach(function (s) {
+            var bands = s.bands ? s.bands : assignBands(s.items, template, o, false);
+            var fixed = (headerOk ? 1 : 0) + (headerOk && emitted > 0 ? 1 : 0);
+            if (budget < fixed + 1) {
+                s.items.forEach(function (it) { dropped.push({ item: it, section: s.key }); });
+                return;
+            }
+            budget -= fixed;
+            var keep = [];
+            bands.forEach(function (b) {
+                if (b.band === 'pair' && b.items.length === 2) {
+                    if (budget >= 2) { keep.push(b.items[0], b.items[1]); budget -= 2; }
+                    else if (budget === 1) { keep.push(b.items[0]); budget = 0; dropped.push({ item: b.items[1], section: s.key }); }
+                    else b.items.forEach(function (it) { dropped.push({ item: it, section: s.key }); });
+                } else {
+                    b.items.forEach(function (it) {
+                        if (budget >= 1) { keep.push(it); budget--; } else dropped.push({ item: it, section: s.key });
+                    });
+                }
+            });
+            if (headerOk && emitted > 0) note(s.key, 'spacer', '');
+            if (headerOk) note(s.key, 'header', s.title);
+            emitBands(restrictBands(bands, keep, template, o), s.key);
+            emitted++;
+            outSecs.push({ key: s.key, title: s.title, count: keep.length });
+        });
+        return { widgets: widgets, placed: placed, labels: labels, sections: outSecs, dropped: dropped, warnings: warnings };
+    }
 
     function generate(data, opts) {
         data = data || {};
@@ -817,7 +1017,7 @@
         if (energy) {
             energySecs.forEach(function (s) {
                 var keep = s.items.filter(function (it) { return pool.indexOf(it) >= 0; });
-                if (keep.length) sections.push({ key: s.key, title: s.title, items: keep, groups: s.groups, energy: true });
+                if (keep.length) sections.push({ key: s.key, title: s.title, items: keep, bands: s.bands, energy: true });
             });
         } else {
             prep.plans.forEach(function (p) {
@@ -847,104 +1047,35 @@
             }
         });
 
+        sections.forEach(function (s) { if (s.energy) s.bands = restrictBands(s.bands, s.items, 'energy', o); });
+
         /* headers (text-note) */
         var headerOk = o.headers && hasType('text-note', registry);
         if (o.headers && !headerOk) {
             skipped.push({ idx: '', name: 'Section headers', reason: 'Widget type "text-note" is not available' });
         }
 
-        /* widget cap */
-        var budget = o.cap;
-        hero.slice(budget).forEach(function (it) {
-            skipped.push({ idx: it.idx, name: it.name, reason: 'Over the widget limit (' + o.cap + ')' });
-        });
-        hero = hero.slice(0, budget); budget -= hero.length;
-        sections.forEach(function (s) {
-            var keep = [];
-            s.items.forEach(function (it) {
-                var need = (!keep.length && headerOk) ? 2 : 1;
-                if (budget >= need) { keep.push(it); budget -= need; }
-                else if (it.widget === 'dz-room') {
-                    /* the room widget did not fit: what it would have shown is not placed after all */
-                    inRoom = inRoom.filter(function (e) {
-                        if (e.section !== it.section) return true;
-                        skipped.push({ idx: e.idx, name: e.name, reason: 'Over the widget limit (' + o.cap + ')' });
-                        return false;
-                    });
-                }
-                else skipped.push({ idx: it.idx, name: it.name, reason: 'Over the widget limit (' + o.cap + ')' });
-            });
-            s.items = keep;
-        });
-        sections = sections.filter(function (s) { return s.items.length; });
-
-        /* pack and emit */
-        var widgets = [], placed = [], labels = {}, usedIds = {}, y = 0, ordinal = 0;
-        function emit(it, x, w, h, secKey) {
-            var id = makeId([o.template, secKey, it.widget, it.idx, ordinal++], usedIds);
-            var cfg = it.config;
-            if (it.compact && it.widget === 'dz-device') { cfg = {}; Object.keys(it.config).forEach(function (k) { cfg[k] = it.config[k]; }); cfg.compact = true; }
-            widgets.push({ id: id, type: it.widget, x: x, y: y, w: w, h: h, config: cfg });
-            placed.push({ id: id, type: it.widget, idx: it.idx, name: it.name, role: it.role,
-                          kind: it.kind, section: secKey, compact: !!it.compact });
-        }
-        function emitRows(rows, secKey, forcedH) {
-            rows.forEach(function (row) {
-                var h = rowHeight(row, forcedH || row[0].hDesired);
-                var x = 0;
-                row.forEach(function (it) { emit(it, x, it.w, h, secKey); x += it.w; });
-                y += h;
-            });
-        }
-        function runs(items) {
-            var out = [], cur = null;
-            items.forEach(function (it) {
-                if (!cur || cur.cls !== it.rowClass || it.rowClass === 'full') { cur = { cls: it.rowClass, items: [] }; out.push(cur); }
-                cur.items.push(it);
-            });
-            return out;
-        }
-        if (hero.length) {
-            hero.forEach(function (it) {
-                specify(it, o, registry);
-                it.minW = clamp(it.hero === 'clock' ? 4 : 6, it.limits.minW, it.limits.maxW);
-                it.maxW = it.hero === 'clock' ? it.minW : it.limits.maxW;
-                it.hDesired = 3;
-                it.rowClass = 'hero';
-            });
-            emitRows(packRows(hero), 'hero');
-        }
-        sections.forEach(function (s) {
-            if (headerOk) {
-                var HL = limitsFor('text-note', false, registry);
-                var hh = clamp(1, HL.minH, HL.maxH), hw = Math.min(COLS, HL.maxW);
-                var hid = makeId([o.template, s.key, 'text-note', 'header', ordinal++], usedIds);
-                widgets.push({ id: hid, type: 'text-note', x: 0, y: y, w: hw, h: hh,
-                               config: { content: esc(s.title), fontSize: 16, textAlign: 'left' } });
-                labels[hid] = s.title;
-                y += hh;
-            }
-            if (s.energy) {
-                /* sizes were set by buildEnergy; one packed block per group, whatever survived the caps */
-                s.groups.forEach(function (g) {
-                    var rest = g.filter(function (it) { return s.items.indexOf(it) >= 0; });
-                    if (rest.length) emitRows(packRows(rest), s.key);
+        /* bands, widget cap, rows */
+        var lay = layoutSections(hero, sections, o, registry);
+        lay.dropped.forEach(function (d) {
+            var it = d.item;
+            if (it.widget === 'dz-room') {
+                /* the room widget did not fit: what it would have shown is not placed after all */
+                inRoom = inRoom.filter(function (e) {
+                    if (e.section !== it.section) return true;
+                    skipped.push({ idx: e.idx, name: e.name, reason: 'Over the widget limit (' + o.cap + ')' });
+                    return false;
                 });
-                return;
-            }
-            s.items.forEach(function (it) { specify(it, o, registry); });
-            runs(s.items).forEach(function (r) {
-                if (r.cls === 'full') r.items.forEach(function (it) { emitRows(packRows([it]), s.key); });
-                else emitRows(packRows(r.items), s.key);
-            });
+            } else skipped.push({ idx: it.idx, name: it.name, reason: 'Over the widget limit (' + o.cap + ')' });
         });
+        var widgets = lay.widgets, placed = lay.placed, labels = lay.labels;
 
         function byName(a, b) { return String(a.name).localeCompare(String(b.name)) || cmpIdx(a.idx, b.idx); }
         skipped.sort(byName); inRoom.sort(byName);
         return {
             layout: { version: 2, columns: COLS, rowHeight: ROW_HEIGHT, margin: 8, animate: true, widgets: widgets },
             placed: placed, skipped: skipped, inRoomWidget: inRoom, labels: labels,
-            sections: sections.map(function (s) { return { key: s.key, title: s.title, count: s.items.length }; })
+            sections: lay.sections, warnings: lay.warnings
         };
     }
 
@@ -970,6 +1101,7 @@
             var pos = 'grid-column:' + ((w.x | 0) + 1) + ' / span ' + (w.w | 0) + ';grid-row:' + ((w.y | 0) + 1) + ' / span ' + (w.h | 0);
             var p = meta[w.id];
             if (!p) {
+                if (!res.labels[w.id]) return '';
                 return '<div class="dzw-mini dzw-mini--head" style="' + pos + '"><span class="dzw-mini-name">' +
                        E(res.labels[w.id] || '') + '</span></div>';
             }
@@ -1090,7 +1222,8 @@
     function mayClose(st) { return !(st && st.busy); }
 
     var P = {
-        COLS: COLS, MIN_CAP: MIN_CAP, MAX_CAP: MAX_CAP, ROW_HEIGHT: ROW_HEIGHT, ROOM_CAP: ROOM_CAP, GOALS: GOALS, FALLBACK_LIMITS: FALLBACK_LIMITS,
+        BAND_SPEC: BAND_SPEC, SPLITS: SPLITS, rowCounts: rowCounts, fitRow: fitRow, packBands: packBands, bandOf: bandOf,
+        assignBands: assignBands, layoutSections: layoutSections, COLS: COLS, MIN_CAP: MIN_CAP, MAX_CAP: MAX_CAP, ROW_HEIGHT: ROW_HEIGHT, ROOM_CAP: ROOM_CAP, GOALS: GOALS, FALLBACK_LIMITS: FALLBACK_LIMITS,
         MESSAGES: MESSAGES, resolveEnergyRoles: resolveEnergyRoles, energyRoles: energyRoles, isUnsetId: isUnsetId,
         classify: classify, generate: generate, summarize: summarize, limitsFor: limitsFor, scaleW: scaleW,
         uniqueName: uniqueName, defaultName: defaultName, headerText: headerText, makeId: makeId, fnv1a: fnv1a,
