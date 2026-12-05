@@ -589,7 +589,8 @@
     var PAIR2_SPLIT = [[4, 8, 4, 8]];                               /* two pairs on one row (dense) */
     var FEATURE_SPLITS = { 1: [[24]], 2: [[12, 12]], 3: [[12, 6, 6]], 4: [[10, 6, 4, 4]] };   /* energy-dashboard + companions */
     /* A split written for 24 columns on a narrower area (the main area beside a side panel): every width scaled by
-       cols / 24 with largest-remainder rounding so the widths sum to cols (at least 1 each); at 24 it is the input. */
+       cols / 24 with largest-remainder rounding so the widths sum to cols (at least 1 each); at 24 it is the input.
+       It knows nothing of a widget's minW: fitRow rejects a split that gives a widget less than its minW. */
     function scaleSplit(sp, cols) {
         cols = cols || COLS;
         if (cols === COLS) return sp.slice();
@@ -1332,23 +1333,57 @@
        never split (with one slot left the summary goes on alone). A section holding only a dz-room gets no header
        (the room widget shows its own title); in dense mode neighbouring room-only sections share rows.
        Returns { widgets, placed, labels, kinds, bands (widget id to the band of its row), sections, dropped, warnings }. */
+    var PANEL_MARGIN = 2;   /* auto: the panel may be this many rows taller than the main area (at the rooms' minimum height) */
     function layoutSections(hero, sections, o, registry, panel) {
-        var r = layoutOnce(hero, sections, o, registry, panel || null);
-        /* no room for the panel, or nothing left for the main area: no panel, the rooms go full width as before */
-        if (panel && (r.mainEmpty || !r.panel)) r = layoutOnce(hero, sections, o, registry, null);
-        delete r.mainEmpty;
-        return r;
+        if (!panel) return finishLayout(layoutOnce(hero, sections, o, registry, null));
+        var cand = sections.filter(isRoomOnly).length, auto = o.roomPanel !== 'all', r = null, k, reason = '';
+        var RLm = limitsFor('dz-room', false, registry);
+        if (!cand) reason = 'norooms';
+        /* auto: the most rooms (in order) whose minimum heights fit the main area plus a margin; the main area gets
+           narrower and shorter or longer with every try, so each count is laid out. all: every room. */
+        for (k = cand; k >= 1 && !r; k--) {
+            var t = layoutOnce(hero, sections, o, registry, Object.assign({}, panel, { limit: auto ? k : cand }));
+            if (t.mainEmpty) { reason = 'main'; if (!auto) break; continue; }
+            if (!t.panel) { reason = reason || 'cap'; if (!auto) break; continue; }
+            if (auto && t.panelMin > t.mainH + PANEL_MARGIN) { reason = 'fit'; continue; }
+            r = t;
+            if (!auto) break;
+        }
+        /* nothing fits (or the budget / main area left no room): no panel, the rooms go full width as with the panel off */
+        if (!r) {
+            r = layoutOnce(hero, sections, o, registry, null);
+            /* auto without a panel stays identical to off (the hint is derived from the result); all says why */
+            if (!auto) r.warnings.push({ panelNone: true, mode: 'all', reason: reason || 'cap' });
+        }
+        return finishLayout(r);
     }
+    function finishLayout(r) { delete r.mainEmpty; delete r.panelMin; return r; }
+    function isRoomOnly(s) { return s.items.length === 1 && s.items[0].widget === 'dz-room'; }
 
     /* Room side panel: the heights of the stacked rooms. naturals: the height each room would like. Below mainH the
        spare rows are shared in proportion to the naturals (each capped at maxH) so the panel ends where the main
-       area does; a room never goes below its natural height. A panel taller than mainH keeps its natural heights
-       and reports the excess rows as overflow. Returns { heights, overflow }. */
+       area does. Above mainH the rooms shrink towards minH, each in proportion to the rows it has to give, before
+       any overflow is reported; overflow is what is left when every room is at minH. Shrinking is fine because the
+       list body of a dz-room scrolls in the Dynamic Dashboard (the widget body has overflow: auto). Largest
+       fraction first on ties of the remainder, the earlier room first, so the result is deterministic.
+       Returns { heights, overflow }. */
     function panelHeights(naturals, mainH, minH, maxH) {
         var hs = naturals.map(function (n) { return clamp(n, minH, maxH); });
         var sum = hs.reduce(function (a, b) { return a + b; }, 0), total = sum;
         if (!hs.length) return { heights: hs, overflow: 0 };
-        if (sum >= mainH) return { heights: hs, overflow: sum - mainH };
+        if (sum > mainH) {
+            var room = hs.map(function (h) { return h - minH; }), give = room.reduce(function (a, b) { return a + b; }, 0), need = sum - mainH;
+            if (need >= give) return { heights: hs.map(function () { return minH; }), overflow: hs.length * minH - mainH };
+            var cut = room.map(function (r) { return Math.floor(need * r / give); }), left0 = need - cut.reduce(function (a, b) { return a + b; }, 0);
+            var ord = room.map(function (r, k) { var ex = need * r / give; return { k: k, f: ex - Math.floor(ex) }; })
+                .sort(function (a, b) { return (b.f - a.f) || (a.k - b.k); });
+            for (var j = 0; left0 > 0 && j < ord.length * 2; j++) {
+                var q = ord[j % ord.length].k;
+                if (cut[q] < room[q]) { cut[q]++; left0--; }
+            }
+            return { heights: hs.map(function (h, k) { return h - cut[k]; }), overflow: 0 };
+        }
+        if (sum === mainH) return { heights: hs, overflow: 0 };
         var extra = mainH - sum, base = hs.slice(), add = hs.map(function () { return 0; }), left = extra, i;
         for (i = 0; i < hs.length; i++) {
             var share = Math.floor(extra * base[i] / total);
@@ -1418,7 +1453,7 @@
         var panelRooms = [];
         if (panel) {
             sections.forEach(function (rs) {
-                if (!roomOnly(rs)) return;
+                if (!roomOnly(rs) || panelRooms.length >= (panel.limit == null ? Infinity : panel.limit)) return;
                 if (budget >= 1) { budget--; panelRooms.push(rs); }
                 else dropped.push({ item: rs.items[0], section: rs.key });
             });
@@ -1426,7 +1461,7 @@
 
         for (var si = 0; si < sections.length; si++) {
             var s = sections[si];
-            if (panel && roomOnly(s)) continue;
+            if (panel && panelRooms.indexOf(s) >= 0) continue;
             if (roomOnly(s)) {
                 var run = [s];
                 while (isDense(o) && si + 1 < sections.length && roomOnly(sections[si + 1])) run.push(sections[++si]);
@@ -1487,7 +1522,29 @@
             panelRooms.forEach(function (rs) { dropped.push({ item: rs.items[0], section: rs.key }); });
         }
         return { widgets: widgets, placed: placed, labels: labels, kinds: kinds, bands: bandTag, sections: outSecs, dropped: dropped, warnings: warnings,
-                 panel: panelInfo, mainH: mainH, mainEmpty: mainEmpty };
+                 panel: panelInfo, mainH: mainH, mainEmpty: mainEmpty,
+                 panelMin: panelInfo ? panelRooms.length * limitsFor('dz-room', false, registry).minH : 0 };
+    }
+
+    /* The hint for a panel that did not work out, or null: res is a generate result, o the options (roomPanel).
+       Plain text; the caller escapes it. */
+    function panelHintText(res, o) {
+        var ws = (res && res.warnings) || [], i, w;
+        if (!o || o.roomPanel === 'off' || (o.goal && o.goal !== 'overview' && o.goal !== 'lights')) return null;
+        for (i = 0; i < ws.length; i++) {
+            w = ws[i];
+            if (w && w.panel && w.overflow > 2) return 'The room panel is ' + w.overflow + ' rows taller than the rest of the page. Try \'Large rooms as side panel\' or fewer rooms.';
+            if (w && w.panelNone) {
+                return w.reason === 'norooms' ? 'There is no room to put in the side panel.'
+                     : w.reason === 'main' ? 'The side panel was left out: nothing else would be left on the page.'
+                     : 'The side panel was left out: there is no room for it under the widget limit.';
+            }
+        }
+        if (o.roomPanel === 'auto' && res && !res.panel) {
+            var rooms = res.layout && res.layout.widgets.some(function (x) { return x.type === 'dz-room'; });
+            return rooms ? 'No room fitted the side panel without making the page taller.' : 'No room needed the side panel.';
+        }
+        return null;
     }
 
     /* ── summary lists ─────────────────────────────────────────────── */
@@ -2168,7 +2225,7 @@
             : 'Nothing matches these choices. Go back and pick more rooms or another goal.';
     }
     var P = {
-        BAND_SPEC: BAND_SPEC, SPLITS: SPLITS, scaleSplit: scaleSplit, splitsFor: splitsFor, panelHeights: panelHeights, roomNaturalH: roomNaturalH, rowCounts: rowCounts, fitRow: fitRow, packBands: packBands, bandOf: bandOf, camerasFrom: camerasFrom,
+        BAND_SPEC: BAND_SPEC, SPLITS: SPLITS, scaleSplit: scaleSplit, splitsFor: splitsFor, panelHeights: panelHeights, panelHintText: panelHintText, roomNaturalH: roomNaturalH, rowCounts: rowCounts, fitRow: fitRow, packBands: packBands, bandOf: bandOf, camerasFrom: camerasFrom,
         assignBands: assignBands, layoutSections: layoutSections, COLS: COLS, MIN_CAP: MIN_CAP, MAX_CAP: MAX_CAP, ROW_HEIGHT: ROW_HEIGHT, ROOM_CAP: ROOM_CAP, GOALS: GOALS, FALLBACK_LIMITS: FALLBACK_LIMITS,
         MESSAGES: MESSAGES, resolveEnergyRoles: resolveEnergyRoles, energyRoles: energyRoles, isUnsetId: isUnsetId,
         classify: classify, generate: generate, summarize: summarize, limitsFor: limitsFor, scaleW: scaleW,
@@ -2182,6 +2239,7 @@
     };
     window._ngDashWizardPure = P;
     /* browser-side pieces, exposed so tests can drive them with a stubbed fetch / ngApiMutate */
+    P.panelOptionsHtml = panelOptionsHtml;
     P.io = { getResult: getResult, getJson: getJson, makeEnv: makeEnv, getRevision: getRevision };
 
     /* ══ UI (browser only) ═════════════════════════════════════════════ */
@@ -2230,13 +2288,13 @@
                 });
             });
     }
-    /* result array of an OK reply; an ERR reply is an error, never an empty list */
     /* getcameras reply to a plain list sorted by Name (it has no order parameter); anything unexpected is no cameras */
     function camerasFrom(resp) {
         var l = Array.isArray(resp) ? resp : [];
         return l.filter(function (c) { return c && typeof c === 'object'; })
             .sort(function (a, b) { return String(a.Name || '').localeCompare(String(b.Name || '')); });
     }
+    /* result array of an OK reply; an ERR reply is an error, never an empty list */
     function getResult(query) {
         return getJson(query).then(function (d) {
             if (d && d.status === 'OK') return d.result || [];
@@ -2413,21 +2471,21 @@
     }
 
     /* Room side panel options (overview and lights): chips in labelled groups like the density ones */
-    function panelOptionsHtml() {
-        if (S.goal !== 'overview' && S.goal !== 'lights') return '';
-        var off = S.roomPanel === 'off';
+    function panelOptionsHtml(st) {
+        if (st.goal !== 'overview' && st.goal !== 'lights') return '';
+        var off = st.roomPanel === 'off';
         function group(id, label, items) {
             return '<div class="dzw-field"><span class="dzw-label" id="dzw-' + id + '">' + escUi(label) + '</span>' +
                    '<div class="dzw-chips" role="group" aria-labelledby="dzw-' + id + '">' + items + '</div></div>';
         }
-        return group('rpan', 'Rooms', [['off', 'In the page'], ['auto', 'Large rooms as side panel'], ['all', 'All rooms as side panel']].map(function (c) {
-                   return chip('data-act="rpanel" data-v="' + c[0] + '" data-k="rpan-' + c[0] + '"', S.roomPanel === c[0], escUi(c[1]));
+        return group('rpan', 'Room panel', [['off', 'In the page'], ['auto', 'Large rooms as side panel'], ['all', 'All rooms as side panel']].map(function (c) {
+                   return chip('data-act="rpanel" data-v="' + c[0] + '" data-k="rpan-' + c[0] + '"', st.roomPanel === c[0], escUi(c[1]));
                }).join('')) +
                group('rside', 'Panel side', [['right', 'Right'], ['left', 'Left']].map(function (c) {
-                   return chip('data-act="pside" data-v="' + c[0] + '" data-k="pside-' + c[0] + '"', S.panelSide === c[0], escUi(c[1]), off);
+                   return chip('data-act="pside" data-v="' + c[0] + '" data-k="pside-' + c[0] + '"', st.panelSide === c[0], escUi(c[1]), off);
                }).join('')) +
                group('rwid', 'Panel width (of 24 columns)', [6, 8].map(function (n) {
-                   return chip('data-act="pwidth" data-v="' + n + '" data-k="pwidth-' + n + '"', S.panelW === n, escUi(String(n)), off);
+                   return chip('data-act="pwidth" data-v="' + n + '" data-k="pwidth-' + n + '"', st.panelW === n, escUi(String(n)), off);
                }).join(''));
     }
 
@@ -2444,7 +2502,7 @@
             check('headers', 'Section headers (room names)', S.headers) +
             check('hero', 'Hero row (clock, outdoor temperature, power, thermostat; Overview only)', S.hero, S.goal !== 'overview') +
             check('summaryLists', 'Summary lists (an "At a glance" list of sensors and a scenes block; Overview and Climate only)', S.summaryLists, !P.summaryOptionApplies(S.goal)) +
-            '</div>' + panelOptionsHtml() +
+            '</div>' + panelOptionsHtml(S) +
             '<div class="dzw-field"><label class="dzw-label" for="dzw-cap">Widget limit (24 to 48)</label>' +
             '<input type="number" id="dzw-cap" class="dzw-input dzw-input--num" min="' + P.MIN_CAP + '" max="' + P.MAX_CAP + '" step="1" value="' + (+S.cap | 0) + '" data-opt="cap" data-k="opt-cap">' +
             '<span class="dzw-hint">A dashboard never has more than ' + P.MAX_CAP + ' widgets and a section never more than ' + P.ROOM_CAP + '. A room over that becomes one room widget; anything else over a limit is listed as not placed.</span></div>';
@@ -2472,6 +2530,8 @@
             (ir.length ? ', ' + ir.length + ' shown inside room and list widgets' : '') +
             (sk.length ? ', ' + sk.length + ' not placed' : '') + '. This is a scaled preview.</p>';
         if (!n) return h + '<p class="dzw-note">' + escUi(P.emptyText(S.goal)) + '</p>';
+        var ph = P.panelHintText(r, { roomPanel: S.roomPanel, goal: S.goal });
+        if (ph) h += '<p class="dzw-hint" role="note">' + escUi(ph) + '</p>';
         h += P.previewLegendHtml({ esc: escUi }) + '<div class="dzw-preview-wrap" tabindex="0" role="region" aria-label="Dashboard preview"><div class="dzw-preview">' + P.previewHtml(r, { esc: escUi, icon: iconFor, devices: S.data ? S.data.devices : [] }) + '</div></div>';
         function list(title, items, note) {
             return '<details class="dzw-skipped"><summary>' + title + ' (' + items.length + ')</summary><ul>' + items.slice(0, 60).map(function (s) {

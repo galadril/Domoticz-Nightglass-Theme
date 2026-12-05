@@ -160,6 +160,7 @@ body.dzw-open { overflow: hidden !important; }
     font-size: var(--dz-fs-sm);
 }
 .dzw-chip--on { background: rgba(var(--dz-accent-rgb), 0.16); border-color: var(--dz-accent); color: var(--dz-text); }
+.dzw-chip[disabled] { opacity: 0.55; cursor: default; }
 .dzw-chip-n { font-size: var(--dz-fs-xs); color: var(--dz-text-muted); }
 
 /* Form fields */

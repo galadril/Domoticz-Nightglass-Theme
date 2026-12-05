@@ -789,7 +789,7 @@ eq(P.generate({ plans: [], devices: [], scenes: [], registry: REG }, {}).layout.
                                 }
                                 checked++;
                             });
-                            res.warnings.forEach(function (w) { ok(w.panel || rows[w.y], label + ' warning points at a row'); });
+                            res.warnings.forEach(function (w) { ok(w.panel || w.panelNone || rows[w.y], label + ' warning points at a row'); });
                           });
                         });
                     });
@@ -1724,6 +1724,10 @@ eq(P.pruneExclude(null, ['p1']), []);
     ok(!cw.layout.widgets.some(function (w) { return w.type === 'dz-device'; }), 'it replaces the compact tiles');
     ok(!cl(temps, { summaryLists: false }).layout.widgets.some(function (w) { return w.type === 'quick-stat'; }), 'option off');
     ok(!cl(temps.slice(0, 3)).layout.widgets.some(function (w) { return w.type === 'quick-stat'; }), 'three sensors stay tiles');
+    var oneRoom = [1, 2, 3, 4].map(function (i) { return dev(i, 'T' + i, 'Temp', 'x', null, [2]); }), c1 = cl(oneRoom), c0 = cl(oneRoom, { summaryLists: false });
+    eq(totalRows(c1), totalRows(c0), 'four sensors in one room: both layouts are equally long');
+    ok(!c1.layout.widgets.some(function (w) { return w.type === 'quick-stat'; }), 'equal length keeps the plain layout');
+    eq(c1, c0, 'and it is the plain layout, key for key');
 
     /* Option off equals the generator from before the summary lists (3a499ba^): a hash of the whole result (layout, ids, placed,
        skipped, labels) per template / fixture / density / hero, recorded from that generator. Energy for ownerish is left out:
@@ -1840,14 +1844,24 @@ eq(P.pruneExclude(null, ['p1']), []);
     function gen(fx, o, reg) { return P.generate({ plans: fx.plans, devices: JSON.parse(JSON.stringify(fx.devices)), scenes: fx.scenes || [], registry: reg === undefined ? REG : reg }, o); }
     var hf = houseFixture();
 
-    /* panelHeights: stretches to the main area, never below natural, reports overflow, deterministic */
-    [[[8, 4, 6], 30], [[4], 20], [[4, 4], 12], [[10, 12, 6], 40], [[5, 7], 9], [[4, 4, 4, 4], 15]].forEach(function (c) {
+    /* panelHeights: stretches to the main area, shrinks towards minH when taller, reports overflow only after that, deterministic */
+    [[[8, 4, 6], 30], [[4], 20], [[4, 4], 12], [[10, 12, 6], 40], [[5, 7], 9], [[4, 4, 4, 4], 15], [[10, 12, 6], 20], [[9, 9, 9], 14], [[20, 20], 10]].forEach(function (c) {
         var r = P.panelHeights(c[0], c[1], 4, 20), sum = r.heights.reduce(function (a, b) { return a + b; }, 0), nat = c[0].reduce(function (a, b) { return a + b; }, 0);
         eq(P.panelHeights(c[0], c[1], 4, 20), r, 'panelHeights is deterministic');
-        r.heights.forEach(function (h, i) { ok(h >= c[0][i] && h <= 20, 'never below natural, never above max: ' + h); });
+        r.heights.forEach(function (h) { ok(h >= 4 && h <= 20, 'between minH and maxH: ' + h); });
+        if (nat <= c[1]) r.heights.forEach(function (h, i) { ok(h >= c[0][i], 'never below natural when it fits: ' + h); });
         if (nat < c[1] && c[0].length * 20 >= c[1]) { eq(sum, c[1], 'stretches to the main height ' + c[1]); eq(r.overflow, 0); }
-        if (nat >= c[1]) { eq(r.heights, c[0], 'natural heights when the panel is taller'); eq(r.overflow, nat - c[1]); }
+        if (nat > c[1]) {
+            r.heights.forEach(function (h, i) { ok(h <= c[0][i], 'shrinking never grows a room'); });
+            if (c[0].length * 4 <= c[1]) { eq(sum, c[1], 'shrinks to the main height'); eq(r.overflow, 0); }
+            else { eq(r.heights, c[0].map(function () { return 4; }), 'all at minH'); eq(r.overflow, c[0].length * 4 - c[1]); }
+        }
     });
+    eq(P.panelHeights([10, 12, 6], 20, 4, 20), { heights: [7, 8, 5], overflow: 0 }, 'shrunk in proportion to the rows each room can give');
+    eq(P.panelHeights([9, 9, 9], 14, 4, 20), { heights: [4, 5, 5], overflow: 0 }, 'on a tie the earlier room gives the spare row');
+    eq(P.panelHeights([8, 8, 8], 12, 4, 20), { heights: [4, 4, 4], overflow: 0 }, 'exactly minH each');
+    eq(P.panelHeights([8, 8, 8], 8, 4, 20), { heights: [4, 4, 4], overflow: 4 }, 'overflow after shrinking to minH');
+    eq(P.panelHeights([6, 6], 12, 4, 20), { heights: [6, 6], overflow: 0 }, 'equal: unchanged');
     eq(P.panelHeights([4], 30, 4, 20), { heights: [20], overflow: 0 }, 'capped at maxH (the panel then ends above the main area)');
     eq(P.panelHeights([4, 8], 24, 4, 20).heights, [8, 16], 'in proportion to the naturals');
     eq(P.panelHeights([], 10, 4, 20), { heights: [], overflow: 0 });
@@ -1919,10 +1933,87 @@ eq(P.pruneExclude(null, ['p1']), []);
     var rooms = all.layout.widgets.filter(function (w) { return w.type === 'dz-room'; });
     eq(rooms.map(function (w) { return w.config.planIdx; }), ['2', '3', '4', '5', '6'], 'every room, Buiten included (its only device is in the hero row)');
     eq(all.panel.ids.length, 5); invariants(all, REG, { cap: 48 }, 'all/left');
-    eq(all.warnings.filter(function (w) { return w.panel; }), [{ panel: true, overflow: 20 }], 'a panel taller than the main area is a warning');
+    eq(all.warnings.filter(function (w) { return w.panel; }), [{ panel: true, overflow: 14 }], 'a panel taller than the main area, after shrinking, is a warning');
     eq(all.skipped, []);
     var offAll = gen(noWR, { roomPanel: 'off' });
     ok(offAll.layout.widgets.filter(function (w) { return w.type === 'dz-room'; }).length === 1, 'off keeps only the big room');
+
+    /* auto keeps the page short: the big fixture, overview and lights, at most 2 rows over the panel-off page */
+    var bigRows = {};
+    ['overview', 'lights'].forEach(function (t) {
+        var o = gen(FIXTURES.big, { template: t, roomPanel: 'off' }), a = gen(FIXTURES.big, { template: t }), al = gen(FIXTURES.big, { template: t, roomPanel: 'all' });
+        bigRows[t] = [totalRows(o), totalRows(a), totalRows(al)];
+        ok(totalRows(a) <= totalRows(o) + 2, 'big ' + t + ' auto ' + totalRows(a) + ' vs off ' + totalRows(o));
+        invariants(a, REG, { cap: 48 }, 'big auto ' + t); invariants(al, REG, { cap: 48 }, 'big all ' + t);
+        eq(a.skipped.length, o.skipped.length, 'auto drops nothing more than off');
+    });
+    /* auto with no room that fits: exactly off */
+    (function () {
+        /* one big room next to a short main area; a dz-room that cannot go below 10 rows does not fit beside 3 rows */
+        var plans = [{ idx: '90', Name: 'Buiten', Order: '0' }, { idx: '1', Name: 'Big', Order: '1' }], devs = [dev(8000, 'Buiten temp', 'Temp', 'x', null, [90])];
+        for (var k = 0; k < 13; k++) devs.push(dev(100 + k, 'A' + k, 'Light/Switch', 'Switch', 'On/Off', [1]));
+        var tall = registryOf({ 'dz-room': { minW: 3, maxW: 12, minH: 10, maxH: 20 } });
+        ['dense', 'comfortable'].forEach(function (d) {
+            var inp = { plans: plans, devices: devs, scenes: [], registry: tall };
+            var a = P.generate(inp, { template: 'lights', density: d }), off = P.generate(inp, { template: 'lights', density: d, roomPanel: 'off' });
+            eq(a, off, 'no room fits beside the main area: auto is off, ' + d);
+            eq(a.panel, null);
+            ok(a.layout.widgets.some(function (w) { return w.type === 'dz-room' && w.w === 24; }), 'the room is full width');
+        });
+    })();
+    var hfa = gen(hf, { summaryLists: false });
+    ok(hfa.panel && hfa.layout.widgets.filter(function (w) { return w.type === 'dz-room' && w.config.planIdx === '6'; }).length === 1, 'house: the Office room is in the panel');
+
+    /* hints */
+    var HR = function (w, extra) { return Object.assign({ warnings: w || [], panel: null, layout: { widgets: [] } }, extra || {}); };
+    eq(P.panelHintText(HR([{ panel: true, overflow: 3 }], { panel: {} }), { roomPanel: 'auto' }), 'The room panel is 3 rows taller than the rest of the page. Try \'Large rooms as side panel\' or fewer rooms.');
+    eq(P.panelHintText(HR([{ panel: true, overflow: 2 }], { panel: {} }), { roomPanel: 'all' }), null, 'two rows over is fine');
+    eq(P.panelHintText(HR(), { roomPanel: 'auto' }), 'No room needed the side panel.');
+    eq(P.panelHintText(HR([], { layout: { widgets: [{ type: 'dz-room' }] } }), { roomPanel: 'auto' }), 'No room fitted the side panel without making the page taller.');
+    eq(P.panelHintText(HR([{ panelNone: true, mode: 'all', reason: 'main' }]), { roomPanel: 'all' }), 'The side panel was left out: nothing else would be left on the page.');
+    eq(P.panelHintText(HR([{ panelNone: true, mode: 'all', reason: 'norooms' }]), { roomPanel: 'all' }), 'There is no room to put in the side panel.');
+    eq(P.panelHintText(HR([{ panelNone: true, mode: 'all', reason: 'cap' }]), { roomPanel: 'all' }), 'The side panel was left out: there is no room for it under the widget limit.');
+    eq(P.panelHintText(HR(), { roomPanel: 'off' }), null); eq(P.panelHintText(HR(), { roomPanel: 'auto', goal: 'energy' }), null);
+    eq(P.panelHintText(HR([{ panel: true, overflow: 9 }], { panel: {} }), { roomPanel: 'off' }), null, 'off: no hint');
+    eq(P.panelHintText(null, { roomPanel: 'all' }), null);
+    var lt = gen(hf, { roomPanel: 'all' }), ltAll = gen({ plans: PLANS, devices: lights40(), scenes: [] }, { template: 'lights', roomPanel: 'all' });
+    ok(/rows taller/.test(P.panelHintText(lt, { roomPanel: 'all' }) || '') === lt.warnings.some(function (w) { return w.panel && w.overflow > 2; }));
+    ok(/left out/.test(P.panelHintText(ltAll, { roomPanel: 'all' }) || ''), 'all with no usable panel says why');
+
+    /* options markup */
+    (function () {
+        var st = { goal: 'overview', roomPanel: 'auto', panelSide: 'right', panelW: 6 }, h = P.panelOptionsHtml(st);
+        eq((h.match(/role="group" aria-labelledby="dzw-(rpan|rside|rwid)"/g) || []).length, 3, 'three labelled groups');
+        ['rpan', 'rside', 'rwid'].forEach(function (id) { ok(h.indexOf('id="dzw-' + id + '"') >= 0 && h.indexOf('aria-labelledby="dzw-' + id + '"') >= 0, id + ' label id'); });
+        ok(h.indexOf('>Room panel<') >= 0 && h.indexOf('>Rooms<') < 0, 'group named Room panel');
+        eq((h.match(/<button /g) || []).length, 7, 'seven chips');
+        eq((h.match(/aria-pressed="true"/g) || []).length, 3, 'one pressed chip per group');
+        ok(/aria-pressed="true"[^>]*data-k="rpan-auto"|data-k="rpan-auto"[^>]*/.test(h) && /class="dzw-chip dzw-chip--on" aria-pressed="true" data-act="rpanel" data-v="auto"/.test(h), 'auto pressed');
+        ok(h.indexOf(' disabled') < 0, 'nothing disabled while on');
+        var off = P.panelOptionsHtml({ goal: 'lights', roomPanel: 'off', panelSide: 'left', panelW: 8 });
+        eq((off.match(/ disabled/g) || []).length, 4, 'side and width chips disabled when off');
+        ok(/disabled data-act="pside"/.test(off) && /disabled data-act="pwidth"/.test(off) && !/disabled data-act="rpanel"/.test(off));
+        ['energy', 'climate', 'insights'].forEach(function (g) { eq(P.panelOptionsHtml({ goal: g, roomPanel: 'auto', panelSide: 'right', panelW: 6 }), '', g + ' has no panel options'); });
+    })();
+
+    /* scaleSplit / fitRow at 18 and 16 columns: sums, and every widget at least its minW */
+    [18, 16].forEach(function (cols) {
+        var dv = P.limitsFor('dz-device', false, REG), ldv = { limits: dv };
+        [1, 2, 3, 4, 5, 6].forEach(function (n) {
+            var items = []; for (var i = 0; i < n; i++) items.push(ldv);
+            var row = P.fitRow(items, 3, null, cols);
+            if (row) { eq(row.widths.length, n); row.widths.forEach(function (w) { ok(w >= dv.minW, n + ' tiles at ' + cols + ': ' + w + ' >= minW ' + dv.minW); }); eq(row.widths.reduce(function (a, b) { return a + b; }, 0) + row.gap, cols); }
+        });
+        /* five and six tiles: a row only when every tile gets its minW (the loop above), else no row and the packer splits the tiles over two rows */
+        eq(P.fitRow([ldv, ldv, ldv, ldv, ldv, ldv], 3, null, cols) === null, 6 * dv.minW > cols, 'six tiles at ' + cols + ' columns');
+        eq(P.fitRow([ldv, ldv, ldv, ldv, ldv], 3, null, cols) === null, 5 * dv.minW > cols, 'five tiles at ' + cols + ' columns');
+        /* pairs and the feature row */
+        var big = { limits: P.limitsFor('chart-line', false, REG) || dv }, small = ldv;
+        var pair = P.fitRow([small, big], 3, P.splitsFor([[8, 16], [16, 8], [12, 12]], cols), cols);
+        ok(pair && pair.widths.every(function (w, i) { return w >= [small, big][i].limits.minW; }), 'pair at ' + cols + ': ' + JSON.stringify(pair));
+        var fe = { limits: P.limitsFor('energy-dashboard', false, REG) }, feat = P.fitRow([fe, small, small], 4, P.splitsFor([[12, 6, 6]], cols), cols);
+        ok(feat && feat.widths.every(function (w, i) { return w >= [fe, small, small][i].limits.minW; }) && feat.widths.reduce(function (a, b) { return a + b; }, 0) === cols, 'feature row at ' + cols + ': ' + JSON.stringify(feat));
+    });
 
     /* cap: the panel rooms are budgeted before the main sections; a room that does not fit leaves its devices in skipped */
     (function () {
@@ -1937,7 +2028,8 @@ eq(P.pruneExclude(null, ['p1']), []);
         eq(nRooms + nHero, 24); ok(nRooms > 0 && nRooms < 30, 'some rooms dropped: ' + nRooms);
         eq(r.skipped.length, (30 - nRooms) * 13, 'a dropped room puts its 13 devices into skipped');
         ok(r.skipped.every(function (e) { return /widget limit/.test(e.reason); }));
-        ok(r.warnings.some(function (w) { return w.panel && w.overflow > 0; }), 'a very tall panel is a warning');
+        ok(r.panel.ids.length < nRooms && !r.warnings.some(function (w) { return w.panel && w.overflow > 2; }), 'auto keeps only the rooms that fit; the others stay in the page');
+        ok(P.generate({ plans: plans, devices: devs, scenes: [], registry: REG }, { cap: 24, summaryLists: false, roomPanel: 'all' }).warnings.some(function (w) { return w.panel && w.overflow > 0; }), 'all with many rooms: a very tall panel is a warning');
         /* rooms first: with room-only sections plus a plain one, the plain section is what loses its budget */
         var r2 = P.generate({ plans: plans.slice(0, 4).concat([{ idx: '77', Name: 'Small', Order: '9' }]), devices: devs.filter(function (d) { return d.Name === 'Buiten temp' || d.Name.indexOf('D1_') === 0 || d.Name.indexOf('D2_') === 0 || d.Name.indexOf('D3_') === 0; }).concat([dev(7700, 'Solo', 'Light/Switch', 'Switch', 'Dimmer', [77])]), scenes: [], registry: REG }, { cap: 24, summaryLists: false });
         eq(r2.layout.widgets.filter(function (w) { return w.type === 'dz-room'; }).length, 3);
