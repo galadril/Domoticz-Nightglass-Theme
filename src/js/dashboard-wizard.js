@@ -1095,7 +1095,7 @@
         classify: classify, generate: generate, summarize: summarize, limitsFor: limitsFor, scaleW: scaleW,
         uniqueName: uniqueName, defaultName: defaultName, headerText: headerText, makeId: makeId, fnv1a: fnv1a,
         buildExport: buildExport, previewHtml: previewHtml, saveFlow: saveFlow, classifyError: classifyError,
-        guessKwhToken: guessKwhToken, energyKwhToken: energyKwhToken, DD_FILTER: DD_FILTER, energyLoadState: energyLoadState, pruneExclude: pruneExclude, failureText: failureText, revisionFrom: revisionFrom, mayClose: mayClose,
+        guessKwhToken: guessKwhToken, energyKwhToken: energyKwhToken, DD_FILTER: DD_FILTER, energyLoadState: energyLoadState, pruneExclude: pruneExclude, energyRolesMarkup: energyRolesMarkup, failureText: failureText, revisionFrom: revisionFrom, mayClose: mayClose,
         reasonOf: reasonOf
     };
     window._ngDashWizardPure = P;
@@ -1288,26 +1288,31 @@
         return h;
     }
 
-    /* Energy goal: which device each role got, with a checkbox per role to leave it out */
-    function energyRolesHtml() {
-        var res = P.energyRoles({ devices: S.data.devices, scenes: S.data.scenes, plans: S.data.plans, energySettings: S.energySettings },
-                                { favoritesOnly: S.favoritesOnly, energyExclude: S.exclude });
-        S.exclude = P.pruneExclude(S.exclude, res.list.map(function (r) { return r.key; }));
+    /* Energy goal: which device each role got, with a checkbox per role to leave it out.
+       Pure (no state), so the tests can render it; opt-outs for roles not in the list are kept in S.exclude
+       and simply ignored while the role is absent. */
+    function energyRolesMarkup(res, energyState, esc) {
         var h = '<div class="dzw-field"><span class="dzw-label" id="dzw-roles">Using your Energy Dashboard settings</span>';
-        if (S.energyState === 'failed') {
-            h += '<span class="dzw-hint">Couldn\'t read your Energy Dashboard settings, so the devices below are guessed.</span>';
-        } else if (!res.configured && S.energyState === 'empty') {
+        var none = !res.list.length;
+        if (energyState === 'failed') {
+            if (!none) h += '<span class="dzw-hint">Couldn\'t read your Energy Dashboard settings, so the devices below are guessed.</span>';
+        } else if (!res.configured && energyState === 'empty') {
             h += '<span class="dzw-hint">No Energy Dashboard settings found. Setup &gt; Settings &gt; Energy Dashboard gives better results.</span>';
         }
         (res.lost || []).forEach(function (l) {
-            h += '<span class="dzw-hint">' + escUi(l.label) + ': ' + escUi(l.note) + '</span>';
+            h += '<span class="dzw-hint">' + esc(l.label) + ': ' + esc(l.note) + '</span>';
         });
-        if (!res.list.length) return h + '<span class="dzw-hint">No energy devices were found.</span></div>';
+        if (none) return h + '<span class="dzw-hint">No energy devices were found.</span></div>';
         h += '<div role="group" aria-labelledby="dzw-roles">' + res.list.map(function (r) {
-            return '<label class="dzw-check"><input type="checkbox" data-role="' + escUi(r.key) + '" data-k="role-' + escUi(r.key) + '"' + (r.excluded ? '' : ' checked') + '> ' +
-                   '<span>' + escUi(r.label) + ': ' + escUi(r.name) + (r.source === 'guessed' ? ' <span class="dzw-hint">(guessed' + (r.note ? ', ' + escUi(r.note) : '') + ')</span>' : '') + '</span></label>';
+            return '<label class="dzw-check"><input type="checkbox" data-role="' + esc(r.key) + '" data-k="role-' + esc(r.key) + '"' + (r.excluded ? '' : ' checked') + '> ' +
+                   '<span>' + esc(r.label) + ': ' + esc(r.name) + (r.source === 'guessed' ? ' <span class="dzw-hint">(guessed' + (r.note ? ', ' + esc(r.note) : '') + ')</span>' : '') + '</span></label>';
         }).join('') + '</div></div>';
         return h;
+    }
+    function energyRolesHtml() {
+        var res = P.energyRoles({ devices: S.data.devices, scenes: S.data.scenes, plans: S.data.plans, energySettings: S.energySettings },
+                                { favoritesOnly: S.favoritesOnly, energyExclude: S.exclude });
+        return P.energyRolesMarkup(res, S.energyState, escUi);
     }
 
     function stepOptions() {

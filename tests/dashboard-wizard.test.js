@@ -781,7 +781,6 @@ Promise.all(pending).then(function () {
         dev(1, 'CM119', 'Energy', 'CM119 / CM160'), dev(2, 'Alerts', 'General', 'Alert'),
         dev(3, 'Gas old', 'Gas', ''), dev(4, 'Water', 'RFXMeter', 'RFXMeter counter', null, [0], { SwitchTypeVal: 2 })
     ];
-    var es = { idP1: 1, idSolar: 1, idGas: 3, idWater: 4, idTextSensor: 2 };
     var r = P.generate({ plans: PLANS, devices: devs, scenes: [], registry: REG, energySettings: { idP1: 1, idGas: 3, idWater: 4, idTextSensor: 2 } }, { template: 'energy' });
     var by = {}; r.layout.widgets.forEach(function (w) { if (w.config.deviceIdx) by[w.config.deviceIdx + w.type] = w.config; });
     ok(!by['1kwh-summary'] && by['1stat-counter'], 'Energy type: kwh picker would reject it, stat-counter instead');
@@ -789,7 +788,18 @@ Promise.all(pending).then(function () {
     ok(!by['2text-sensor'] && by['2dz-device'], 'Alert: text-sensor rejects it, device tile instead');
     ok(by['4stat-counter'] && by['4energy-chart'], 'water counter: stat-counter and chart');
     ok(!by['1energy-chart'] && !by['3energy-chart'], 'chart picker lists counters only');
-    void es;
+
+    /* a grid meter of Type Energy: kwh picker rejects it, stat-counter instead */
+    var rE = P.generate({ plans: PLANS, devices: [dev(21, 'Grid', 'Energy', 'CM119 / CM160')], scenes: [], registry: REG, energySettings: { idP1: 21 } }, { template: 'energy' });
+    var tE = rE.layout.widgets.filter(function (w) { return w.config.deviceIdx === '21' || w.config.deviceIdx === 21; }).map(function (w) { return w.type; });
+    ok(tE.indexOf('stat-counter') >= 0 && tE.indexOf('kwh-summary') < 0 && tE.indexOf('p1-electricity') < 0, 'Type Energy grid meter -> stat-counter: ' + tE);
+    /* energyKwhToken through generate: a General kWh grid meter named like an export meter */
+    function kwhTok(name) {
+        var g = P.generate({ plans: PLANS, devices: [dev(22, name, 'General', 'kWh')], scenes: [], registry: REG, energySettings: { idP1: 22 } }, { template: 'energy' });
+        var w = g.layout.widgets.filter(function (x) { return x.type === 'kwh-summary'; })[0];
+        return w && w.config.colorToken;
+    }
+    eq(kwhTok('Grid export'), 'export'); eq(kwhTok('Grid'), 'import'); eq(kwhTok('Solar PV'), 'solar');
 })();
 
 /* ── loader feedback: failed read vs no settings ── */
@@ -804,9 +814,15 @@ Promise.all(pending).then(function () {
     var ok1 = L({ status: 'OK', result: { ESettings: { idP1: 5 } } }, false);
     eq([ok1.state, ok1.settings.idP1], ['ok', 5]);
     /* the options step wording */
-    var src = fs.readFileSync(path.join(__dirname, '..', 'src', 'js', 'dashboard-wizard.js'), 'utf8');
-    ok(src.indexOf("Couldn\\'t read your Energy Dashboard settings, so the devices below are guessed") >= 0);
-    ok(/S\.energyState === 'empty'/.test(src), 'the set-up hint only for empty settings');
+    var M = P.energyRolesMarkup, E = win.ngEsc;
+    var some = { configured: false, list: [{ key: 'p1', label: 'Grid', name: 'Meter', source: 'guessed', excluded: false }], lost: [] };
+    var none = { configured: false, list: [], lost: [] };
+    ok(/Couldn't read your Energy Dashboard settings/.test(M(some, 'failed', E).replace(/&#39;/g, "'")), 'failed message with devices');
+    ok(!/No Energy Dashboard settings found/.test(M(some, 'failed', E)));
+    ok(/No Energy Dashboard settings found/.test(M(some, 'empty', E)), 'empty message');
+    ok(!/read your Energy|No Energy Dashboard settings found/.test(M(some, 'ok', E)), 'ok shows neither');
+    var nf = M(none, 'failed', E);
+    ok(/No energy devices were found/.test(nf) && !/guessed/.test(nf), 'failed + empty list: no guessed hint');
 })();
 
 /* ── mismatched settings device: note on the guessed role ── */
@@ -822,13 +838,27 @@ Promise.all(pending).then(function () {
     var r2 = P.resolveEnergyRoles([devs[2]], { idWater: 12 });
     eq(r2.lost.map(function (l) { return l.key; }), ['water']); ok(/not usable/.test(r2.lost[0].note));
     /* escaped in the options markup */
-    var src = fs.readFileSync(path.join(__dirname, '..', 'src', 'js', 'dashboard-wizard.js'), 'utf8');
-    ok(/escUi\(r\.note\)/.test(src) && /escUi\(l\.note\)/.test(src));
+    var evil = '<img src=x onerror=alert(1)>';
+    var html = P.energyRolesMarkup({ configured: true, list: [{ key: 'p1', label: evil, name: evil, source: 'guessed', note: evil, excluded: false }],
+                                     lost: [{ key: 'water', label: evil, note: evil }] }, 'ok', win.ngEsc);
+    ok(html.indexOf('<img') < 0 && html.indexOf('&lt;img') >= 0, 'hostile names and notes are escaped');
 })();
 
 /* ── stale opt-outs are pruned ── */
 eq(P.pruneExclude(['solar', 'gone', 'text'], ['solar', 'p1', 'text']), ['solar', 'text']);
 eq(P.pruneExclude(null, ['p1']), []);
+
+/* an opt-out survives its role disappearing (favourites only) and coming back: the state is never pruned while rendering */
+(function () {
+    var devs = [dev(31, 'Grid', 'P1 Smart Meter', 'Energy'), dev(32, 'Solar', 'General', 'kWh', null, [0], { Favorite: 1 })];
+    var data = { plans: PLANS, devices: devs, scenes: [], registry: REG, energySettings: { idP1: 31, idSolar: 32 } };
+    var exclude = ['p1'];
+    var keys = function (o) { return P.energyRoles(data, o).list.map(function (r) { return r.key + (r.excluded ? '!' : ''); }); };
+    ok(keys({ energyExclude: exclude }).indexOf('p1!') >= 0, 'p1 opted out');
+    ok(keys({ favoritesOnly: true, energyExclude: exclude }).indexOf('p1!') < 0 && keys({ favoritesOnly: true, energyExclude: exclude }).indexOf('p1') < 0, 'p1 gone with favourites only');
+    eq(exclude, ['p1'], 'exclude array untouched');
+    ok(keys({ favoritesOnly: false, energyExclude: exclude }).indexOf('p1!') >= 0, 'opt-out is back');
+})();
 
 console.log('dashboard-wizard tests passed: ' + checks + ' checks');
 }, function (e) { console.error('FAIL ' + (e && e.stack || e)); process.exit(1); });
