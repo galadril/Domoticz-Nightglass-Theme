@@ -399,13 +399,15 @@
         /* url and content widgets: empty config shows their own placeholder */
         { type: 'google-calendar', ddCategory: 'content', band: 'list', needs: 'url', filter: null, max: 1, build: urlCfg('calendarUrl'), family: 'url', label: 'Calendar', custom: true },
         { type: 'rss-feed', ddCategory: 'content', band: 'list', needs: 'url', filter: null, max: 1, build: urlCfg('feedUrl'), family: 'url', label: 'RSS feed', custom: true },
+        /* build() yields {} on purpose (no raw HTML from the wizard); the unused spec fields (needs, max, custom) are for the upcoming Custom mode */
         { type: 'html-widget', ddCategory: 'content', band: 'chart', needs: 'content', filter: null, max: 1,
-          build: function (picks) { var l = pickList(picks); return l.length ? { html: String(l[0]) } : {}; }, family: 'url', label: 'HTML', custom: true },
+          build: function () { return {}; }, family: 'url', label: 'HTML', custom: true },
         { type: 'image-widget', ddCategory: 'content', band: 'tile', needs: 'url', filter: null, max: 1, build: urlCfg('url'), family: 'url', label: 'Image', custom: true },
         { type: 'iframe-embed', ddCategory: 'content', band: 'chart', needs: 'url', filter: null, max: 1, build: urlCfg('url'), family: 'url', label: 'Embed', custom: true }
     ];
     var SPEC_BY_TYPE = {};
     WIDGET_SPECS.forEach(function (sp) { SPEC_BY_TYPE[sp.type] = sp; });
+    var SPEC_BAND_TYPES = { 'quick-stat': 1, 'kwh-top-consumers': 1, 'water-summary': 1 };
 
     /* ── names ─────────────────────────────────────────────────────── */
 
@@ -666,8 +668,8 @@
         if (w === 'dz-device' && it.wide) return 'text';
         if (w === 'dz-device' && it.compact) return 'compact';
         if (w === 'quick-actions') return it.config && it.config.layout ? 'list' : 'kpi';   /* list layout is taller than a kpi */
-        var sp = SPEC_BY_TYPE[w];
-        return sp && sp.band !== 'header' && sp.band !== 'hero' ? sp.band : 'tile';
+        /* only the types added with the spec table use their spec band; every type placed before keeps 'tile' */
+        return SPEC_BAND_TYPES[w] ? SPEC_BY_TYPE[w].band : 'tile';
     }
 
     /* tile order inside a band: summaries first, then controls; per template */
@@ -1406,35 +1408,47 @@
             return list.slice().sort(function (a, b) { return (secRank(a) - secRank(b)) || cmpItems(a, b); }).slice(0, STAT_CAP);
         }
         var statTitle = climate ? 'Temperatures' : 'At a glance';
-        var sensors = ordered(pool.filter(climate ? isTempSensor : isReadOnlySensor)), stat = null;
-        var all = pool.filter(climate ? isTempSensor : isReadOnlySensor);
-        if (hasType('quick-stat', registry) && all.length >= (climate ? STAT_MIN_CLIMATE : STAT_MIN_OVERVIEW)) {
+        var eligible = pool.filter(climate ? isTempSensor : isReadOnlySensor);
+        var sensors = ordered(eligible), statCfg = null, statH = 0;
+        if (hasType('quick-stat', registry) && eligible.length >= (climate ? STAT_MIN_CLIMATE : STAT_MIN_OVERVIEW)) {
             var L = limitsFor('quick-stat', false, registry);
-            stat = synthItem('quick-stat', 'statlist', statTitle, SPEC_BY_TYPE['quick-stat'].build(sensors.map(function (it) { return it.idx; })), 'summary-stat');
-            stat.rowH = clamp(Math.ceil(sensors.length / 2), L.minH, L.maxH);
+            statCfg = SPEC_BY_TYPE['quick-stat'].build(sensors.map(function (it) { return it.idx; }));
+            statH = clamp(Math.ceil(sensors.length / 2), L.minH, L.maxH);
         }
-        var scenes = climate ? [] : ordered(pool.filter(function (it) { return it.kind === 'scene' && it.role === 'scene'; })), acts = null;
+        var scenes = climate ? [] : ordered(pool.filter(function (it) { return it.kind === 'scene' && it.role === 'scene'; })), actCfg = null;
         if (!climate && hasType('quick-actions', registry) && scenes.length >= ACTIONS_MIN) {
-            var cfg = SPEC_BY_TYPE['quick-actions'].build(scenes.map(function (it) {
+            actCfg = SPEC_BY_TYPE['quick-actions'].build(scenes.map(function (it) {
                 return { kind: /^Group$/i.test(String(it.dev && it.dev.Type || '')) ? 'group' : 'scene', idx: it.idx, label: it.name };
             }));
-            acts = synthItem('quick-actions', 'actions', 'Scenes', cfg, 'summary-actions');
+        }
+        /* every candidate gets its own copies; the items and configs are never shared or mutated. folded: the pool items
+           the widget stands in for (the caller reports them as shown inside it) */
+        function mkStat(sectionKey) {
+            var it = synthItem('quick-stat', 'statlist', statTitle, JSON.parse(JSON.stringify(statCfg)), sectionKey);
+            it.rowH = statH; it.folded = sensors; it.listTitle = statTitle;
+            return it;
+        }
+        function mkActs(sectionKey, layout) {
+            var cfg = JSON.parse(JSON.stringify(actCfg));
+            if (layout) cfg.layout = true;
+            var it = synthItem('quick-actions', 'actions', 'Scenes', cfg, sectionKey);
+            it.folded = scenes; it.listTitle = 'Scenes';
+            return it;
         }
         function without(list) { return pool.filter(function (it) { return list.indexOf(it) < 0; }); }
         function sec(key, title, item, band, headerless) {
-            item.section = key;
             return { key: key, title: title, items: [item], bands: [{ band: band, items: [item] }], headerless: !!headerless };
         }
         function actBand(a) { return a.config.layout ? 'list' : 'kpi'; }
-        if (stat && acts) {
-            out.push({ pool: without(sensors.concat(scenes)), sections: [sec('summary-stat', statTitle, stat, 'list'), sec('summary-actions', 'Scenes', acts, actBand(acts), true)] });
+        if (statCfg && actCfg) {
+            var a1 = mkActs('summary-actions');
+            out.push({ pool: without(sensors.concat(scenes)), sections: [sec('summary-stat', statTitle, mkStat('summary-stat'), 'list'), sec('summary-actions', 'Scenes', a1, actBand(a1), true)] });
             /* side by side: one list row, the actions in the list layout */
-            var shared = Object.assign({}, acts, { config: Object.assign({}, acts.config, { layout: true }), section: 'summary-stat' });
-            stat = Object.assign({}, stat, { section: 'summary-stat' });
-            out.push({ pool: without(sensors.concat(scenes)), sections: [{ key: 'summary-stat', title: statTitle, items: [stat, shared], bands: [{ band: 'list', items: [stat, shared] }] }] });
+            var st = mkStat('summary-stat'), shared = mkActs('summary-stat', true);
+            out.push({ pool: without(sensors.concat(scenes)), sections: [{ key: 'summary-stat', title: statTitle, items: [st, shared], bands: [{ band: 'list', items: [st, shared] }] }] });
         }
-        if (stat) out.push({ pool: without(sensors), sections: [sec('summary-stat', statTitle, stat, 'list')] });
-        if (acts && !climate) out.push({ pool: without(scenes), sections: [sec('summary-actions', 'Scenes', acts, actBand(acts), false)] });
+        if (statCfg) out.push({ pool: without(sensors), sections: [sec('summary-stat', statTitle, mkStat('summary-stat'), 'list')] });
+        if (actCfg && !climate) { var a3 = mkActs('summary-actions'); out.push({ pool: without(scenes), sections: [sec('summary-actions', 'Scenes', a3, actBand(a3), false)] }); }
         return out;
     }
 
@@ -1591,7 +1605,18 @@
                         addSkipped.push({ idx: e.idx, name: e.name, reason: 'Over the widget limit (' + o.cap + ')' });
                         return false;
                     });
-                } else addSkipped.push({ idx: it.idx, name: it.name, reason: 'Over the widget limit (' + o.cap + ')' });
+                } else if (!it.folded) addSkipped.push({ idx: it.idx, name: it.name, reason: 'Over the widget limit (' + o.cap + ')' });
+            });
+            /* sensors and scenes folded into a summary list: shown inside it, or not placed when the list was dropped */
+            (pre || []).forEach(function (ps) {
+                ps.items.forEach(function (li) {
+                    if (!li.folded) return;
+                    var gone = lay.dropped.some(function (d) { return d.item === li; });
+                    li.folded.forEach(function (f) {
+                        if (gone) addSkipped.push({ idx: f.idx, name: f.name, reason: 'Over the widget limit (' + o.cap + ')' });
+                        else inRoom.push({ idx: f.idx, name: f.name, kind: f.kind, section: li.section, room: 'in ' + li.listTitle });
+                    });
+                });
             });
             var rows = lay.widgets.reduce(function (a, w) { return Math.max(a, w.y + w.h); }, 0);
             return { lay: lay, inRoom: inRoom, skipped: addSkipped, rows: rows };
@@ -1599,14 +1624,14 @@
 
         /* Summary lists (overview, climate): read-only sensors leave their rooms for one quick-stat, the scenes and
            groups (overview) for one quick-actions. Each way of arranging them is laid out and the shortest wins; the
-           plain layout stays unless one is strictly shorter (overview). Climate always takes its Temperatures list. */
+           plain layout stays unless one is strictly shorter. */
         var chosen = null;
         if (!built && o.summaryLists && (o.template === 'overview' || o.template === 'climate')) {
             var cands = summaryCandidates(pool, o, registry, prep);
-            var base = o.template === 'overview' ? arrange(pool, null) : null, best = base, bestPool = pool;
+            var base = arrange(pool, null), best = base;
             cands.forEach(function (c) {
                 var r = arrange(c.pool, c.sections);
-                if (!best || r.skipped.length < best.skipped.length || (r.skipped.length === best.skipped.length && r.rows < best.rows)) { best = r; bestPool = c.pool; }
+                if (r.skipped.length < best.skipped.length || (r.skipped.length === best.skipped.length && r.rows < best.rows)) { best = r; }
             });
             chosen = best;
         }
@@ -2018,7 +2043,7 @@
             : 'Nothing matches these choices. Go back and pick more rooms or another goal.';
     }
     var P = {
-        BAND_SPEC: BAND_SPEC, SPLITS: SPLITS, rowCounts: rowCounts, fitRow: fitRow, packBands: packBands, bandOf: bandOf,
+        BAND_SPEC: BAND_SPEC, SPLITS: SPLITS, rowCounts: rowCounts, fitRow: fitRow, packBands: packBands, bandOf: bandOf, camerasFrom: camerasFrom,
         assignBands: assignBands, layoutSections: layoutSections, COLS: COLS, MIN_CAP: MIN_CAP, MAX_CAP: MAX_CAP, ROW_HEIGHT: ROW_HEIGHT, ROOM_CAP: ROOM_CAP, GOALS: GOALS, FALLBACK_LIMITS: FALLBACK_LIMITS,
         MESSAGES: MESSAGES, resolveEnergyRoles: resolveEnergyRoles, energyRoles: energyRoles, isUnsetId: isUnsetId,
         classify: classify, generate: generate, summarize: summarize, limitsFor: limitsFor, scaleW: scaleW,
@@ -2081,6 +2106,12 @@
             });
     }
     /* result array of an OK reply; an ERR reply is an error, never an empty list */
+    /* getcameras reply to a plain list sorted by Name (it has no order parameter); anything unexpected is no cameras */
+    function camerasFrom(resp) {
+        var l = Array.isArray(resp) ? resp : [];
+        return l.filter(function (c) { return c && typeof c === 'object'; })
+            .sort(function (a, b) { return String(a.Name || '').localeCompare(String(b.Name || '')); });
+    }
     function getResult(query) {
         return getJson(query).then(function (d) {
             if (d && d.status === 'OK') return d.result || [];
@@ -2171,7 +2202,7 @@
             getResult('type=command&param=getscenes'),
             getResult('type=command&param=getplans'),
             /* cameras for the camera widget; read-only, and a failed read is just no cameras */
-            getResult('type=command&param=getcameras&order=Name').then(function (c) { return Array.isArray(c) ? c : []; }, function () { return []; }),
+            getResult('type=command&param=getcameras').then(camerasFrom, function () { return []; }),
             /* Setup > Settings > Energy Dashboard; read-only. A failed read is told apart from empty settings */
             getJson('type=command&param=getenergydashboarddevices').then(function (d) {
                 return P.energyLoadState(d, false);
@@ -2294,7 +2325,7 @@
     function stepPreview() {
         var r = S.result, n = r.layout.widgets.length, sk = r.skipped, ir = r.inRoomWidget || [];
         var h = '<p class="dzw-lead">' + n + ' widget' + (n === 1 ? '' : 's') + ' on a 24 column grid' +
-            (ir.length ? ', ' + ir.length + ' shown inside room widgets' : '') +
+            (ir.length ? ', ' + ir.length + ' shown inside room and list widgets' : '') +
             (sk.length ? ', ' + sk.length + ' not placed' : '') + '. This is a scaled preview.</p>';
         if (!n) return h + '<p class="dzw-note">' + escUi(P.emptyText(S.goal)) + '</p>';
         h += P.previewLegendHtml({ esc: escUi }) + '<div class="dzw-preview-wrap" tabindex="0" role="region" aria-label="Dashboard preview"><div class="dzw-preview">' + P.previewHtml(r, { esc: escUi, icon: iconFor, devices: S.data ? S.data.devices : [] }) + '</div></div>';
@@ -2303,7 +2334,7 @@
                 return '<li><span>' + escUi(s.name) + '</span> <span class="dzw-hint">' + escUi(note(s)) + '</span></li>';
             }).join('') + (items.length > 60 ? '<li class="dzw-hint">and ' + (items.length - 60) + ' more</li>' : '') + '</ul></details>';
         }
-        if (ir.length) h += list('Shown inside room widgets', ir, function (s) { return s.room || ''; });
+        if (ir.length) h += list('Shown inside room and list widgets', ir, function (s) { return s.room || ''; });
         if (sk.length) h += list('Not placed', sk, function (s) { return s.reason; });
         return h;
     }

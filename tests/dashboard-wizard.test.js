@@ -1688,13 +1688,114 @@ eq(P.pruneExclude(null, ['p1']), []);
 
     /* Climate: four temperature / humidity sensors become one Temperatures list */
     function cl(devs, o) { return P.generate({ plans: PLANS, devices: devs, scenes: [], registry: REG }, Object.assign({ template: 'climate' }, o || {})); }
-    var temps = [1, 2, 3, 4].map(function (i) { return dev(i, 'T' + i, 'Temp', 'x', null, [2]); });
+    var temps = [1, 2, 3, 4].map(function (i) { return dev(i, 'T' + i, 'Temp', 'x', null, [2 + (i % 3)]); });   /* spread over rooms: the list is shorter */
     var cw = cl(temps), cs = cw.layout.widgets.filter(function (w) { return w.type === 'quick-stat'; });
     eq(cs.length, 1); eq(cs[0].config.devices.map(function (d) { return d.idx; }).sort(), ['1', '2', '3', '4']);
     ok(Object.keys(cw.labels).some(function (k) { return cw.labels[k] === 'Temperatures'; }), 'titled Temperatures');
     ok(!cw.layout.widgets.some(function (w) { return w.type === 'dz-device'; }), 'it replaces the compact tiles');
     ok(!cl(temps, { summaryLists: false }).layout.widgets.some(function (w) { return w.type === 'quick-stat'; }), 'option off');
     ok(!cl(temps.slice(0, 3)).layout.widgets.some(function (w) { return w.type === 'quick-stat'; }), 'three sensors stay tiles');
+
+    /* Option off equals the generator from before the summary lists (3a499ba^): a hash of the whole result (layout, ids, placed,
+       skipped, labels) per template / fixture / density / hero, recorded from that generator. Energy for ownerish is left out:
+       its water widget changed type on purpose (golden above). dial / thermostat6 apply with or without summaryLists and no
+       fixture has a lone setpoint or a Thermostat 6, so they are not part of this comparison. */
+    var OFF_ES = { idP1: 1417, idSolar: '1661', idGas: 1434, idWater: 1536, idOutsideTempSensor: 1452, idBatterySoc: 2170, idBatteryWatt: 2169, idBatteryEnergyIn: -1, idBatteryEnergyOut: 0, idBatteryVolt: '' };
+    var OFF_GOLD = {
+        'climate/house/comfortable/hero': 1604145452,
+        'climate/house/comfortable/nohero': 1604145452,
+        'climate/house/dense/hero': 1604145452,
+        'climate/house/dense/nohero': 1604145452,
+        'climate/mixed/comfortable/hero': 3725155387,
+        'climate/mixed/comfortable/nohero': 3725155387,
+        'climate/mixed/dense/hero': 3725155387,
+        'climate/mixed/dense/nohero': 3725155387,
+        'climate/ownerish/comfortable/hero': 2791377750,
+        'climate/ownerish/comfortable/nohero': 2791377750,
+        'climate/ownerish/dense/hero': 2791377750,
+        'climate/ownerish/dense/nohero': 2791377750,
+        'energy/house/comfortable/hero': 3707731671,
+        'energy/house/comfortable/nohero': 3707731671,
+        'energy/house/dense/hero': 2233282185,
+        'energy/house/dense/nohero': 2233282185,
+        'energy/mixed/comfortable/hero': 2756446523,
+        'energy/mixed/comfortable/nohero': 2756446523,
+        'energy/mixed/dense/hero': 3797992713,
+        'energy/mixed/dense/nohero': 3797992713,
+        'insights/house/comfortable/hero': 2371768139,
+        'insights/house/comfortable/nohero': 2371768139,
+        'insights/house/dense/hero': 1280518649,
+        'insights/house/dense/nohero': 1280518649,
+        'insights/mixed/comfortable/hero': 2364557238,
+        'insights/mixed/comfortable/nohero': 2364557238,
+        'insights/mixed/dense/hero': 245113802,
+        'insights/mixed/dense/nohero': 245113802,
+        'insights/ownerish/comfortable/hero': 821349213,
+        'insights/ownerish/comfortable/nohero': 821349213,
+        'insights/ownerish/dense/hero': 573164861,
+        'insights/ownerish/dense/nohero': 573164861,
+        'lights/house/comfortable/hero': 898913656,
+        'lights/house/comfortable/nohero': 898913656,
+        'lights/house/dense/hero': 39401610,
+        'lights/house/dense/nohero': 39401610,
+        'lights/mixed/comfortable/hero': 880479186,
+        'lights/mixed/comfortable/nohero': 880479186,
+        'lights/mixed/dense/hero': 880479186,
+        'lights/mixed/dense/nohero': 880479186,
+        'lights/ownerish/comfortable/hero': 219796806,
+        'lights/ownerish/comfortable/nohero': 219796806,
+        'lights/ownerish/dense/hero': 219796806,
+        'lights/ownerish/dense/nohero': 219796806,
+        'overview/house/comfortable/hero': 1079179721,
+        'overview/house/comfortable/nohero': 898766931,
+        'overview/house/dense/hero': 165255630,
+        'overview/house/dense/nohero': 735760662,
+        'overview/mixed/comfortable/hero': 3120284598,
+        'overview/mixed/comfortable/nohero': 578314406,
+        'overview/mixed/dense/hero': 3120284598,
+        'overview/mixed/dense/nohero': 578314406,
+        'overview/ownerish/comfortable/hero': 3521005877,
+        'overview/ownerish/comfortable/nohero': 1799345024,
+        'overview/ownerish/dense/hero': 3521005877,
+        'overview/ownerish/dense/nohero': 1799345024
+    };
+    Object.keys(OFF_GOLD).forEach(function (key) {
+        var k = key.split('/'), fx = FIXTURES[k[1]];
+        var r = P.generate({ plans: fx.plans, devices: JSON.parse(JSON.stringify(fx.devices)), scenes: fx.scenes, registry: REG, energySettings: k[1] === 'ownerish' ? OFF_ES : undefined },
+                           { template: k[0], density: k[2], hero: k[3] === 'hero', summaryLists: false });
+        eq(P.fnv1a(JSON.stringify(r)), OFF_GOLD[key], 'summaryLists off equals the old generator: ' + key);
+    });
+
+    /* Climate: the Temperatures list only wins when strictly shorter (the big fixture collapses rooms; the list would not) */
+    function rowsMax(r) { return r.layout.widgets.reduce(function (a, w) { return Math.max(a, w.y + w.h); }, 0); }
+    var bigIn = { plans: FIXTURES.big.plans, devices: FIXTURES.big.devices, scenes: FIXTURES.big.scenes, registry: REG };
+    var bigOn = P.generate(bigIn, { template: 'climate', density: 'dense' }), bigOff = P.generate(bigIn, { template: 'climate', density: 'dense', summaryLists: false });
+    ok(rowsMax(bigOn) <= rowsMax(bigOff), 'climate big: ' + rowsMax(bigOn) + ' vs ' + rowsMax(bigOff));
+    eq(rowsMax(bigOn), 9, 'climate big stays at 9 rows (it was 28 with the list always taken)');
+    ok(!bigOn.layout.widgets.some(function (w) { return w.type === 'quick-stat'; }), 'no list when it is longer');
+
+    /* sensors and scenes folded into a list are reported, with the list named; the invariant holds */
+    var fh = FIXTURES.house, fin = { plans: fh.plans, devices: fh.devices, scenes: fh.scenes, registry: REG };
+    var fr = P.generate(fin, {}), fst = fr.layout.widgets.filter(function (w) { return w.type === 'quick-stat'; })[0];
+    ok(fst, 'house overview has the At a glance list');
+    var foldedIn = fr.inRoomWidget.filter(function (e) { return e.room === 'in At a glance'; });
+    eq(foldedIn.map(function (e) { return e.idx; }).sort(), fst.config.devices.map(function (d) { return d.idx; }).sort(), 'every listed sensor is reported');
+    ok(foldedIn.every(function (e) { return e.room === 'in At a glance' && e.name; }), 'note names the list');
+    ok(fr.inRoomWidget.some(function (e) { return e.room === 'in Scenes'; }), 'scenes reported');
+    var seenIdx = {};
+    function kk(e) { return (e.kind === 'scene' ? 's' : 'd') + e.idx; }
+    fr.placed.forEach(function (p) { if (p.idx && p.kind !== 'synthetic') seenIdx[kk(p)] = (seenIdx[kk(p)] || 0) + 1; });
+    fr.inRoomWidget.concat(fr.skipped).forEach(function (e) { if (e.idx) seenIdx[kk(e)] = (seenIdx[kk(e)] || 0) + 1; });
+    ok(Object.keys(seenIdx).every(function (i) { return seenIdx[i] === 1; }), 'each device appears once across placed, in-list and skipped');
+    eq(P.generate(fin, { summaryLists: false }).inRoomWidget.filter(function (e) { return /^in /.test(e.room); }), [], 'nothing folded with the option off');
+    var cwF = P.generate({ plans: PLANS, devices: temps, scenes: [], registry: REG }, { template: 'climate' });
+    ok(cwF.inRoomWidget.length === 4 && cwF.inRoomWidget.every(function (e) { return e.room === 'in Temperatures'; }), 'climate list members reported');
+
+    /* getcameras: sorted by Name client-side, a bad reply is no cameras */
+    eq(P.camerasFrom([{ Name: 'b', idx: '2' }, { Name: 'A', idx: '1' }, null, 5]).map(function (c) { return c.idx; }), ['1', '2']);
+    eq(P.camerasFrom(undefined), []); eq(P.camerasFrom({ status: 'ERR' }), []); eq(P.camerasFrom(null), []);
+    /* html-widget never carries raw HTML from the wizard */
+    eq(P.WIDGET_SPECS.filter(function (x) { return x.type === 'html-widget'; })[0].build(['<script>alert(1)</script>']), {});
 
     /* preview cards of the new families render and escape */
     ['quick-stat', 'quick-actions', 'dial', 'thermostat6', 'setpoint', 'water-summary', 'kwh-top-consumers', 'camera-feed', 'system-status',
