@@ -286,7 +286,8 @@
     var ALERT_COLORS = ['#8a8a8a','#4caf7d', '#f0a832', '#ff7043', '#e05555'];
 
     /* -- Wind direction rotation map ------------------------------ */
-    /* fa-arrow-up points North at 0°. Rotate clockwise for each dir. */
+    /* Compass abbreviation to bearing in degrees (clockwise from North);
+       windGlyphTransform turns a bearing into the fa-wind transform. */
     var WIND_ROTATION = {
         'N': 0, 'NNE': 22, 'NE': 45, 'ENE': 67,
         'E': 90, 'ESE': 112, 'SE': 135, 'SSE': 157,
@@ -352,7 +353,7 @@
         return (rot === undefined) ? null : rot;
     }
 
-    /* Rotation for an icon.  device.Direction is the true bearing in
+    /* Rotation (bearing in degrees) for an icon.  device.Direction is the true bearing in
        degrees and carries no language at all, so prefer it and fall back
        to the letters only for feeds that publish nothing else.        */
     function windRotationForIcon(el, dirStr) {
@@ -362,6 +363,15 @@
             if (!isNaN(deg)) return ((deg % 360) + 360) % 360;
         }
         return windRotationFromStr(dirStr);
+    }
+
+    /* The CSS transform for a wind icon: the bearing from windRotationForIcon
+       (degrees first, compass letters as fallback) through windGlyphTransform,
+       so the PNG-replacement glyph and Domoticz's native glyph (the weather
+       page) are both fa-wind and turn identically.  null when no direction. */
+    function windTransformForIcon(el, dirStr) {
+        var rot = windRotationForIcon(el, dirStr);
+        return (rot === null) ? null : windGlyphTransform(rot);
     }
 
     /* -- Action-button detector ------------------------------------- */
@@ -666,9 +676,9 @@
            scope to read the device's degrees from, and Domoticz swaps the
            <image> on every update, so this runs again with the new letters. */
         if (resolved.type === 'wind') {
-            var svgRot = windRotationFromStr(resolved.dir);
-            if (svgRot !== null) {
-                iEl.style.transform = 'rotate(' + svgRot + 'deg)';
+            var svgTf = windGlyphTransform(windRotationFromStr(resolved.dir));
+            if (svgTf !== null) {
+                iEl.style.transform = svgTf;
                 iEl.style.transformOrigin = '50% 50%';
             }
         }
@@ -809,7 +819,7 @@
             /* Keep the raw letters: they are only meaningful once the UI
                language is known, and the device's own bearing in degrees
                beats them anyway — both are handled at rotation time. */
-            return { type: 'wind', dir: windMatch[1], cls: 'fa-solid fa-arrow-up dz-fa-device dz-wind', color: '#29b6f6' };
+            return { type: 'wind', dir: windMatch[1], cls: 'fa-solid fa-wind dz-fa-device dz-wind', color: '#29b6f6' };
         }
         /* Wind0 / wind48 (calm / generic wind) */
         if (src.indexOf('Wind0.png') !== -1 || src.indexOf('wind48.png') !== -1) {
@@ -1147,8 +1157,8 @@
         } else if (resolved.type === 'wind') {
             icon.className = resolved.cls;
             if (resolved.color) icon.style.color = resolved.color;
-            var rot = windRotationForIcon(img, resolved.dir);
-            if (rot !== null) icon.style.transform = 'rotate(' + rot + 'deg)';
+            var tf = windTransformForIcon(img, resolved.dir);
+            if (tf !== null && icon.style.transform !== tf) icon.style.transform = tf;
             /* Wind icons never went through the override block above, so they
                carry no IDX tag yet — and Drift is the animation they are most
                likely to be given.  Pure DOM, no scope walk. */
@@ -1343,8 +1353,8 @@
         } else if (resolved.type === 'wind') {
             icon.className = resolved.cls;
             icon.style.color = resolved.color || '';
-            var rot = windRotationForIcon(img, resolved.dir);
-            icon.style.transform = (rot !== null) ? 'rotate(' + rot + 'deg)' : '';
+            var tf = windTransformForIcon(img, resolved.dir) || '';
+            if (icon.style.transform !== tf) icon.style.transform = tf;
             applyIconAnim(icon, img.getAttribute('data-dz-dev-idx') || '');
         } else if (resolved.type === 'device') {
             icon.className = resolved.cls;
@@ -1446,8 +1456,8 @@
             } else if (newResolved.type === 'wind') {
                 prevIcon.className = newResolved.cls;
                 prevIcon.style.color = newResolved.color || '';
-                var rot = windRotationForIcon(rImg, newResolved.dir);
-                prevIcon.style.transform = rot !== null ? 'rotate(' + rot + 'deg)' : '';
+                var tf = windTransformForIcon(rImg, newResolved.dir) || '';
+                if (prevIcon.style.transform !== tf) prevIcon.style.transform = tf;
                 applyIconAnim(prevIcon, rImg.getAttribute('data-dz-dev-idx') || '');
             } else if (newResolved.type === 'device') {
                 /* Prefer per-device override if one is configured */
@@ -2211,6 +2221,27 @@
        arrow.  Utility-page wind widgets are unaffected: they render with
        use-glyph="false", i.e. still as a WindNNE.png <img>, which the
        existing replacement path handles unchanged. */
+    /* Transform for the fa-wind glyph.  Bearing is where the wind comes
+       FROM; the glyph must show air flowing toward bearing + 180.  fa-wind's
+       streamlines flow toward east (90 deg) at rest, and scaleX(-1) flips
+       them toward west (270 deg).  Plain: rotate(b + 90).  For a bearing
+       strictly between 0 and 180 (a westward flow) that would turn the glyph
+       upside down, so mirror instead: rotate(b - 90) scaleX(-1) (CSS applies
+       the scale first, then the rotation).  Returns null for a non-number.
+       The PNG-replacement path (dashboard, Dynamic Dashboard, floorplan) draws
+       the same fa-wind glyph and uses this same function. */
+    function windGlyphTransform(bearing) {
+        var b = (typeof bearing === 'number') ? bearing : parseFloat(bearing);
+        if (!isFinite(b)) return null;
+        b = ((b % 360) + 360) % 360;
+        if (b > 0 && b < 180) return 'rotate(' + (b - 90) + 'deg) scaleX(-1)';
+        return 'rotate(' + ((b + 90) % 360) + 'deg)';
+    }
+    window._dzWindPure = { windGlyphTransform: windGlyphTransform,
+                           windRotationFromStr: windRotationFromStr,
+                           windTransformForIcon: windTransformForIcon,
+                           resolveIcon: resolveIcon };
+
     function nativeWindRotation(device) {
         if (!device) return null;
         var deg = parseFloat(device.Direction);
@@ -2227,7 +2258,8 @@
         if (rot === null) return;
 
         if (!glyph.classList.contains('dz-wind')) glyph.classList.add('dz-wind');
-        var tf = 'rotate(' + rot + 'deg)';
+        var tf = windGlyphTransform(rot);
+        if (tf === null) return;
         if (glyph.style.transform !== tf) glyph.style.transform = tf;
     }
 

@@ -96,6 +96,7 @@
         'src/js/statusbar.js',      /* At-a-Glance status bar (also hosts the Attention Center chip) */
         'src/js/events-editor.js',  /* Events editor: language classes + glyphicon swap */
         'src/js/dd-enhance.js',     /* Dynamic Dashboard: glass cards, animations, context menu, fullscreen */
+        'src/js/dashboard-wizard.js',/* Dashboard wizard: wand button on the Dynamic Dashboard toolbar */
         'src/js/tour.js',           /* First-run feature tour — last, so every global it points at exists */
     ];
 

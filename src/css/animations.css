@@ -784,6 +784,36 @@ i.dz-fa-device[data-dz-state="off"] {
     animation: dz-card-flash-off 0.65s ease-out forwards !important;
 }
 
+/* Dynamic Dashboard device cards sit inside an overflow clip (rounded corners),
+   so an outline drawn outside the card is cut on the top and bottom edges. Draw
+   the ring inside the card instead (negative offset = width), only the alpha
+   animates. */
+@keyframes dz-dd-flash-on {
+    0%   { outline-color: rgba(var(--dz-accent-rgb), 0); }
+    30%  { outline-color: rgba(var(--dz-accent-rgb), 0.75); }
+    100% { outline-color: rgba(var(--dz-accent-rgb), 0); }
+}
+
+@keyframes dz-dd-flash-off {
+    0%   { outline-color: rgba(var(--dz-danger-rgb), 0); }
+    30%  { outline-color: rgba(var(--dz-danger-rgb), 0.75); }
+    100% { outline-color: rgba(var(--dz-danger-rgb), 0); }
+}
+
+.dd-dz-device .dz-flash-on,
+.dd-dz-compact .dz-flash-on {
+    outline: 3px solid transparent;
+    outline-offset: -3px;
+    animation: dz-dd-flash-on 0.65s ease-out forwards !important;
+}
+
+.dd-dz-device .dz-flash-off,
+.dd-dz-compact .dz-flash-off {
+    outline: 3px solid transparent;
+    outline-offset: -3px;
+    animation: dz-dd-flash-off 0.65s ease-out forwards !important;
+}
+
 /* Mobile dashboard row flash — outline is unreliable on <tr> elements,
    so use background-color animation instead.                          */
 @keyframes dz-mobile-row-flash-on {

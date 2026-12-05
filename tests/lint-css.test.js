@@ -217,8 +217,8 @@ if (!/\.navbar \.nav > li\s*\{[^}]*transform:\s*none/.test(mobBlock)) {
 /* Compact Dynamic Dashboard tile (#301). Every selector that mentions
    .dd-dz-compact (components.css and doctor.css, comments ignored) must start
    with ".dd-dz-compact .dd-dz-inner" or "html.ng-touch-compact .dd-dz-compact
-   .dd-dz-inner" (the bare ".dd-dz-compact" tile surface rule is the one
-   exception), mention it once and before div.item (a duplicated prefix inside
+   .dd-dz-inner" (the bare form is allowed but unused: compact tiles are
+   painted by the card only), mention it once and before div.item (a duplicated prefix inside
    div.item can never match). The layout contract (grid row, row numbers, static
    timestamp) is asserted below. */
 function readCss(name) {
@@ -241,6 +241,8 @@ function splitSelectors(css) {
 }
 var compactNoComments = readCss('components.css');
 var compactDoctor = readCss('doctor.css');
+/* Drop the @supports / @container / @media openers so the first rule inside one is matched as a rule (their stray closing braces are harmless to the rule regex). */
+function unwrapAt(css) { return css.replace(/@(supports|container|media)\b[^{]*\{/g, ''); }
 var compactFiles = [['components.css', compactNoComments], ['doctor.css', compactDoctor]];
 var compactTotal = 0;
 compactFiles.forEach(function (f) {
@@ -272,7 +274,7 @@ if (!compactTotal) {
 /* Body of the first rule whose selector list contains a selector matching selRe. */
 function compactRuleBodies(selRe) {
     var bodies = [];
-    compactNoComments.replace(/([^{}]+)\{([^}]*)\}/g, function (_, prelude, body) {
+    unwrapAt(compactNoComments).replace(/([^{}]+)\{([^}]*)\}/g, function (_, prelude, body) {
         if (splitSelectors(prelude + '{').some(function (s) { return s.indexOf('.dd-dz-compact') !== -1 && selRe.test(s); })) bodies.push(body);
         return '';
     });
@@ -290,6 +292,22 @@ checks++;
 if (!/\.dd-dz-compact[^{]*\.dz-time\s*\{[^}]*position:\s*static/.test(compactNoComments)) {
     fail('components.css: the .dd-dz-compact footer timestamp (.dz-time) must be position: static (#301)');
 }
+/* Compact rules change layout and size, not the effects of a normal tile (#301):
+   transform / will-change disable the tilt and hover lift, and a transparent
+   background or border:none on the card removes its surface, accent and ring. */
+unwrapAt(compactNoComments + '\n' + compactDoctor).replace(/([^{}]+)\{([^}]*)\}/g, function (_, prelude, body) {
+    var sels = splitSelectors(prelude + '{').filter(function (s) { return s.indexOf('.dd-dz-compact') !== -1; });
+    if (!sels.length) return '';
+    var onCard = sels.some(function (s) { return /(div\.item(\.itemBlock)?|\.itemBlock)(:hover|\.dz-temp-accent\.dz-range-gradient)*$/.test(s) || /\.itemBlock:hover > div\.item$/.test(s); });
+    if (/(^|[;\s])(transform|will-change)\s*:[^;]*!important/.test(body) ||
+        (onCard && /(^|[;\s])(border|background)\s*:\s*(none|transparent)/.test(body)) ||
+        (onCard && /(^|[;\s])background-color\s*:\s*transparent/.test(body)) ||
+        /(^|[;\s])animation(-name)?\s*:\s*none/.test(body) ||
+        (sels.some(function (s) { return /::after$/.test(s); }) && /(^|[;\s])display\s*:\s*none/.test(body))) {
+        fail('components.css: a .dd-dz-compact rule disables a normal-tile effect (transform / will-change / transparent card): ' + sels[0].slice(0, 90) + ' (#301)');
+    }
+    return '';
+});
 compactHas(/td:first-child$/, /grid-column:\s*1\s*\/\s*-1/, 'the name cell (td:first-child) must span grid-column: 1 / -1');
 compactHas(/td:first-child$/, /grid-row:\s*1\s*;/, 'the name cell (td:first-child) must sit in grid-row: 1');
 compactHas(/td#bigtext$/, /grid-row:\s*2\s*;/, 'the value cell (td#bigtext) must sit in grid-row: 2');

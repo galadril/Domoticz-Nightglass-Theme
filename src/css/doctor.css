@@ -919,3 +919,67 @@ body table[id^="itemtable"] tr .ui-slider .ui-slider-handle:focus-visible,
         height: calc(36px * var(--ng-icon-scale, 1)) !important;
     }
 }
+
+/* Short compact cell (w2 h2): the icon cell is 32px visually (see the
+   container block in components.css) so the footer fits; the 44px touch target
+   comes from an invisible ::before that overflows the cell. That needs
+   overflow: visible, which would let the hold-to-switch fill (cards.css) spill
+   over the chip, value and footer, so here the fill is clipped by itself: the
+   ::after is the cell's own box with the cell's radius, and the circle grows
+   through clip-path (circle(80%) of a square = the 160% circle at scale 1;
+   108% = the 1.35x bloom) instead of transform. Not browser-verified. */
+@media (pointer: coarse) {
+    @supports (container-type: size) {
+        @container (max-height: 100px) {
+            .dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td:is(#img, #img1, #img2, #img3),
+            html.ng-touch-compact .dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td:is(#img, #img1, #img2, #img3) {
+                width: calc(32px * min(var(--ng-icon-scale, 1), 1)) !important;
+                height: calc(32px * min(var(--ng-icon-scale, 1), 1)) !important;
+                overflow: visible !important;
+            }
+            .dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td:is(#img, #img1, #img2, #img3)::before {
+                content: "";
+                position: absolute;
+                top: -6px;
+                right: -6px;
+                bottom: -6px;
+                left: -6px;
+            }
+            .dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td:is(#img, #img1, #img2, #img3).dz-hold::after,
+            .dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td:is(#img, #img1, #img2, #img3).dz-hold-fired::after {
+                inset: 0;
+                margin: 0;
+                width: auto;
+                aspect-ratio: auto;
+                border-radius: inherit;
+                transform: none;
+            }
+            .dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td:is(#img, #img1, #img2, #img3).dz-hold::after {
+                animation-name: dzHoldFillClip;
+            }
+            .dd-dz-compact .dd-dz-inner table:is(#itemtable, #itemtablenotype, #itemtablenostatus, #itemtablesmall, #itemtabledoubleicon, #itemtabletrippleicon, #itemtablesmalldoubleicon, #itemtablesmalltrippleicon) tr > td:is(#img, #img1, #img2, #img3).dz-hold-fired::after {
+                animation-name: dzHoldFiredClip;
+            }
+        }
+    }
+}
+@keyframes dzHoldFillClip {
+    from { clip-path: circle(0%);  opacity: 0.55; }
+    to   { clip-path: circle(80%); opacity: 0.30; }
+}
+@keyframes dzHoldFiredClip {
+    from { clip-path: circle(80%);  opacity: 0.65; }
+    to   { clip-path: circle(108%); opacity: 0;    }
+}
+
+/* Dashboard wizard: controls are 44px on a coarse pointer, mouse-sized in the Compact touch size. */
+@media (pointer: coarse) {
+    .dzw-btn, .dzw-chip, .dzw-stop, .dzw-x, .dzw-input, .dzw-goal, .dd-toolbar .dzw-wand-btn { min-width: 44px; min-height: 44px; }
+    .dzw-check { min-height: 44px; }
+    .dzw-skipped summary { min-height: 44px; padding: var(--dz-sp-3) 0; box-sizing: border-box; }
+    .dzw-check input { width: 22px; height: 22px; }
+    html.ng-touch-compact .dzw-btn, html.ng-touch-compact .dzw-chip, html.ng-touch-compact .dzw-stop,
+    html.ng-touch-compact .dzw-x, html.ng-touch-compact .dzw-input, html.ng-touch-compact .dd-toolbar .dzw-wand-btn { min-width: 36px; min-height: 36px; }
+    html.ng-touch-compact .dzw-check { min-height: 36px; }
+    html.ng-touch-compact .dzw-skipped summary { min-height: 36px; padding: var(--dz-sp-2) 0; }
+}
