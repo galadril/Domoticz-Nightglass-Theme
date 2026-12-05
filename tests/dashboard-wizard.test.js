@@ -218,8 +218,16 @@ function ownerDevices() {
 })();
 
 /* ── invariants ── */
+/* the main area and the room side panel (res.panel) are separate regions: the main one is contiguous from y 0 with gaps only at a row end
+   (measured from its left edge), the panel is one column of stacked rooms */
+function regionsOf(res) {
+    var pan = res.panel || null, inPanel = {};
+    if (pan) pan.ids.forEach(function (id) { inPanel[id] = 1; });
+    return { pan: pan, xOff: pan && pan.side === 'left' ? pan.w : 0, mainW: pan ? 24 - pan.w : 24,
+             main: res.layout.widgets.filter(function (w) { return !inPanel[w.id]; }), side: res.layout.widgets.filter(function (w) { return inPanel[w.id]; }) };
+}
 function invariants(res, regOrNull, o, label) {
-    var ws = res.layout.widgets, ids = {};
+    var ws = res.layout.widgets, ids = {}, R = regionsOf(res);
     ok(ws.length <= o.cap, label + ' cap');
     ws.forEach(function (w, i) {
         ok(!ids[w.id], label + ' unique id'); ids[w.id] = 1;
@@ -235,14 +243,32 @@ function invariants(res, regOrNull, o, label) {
         }
     });
     var rows = {};
-    ws.forEach(function (w) { (rows[w.y] = rows[w.y] || []).push(w); });
+    R.main.forEach(function (w) {
+        ok(w.x >= R.xOff && w.x + w.w <= R.xOff + R.mainW, label + ' main widget inside the main area');
+        (rows[w.y] = rows[w.y] || []).push(w);
+    });
     var ys = Object.keys(rows).map(Number).sort(function (a, b) { return a - b; }), y = 0;
     ys.forEach(function (ry) {
         eq(ry, y, label + ' contiguous y');
-        var row = rows[ry].sort(function (a, b) { return a.x - b.x; }), x = 0;
+        var row = rows[ry].sort(function (a, b) { return a.x - b.x; }), x = R.xOff;
         row.forEach(function (w) { eq(w.x, x, label + ' gaps only at row end'); x += w.w; eq(w.h, row[0].h, label + ' one h per row'); });
         y += row[0].h;
     });
+    if (R.pan) {
+        var RL = P.limitsFor('dz-room', false, regOrNull), py = 0;
+        ok(R.side.length > 0 && R.main.length > 0, label + ' a panel has rooms and a main area');
+        eq(R.pan.x, R.pan.side === 'left' ? 0 : 24 - R.pan.w, label + ' panel x');
+        ok(R.pan.w >= 6 && R.pan.w >= RL.minW && (R.pan.w === 6 || R.pan.w === 8), label + ' panel width');
+        R.side.forEach(function (w) {
+            eq(w.type, 'dz-room', label + ' panel holds rooms'); eq([w.x, w.w], [R.pan.x, R.pan.w], label + ' rooms share one x and w');
+            eq(w.y, py, label + ' rooms stack'); py += w.h;
+            ok(w.h >= 4 && w.h <= 20, label + ' room h');
+            eq([w.config.layout, w.config.showTabs], [true, false], label + ' panel room config');
+            eq(res.bands[w.id], 'panel', label + ' panel band tag');
+        });
+        R.main.forEach(function (w) { ok(R.pan.side === 'right' ? w.x + w.w <= 24 - R.pan.w : w.x >= R.pan.w, label + ' main beside the panel'); });
+        eq(res.layout.widgets.slice(R.pan.side === 'left' ? 0 : R.main.length).slice(0, R.side.length).map(function (w) { return w.id; }), R.pan.ids, label + ' panel emit order');
+    }
     var seen = {};
     res.placed.forEach(function (p) { ok(!seen[p.id], 'placed unique'); seen[p.id] = 1; });
 }
@@ -318,7 +344,7 @@ eq(P.generate({ plans: [], devices: [], scenes: [], registry: REG }, {}).layout.
     for (var p = 1; p <= 13; p++) plans.push({ idx: String(p), Name: 'P' + p, Order: String(p) });
     for (var p2 = 1; p2 <= 12; p2++) devs.push(dev(2000 + p2, 'One ' + p2, 'Light/Switch', 'Switch', 'Dimmer', [p2]));
     for (var k = 0; k < 20; k++) devs.push(dev(2100 + k, 'Crowd ' + k, 'Light/Switch', 'Switch', 'Dimmer', [13]));
-    var r = P.generate({ plans: plans, devices: devs, scenes: [], registry: REG }, { template: 'lights', cap: 24 });
+    var r = P.generate({ plans: plans, devices: devs, scenes: [], registry: REG }, { template: 'lights', cap: 24, roomPanel: 'off' });
     ok(r.layout.widgets.length <= 24);
     eq(r.inRoomWidget, []); eq(r.skipped.length, 20);
     ok(r.skipped.every(function (s) { return /widget limit/.test(s.reason) && /^Crowd/.test(s.name); }));
@@ -732,13 +758,15 @@ eq(P.generate({ plans: [], devices: [], scenes: [], registry: REG }, {}).layout.
                 [true, false].forEach(function (compact) {
                     [24, 48].forEach(function (cap) {
                         [REG, null].forEach(function (reg) {
-                            var label = fx + '/' + tpl + '/' + dens + '/' + compact + '/' + cap + (reg ? '/reg' : '/fb');
+                          [['off', 'right'], ['auto', 'right'], ['auto', 'left'], ['all', 'right'], ['all', 'left']].forEach(function (rp) {
+                            var label = fx + '/' + tpl + '/' + dens + '/' + compact + '/' + cap + (reg ? '/reg' : '/fb') + '/' + rp.join('-');
                             var input = { plans: FIXTURES[fx].plans, devices: FIXTURES[fx].devices, scenes: FIXTURES[fx].scenes, registry: reg };
-                            var opts = { template: tpl, density: dens, compact: compact, cap: cap };
+                            var opts = { template: tpl, density: dens, compact: compact, cap: cap, roomPanel: rp[0], panelSide: rp[1] };
                             var res = P.generate(input, opts);
                             eq(P.generate(input, opts), res, label + ' deterministic');
                             invariants(res, reg, { cap: cap }, label);
-                            var ws = res.layout.widgets, rows = {};
+                            if (rp[0] === 'off' || /^(energy|insights|climate)$/.test(tpl)) eq(res.panel, null, label + ' no panel');
+                            var R = regionsOf(res), ws = R.main, rows = {};
                             ws.forEach(function (w) { (rows[w.y] = rows[w.y] || []).push(w); });
                             ws.forEach(function (w) {
                                 if (w.type === 'text-note') ok(res.labels[w.id], label + ' no empty text-note');
@@ -750,8 +778,8 @@ eq(P.generate({ plans: [], devices: [], scenes: [], registry: REG }, {}).layout.
                             });
                             Object.keys(rows).forEach(function (y) {
                                 var row = rows[y], sum = row.reduce(function (a, w) { return a + w.w; }, 0), h = row[0].h;
-                                if (sum < 24) ok(res.warnings.some(function (w) { return w.y === +y && w.gap === 24 - sum; }), label + ' gap is in warnings (y ' + y + ')');
-                                if (row[0].type === 'text-note') { eq(h, SPEC.header.h, label + ' header h'); eq(row.length, 1); eq(row[0].w, 24); }
+                                if (sum < R.mainW) ok(res.warnings.some(function (w) { return w.y === +y && w.gap === R.mainW - sum; }), label + ' gap is in warnings (y ' + y + ')');
+                                if (row[0].type === 'text-note') { eq(h, SPEC.header.h, label + ' header h'); eq(row.length, 1); eq(row[0].w, R.mainW); }
                                 else {
                                     var degraded = res.warnings.some(function (w) { return w.y === +y && w.degraded; });
                                     var tags = row.map(function (w) { return res.bands[w.id]; });
@@ -761,7 +789,8 @@ eq(P.generate({ plans: [], devices: [], scenes: [], registry: REG }, {}).layout.
                                 }
                                 checked++;
                             });
-                            res.warnings.forEach(function (w) { ok(rows[w.y], label + ' warning points at a row'); });
+                            res.warnings.forEach(function (w) { ok(w.panel || rows[w.y], label + ' warning points at a row'); });
+                          });
                         });
                     });
                 });
@@ -841,7 +870,7 @@ function totalRows(res) { return res.layout.widgets.reduce(function (a, w) { ret
     var hf = houseFixture(), input = { plans: hf.plans, devices: hf.devices, scenes: hf.scenes, registry: REG };
     /* no density option means dense */
     /* the pre-summary layout: Summary lists off (the new default adds an "At a glance" row, tested below) */
-    function g(o) { return P.generate(input, Object.assign({ summaryLists: false }, o)); }
+    function g(o) { return P.generate(input, Object.assign({ summaryLists: false, roomPanel: 'off' }, o)); }
     eq(g({}), g({ density: 'dense' }), 'dense is the default');
     ok(JSON.stringify(g({})) !== JSON.stringify(g({ density: 'comfortable' })), 'comfortable differs');
     var dflt = g({}), ws = dflt.layout.widgets;
@@ -886,12 +915,12 @@ function totalRows(res) { return res.layout.widgets.reduce(function (a, w) { ret
     /* two room-only sections side by side share a row (3 per row), a lone one is full width */
     var rp = [], rd = [];
     for (var ri = 1; ri <= 4; ri++) { rp.push({ idx: String(ri), Name: 'R' + ri, Order: String(ri) }); for (var rj = 0; rj < 13; rj++) rd.push(dev(ri * 100 + rj, 'x' + ri + '_' + rj, 'Light/Switch', 'Switch', 'Dimmer', [ri])); }
-    eq(rowsOf(P.generate({ plans: rp, devices: rd, scenes: [], registry: REG }, { template: 'lights' })).map(function (r) { return r.map(function (w) { return w.w; }); }), [[12, 12], [12, 12]], 'four rooms: 2 + 2');
-    eq(rowsOf(P.generate({ plans: rp.slice(0, 3), devices: rd.slice(0, 39), scenes: [], registry: REG }, { template: 'lights' })).map(function (r) { return r.map(function (w) { return w.w; }); }), [[8, 8, 8]], 'three rooms in a row of w8');
-    eq(rowsOf(P.generate({ plans: rp.slice(0, 1), devices: rd.slice(0, 13), scenes: [], registry: REG }, { template: 'lights' })).map(function (r) { return r.map(function (w) { return w.w; }); }), [[24]]);
+    eq(rowsOf(P.generate({ plans: rp, devices: rd, scenes: [], registry: REG }, { template: 'lights', roomPanel: 'off' })).map(function (r) { return r.map(function (w) { return w.w; }); }), [[12, 12], [12, 12]], 'four rooms: 2 + 2');
+    eq(rowsOf(P.generate({ plans: rp.slice(0, 3), devices: rd.slice(0, 39), scenes: [], registry: REG }, { template: 'lights', roomPanel: 'off' })).map(function (r) { return r.map(function (w) { return w.w; }); }), [[8, 8, 8]], 'three rooms in a row of w8');
+    eq(rowsOf(P.generate({ plans: rp.slice(0, 1), devices: rd.slice(0, 13), scenes: [], registry: REG }, { template: 'lights', roomPanel: 'off' })).map(function (r) { return r.map(function (w) { return w.w; }); }), [[24]]);
     /* a room between normal sections keeps its place */
     var mixed = rd.slice(0, 13).concat([dev(900, 'Solo', 'Light/Switch', 'Switch', 'Dimmer', [2])]);
-    eq(P.generate({ plans: rp, devices: mixed, scenes: [], registry: REG }, { template: 'lights' }).layout.widgets.map(function (w) { return w.type; }), ['dz-room', 'text-note', 'dz-device']);
+    eq(P.generate({ plans: rp, devices: mixed, scenes: [], registry: REG }, { template: 'lights', roomPanel: 'off' }).layout.widgets.map(function (w) { return w.type; }), ['dz-room', 'text-note', 'dz-device']);
     /* comfortable: no spacers either, old heights */
     var cmf = g({ density: 'comfortable' });
     ok(cmf.layout.widgets.every(function (w) { return w.type !== 'text-note' || cmf.labels[w.id]; }), 'comfortable has no spacers');
@@ -1638,7 +1667,7 @@ eq(P.pruneExclude(null, ['p1']), []);
     /* Overview: summary lists */
     function rowsOf(r) { return r.layout.widgets.reduce(function (a, w) { return Math.max(a, w.y + w.h); }, 0); }
     function sigOf(r) { return P.fnv1a(JSON.stringify(r.layout.widgets.map(function (w) { return [w.type, w.x, w.y, w.w, w.h]; })) + JSON.stringify(r.labels)); }
-    var on = P.generate(hin, {}), off = P.generate(hin, { summaryLists: false });
+    var on = P.generate(hin, { roomPanel: 'off' }), off = P.generate(hin, { summaryLists: false, roomPanel: 'off' });
     var stat = on.layout.widgets.filter(function (w) { return w.type === 'quick-stat'; }), acts = on.layout.widgets.filter(function (w) { return w.type === 'quick-actions'; });
     eq([stat.length, acts.length], [1, 1], 'At a glance and the scenes block');
     ok(stat[0].config.devices.length >= 3 && stat[0].config.devices.length <= 16, 'stat list size');
@@ -1659,11 +1688,11 @@ eq(P.pruneExclude(null, ['p1']), []);
         });
     });
     /* option off equals the layout from before the option existed (hash of the pre-change generator's output) */
-    eq(sigOf(P.generate(hin, { summaryLists: false })), 4105302028, 'dense output unchanged with the option off');
-    eq(sigOf(P.generate(hin, { summaryLists: false, density: 'comfortable' })), 3437921412, 'comfortable output unchanged with the option off');
+    eq(sigOf(P.generate(hin, { summaryLists: false, roomPanel: 'off' })), 4105302028, 'dense output unchanged with the option off');
+    eq(sigOf(P.generate(hin, { summaryLists: false, density: 'comfortable', roomPanel: 'off' })), 3437921412, 'comfortable output unchanged with the option off');
     /* a registry without the two widgets gives the same result as the option off */
     var bare = { plans: hf.plans, devices: hf.devices, scenes: hf.scenes, registry: registryOf({}, ['quick-stat', 'quick-actions']) };
-    eq(sigOf(P.generate(bare, {})), 4105302028, 'no quick-stat / quick-actions in the registry: today\'s layout');
+    eq(sigOf(P.generate(bare, { roomPanel: 'off' })), 4105302028, 'no quick-stat / quick-actions in the registry: today\'s layout');
     /* too few sensors: nothing is added */
     var few = P.generate({ plans: PLANS, devices: small().devices, scenes: [], registry: REG }, {});
     ok(!few.layout.widgets.some(function (w) { return w.type === 'quick-stat'; }), 'no stat list under 3 sensors');
@@ -1762,7 +1791,8 @@ eq(P.pruneExclude(null, ['p1']), []);
     Object.keys(OFF_GOLD).forEach(function (key) {
         var k = key.split('/'), fx = FIXTURES[k[1]];
         var r = P.generate({ plans: fx.plans, devices: JSON.parse(JSON.stringify(fx.devices)), scenes: fx.scenes, registry: REG, energySettings: k[1] === 'ownerish' ? OFF_ES : undefined },
-                           { template: k[0], density: k[2], hero: k[3] === 'hero', summaryLists: false });
+                           { template: k[0], density: k[2], hero: k[3] === 'hero', summaryLists: false, roomPanel: 'off' });
+        ok(r.panel === null, 'no panel with the option off'); delete r.panel;   /* the hashes are from before the panel key existed */
         eq(P.fnv1a(JSON.stringify(r)), OFF_GOLD[key], 'summaryLists off equals the old generator: ' + key);
     });
 
@@ -1803,6 +1833,116 @@ eq(P.pruneExclude(null, ['p1']), []);
         var html = P.previewCardHtml({ id: 'w', type: t, x: 0, y: 0, w: 8, h: 4, config: { devices: [{ idx: '1' }], actions: [{ type: 'scene', label: '<img src=x>' }] } }, {}, { esc: win.ngEsc });
         ok(html.indexOf('dzw-pv') >= 0 && html.indexOf('<img') < 0, t + ' card renders without raw markup');
     });
+})();
+
+/* ── room side panel ── */
+(function () {
+    function gen(fx, o, reg) { return P.generate({ plans: fx.plans, devices: JSON.parse(JSON.stringify(fx.devices)), scenes: fx.scenes || [], registry: reg === undefined ? REG : reg }, o); }
+    var hf = houseFixture();
+
+    /* panelHeights: stretches to the main area, never below natural, reports overflow, deterministic */
+    [[[8, 4, 6], 30], [[4], 20], [[4, 4], 12], [[10, 12, 6], 40], [[5, 7], 9], [[4, 4, 4, 4], 15]].forEach(function (c) {
+        var r = P.panelHeights(c[0], c[1], 4, 20), sum = r.heights.reduce(function (a, b) { return a + b; }, 0), nat = c[0].reduce(function (a, b) { return a + b; }, 0);
+        eq(P.panelHeights(c[0], c[1], 4, 20), r, 'panelHeights is deterministic');
+        r.heights.forEach(function (h, i) { ok(h >= c[0][i] && h <= 20, 'never below natural, never above max: ' + h); });
+        if (nat < c[1] && c[0].length * 20 >= c[1]) { eq(sum, c[1], 'stretches to the main height ' + c[1]); eq(r.overflow, 0); }
+        if (nat >= c[1]) { eq(r.heights, c[0], 'natural heights when the panel is taller'); eq(r.overflow, nat - c[1]); }
+    });
+    eq(P.panelHeights([4], 30, 4, 20), { heights: [20], overflow: 0 }, 'capped at maxH (the panel then ends above the main area)');
+    eq(P.panelHeights([4, 8], 24, 4, 20).heights, [8, 16], 'in proportion to the naturals');
+    eq(P.panelHeights([], 10, 4, 20), { heights: [], overflow: 0 });
+    eq([P.roomNaturalH(0), P.roomNaturalH(13), P.roomNaturalH(100)], [4, 8, 20]);
+
+    /* scaleSplit / fitRow on a narrower area */
+    eq(P.scaleSplit([5, 5, 5, 5, 4], 24), [5, 5, 5, 5, 4], 'at 24 the split is unchanged');
+    [18, 16].forEach(function (cols) {
+        Object.keys(P.SPLITS).forEach(function (n) {
+            P.SPLITS[n].forEach(function (sp) {
+                var sc = P.scaleSplit(sp, cols);
+                eq(sc.length, sp.length); eq(sc.reduce(function (a, b) { return a + b; }, 0), cols, 'split ' + sp + ' at ' + cols);
+                ok(sc.every(function (w) { return w >= 1; }));
+            });
+        });
+        var tl = { limits: P.limitsFor('dz-device', false, null) }, row = P.fitRow([tl, tl, tl], 3, null, cols);
+        eq(row.widths.reduce(function (a, b) { return a + b; }, 0) + row.gap, cols, 'fitRow fills ' + cols);
+        eq(row.gap, 0);
+    });
+    eq(P.splitsFor(P.SPLITS, 24), P.SPLITS); eq(P.splitsFor([[12, 12]], 18), [[9, 9]]);
+    var tl3 = { limits: P.limitsFor('dz-device', false, null) };
+    eq(P.fitRow([tl3, tl3, tl3], 3), P.fitRow([tl3, tl3, tl3], 3, null, 24), 'cols defaults to 24');
+
+    /* off, or auto with nothing collapsed: today's output, key for key (the golden hashes cover the rest) */
+    Object.keys(FIXTURES).forEach(function (fx) {
+        ALL.forEach(function (tpl) {
+            ['dense', 'comfortable'].forEach(function (d) {
+                var off = gen(FIXTURES[fx], { template: tpl, density: d, roomPanel: 'off' }), auto = gen(FIXTURES[fx], { template: tpl, density: d });
+                eq(off.panel, null);
+                if (!auto.panel) eq(auto, off, fx + '/' + tpl + '/' + d + ': auto without a panel equals off');
+            });
+        });
+    });
+    var small1 = gen({ plans: PLANS, devices: small().devices }, {}), small0 = gen({ plans: PLANS, devices: small().devices }, { roomPanel: 'off' });
+    eq(small1, small0, 'no room collapses: auto is off'); eq(small1.panel, null);
+
+    /* house overview, auto: one room, x18 w6, h from panelHeights, the main area is 18 wide */
+    ['dense', 'comfortable'].forEach(function (d) {
+        var a = gen(hf, { density: d, summaryLists: false }), R = regionsOf(a), room = R.side[0];
+        eq(a.panel.ids, [room.id]); eq([a.panel.side, a.panel.x, a.panel.w], ['right', 18, 6]);
+        eq([room.x, room.y, room.w], [18, 0, 6]);
+        var mainH = R.main.reduce(function (m, w) { return Math.max(m, w.y + w.h); }, 0);
+        eq(room.h, P.panelHeights([P.roomNaturalH(13)], mainH, 4, 20).heights[0], 'room h from panelHeights');
+        eq(room.config, { planIdx: '6', layout: true, showTabs: false }, d + ' panel room config');
+        ok(totalRows(a) <= 30, 'house with a panel stays compact: ' + totalRows(a));
+        ok(!a.layout.widgets.some(function (w) { return w.type === 'text-note' && a.labels[w.id] === 'Office'; }));
+        invariants(a, REG, { cap: 48 }, 'house panel ' + d);
+        eq(a.inRoomWidget.filter(function (e) { return e.section === '6'; }).length, 13);
+        var pv = P.previewHtml(a, { esc: win.ngEsc });
+        ok(pv.indexOf('grid-column:19 / span 6') >= 0, 'preview places the panel at column 19');
+    });
+    var left = gen(hf, { roomPanel: 'auto', panelSide: 'left', panelW: 8, summaryLists: false });
+    eq([left.panel.side, left.panel.x, left.panel.w], ['left', 0, 8]);
+    ok(left.layout.widgets.filter(function (w) { return w.type !== 'dz-room'; }).every(function (w) { return w.x >= 8 && w.x + w.w <= 24; }), 'main starts after a left panel');
+    eq(left.layout.widgets[0].type, 'dz-room', 'left panel first in the list');
+    ok(P.previewHtml(left, { esc: win.ngEsc }).indexOf('grid-column:1 / span 8') >= 0);
+    eq(gen(hf, { panelW: 7 }).panel.w, 6, 'panelW is 6 or 8'); eq(gen(hf, { panelSide: 'up' }).panel.side, 'right');
+    ['energy', 'insights', 'climate'].forEach(function (t) { eq(gen(hf, { template: t, roomPanel: 'all' }).panel, null, t + ' never gets a panel'); });
+
+    /* a registry without dz-room, or the main area empty (one big room): no panel */
+    eq(gen(hf, {}, registryOf({}, ['dz-room'])).panel, null);
+    var l40 = P.generate({ plans: PLANS, devices: lights40(), scenes: [], registry: REG }, { template: 'lights' });
+    eq(l40.panel, null); eq([l40.layout.widgets.length, l40.layout.widgets[0].w, l40.layout.widgets[0].config], [1, 24, { planIdx: '2', layout: true }], 'main area empty: full-width room as before');
+    eq(P.generate({ plans: PLANS, devices: lights40(), scenes: [], registry: REG }, { template: 'lights', roomPanel: 'all', panelSide: 'left' }).panel, null);
+
+    /* all: every room, also one whose items moved to the hero row; devices of a room go to the room */
+    var noWR = JSON.parse(JSON.stringify(hf)); noWR.devices = noWR.devices.filter(function (d) { return d.Name !== 'Wind' && d.Name !== 'Rain'; });
+    var all = gen(noWR, { roomPanel: 'all', panelSide: 'left' });
+    var rooms = all.layout.widgets.filter(function (w) { return w.type === 'dz-room'; });
+    eq(rooms.map(function (w) { return w.config.planIdx; }), ['2', '3', '4', '5', '6'], 'every room, Buiten included (its only device is in the hero row)');
+    eq(all.panel.ids.length, 5); invariants(all, REG, { cap: 48 }, 'all/left');
+    eq(all.warnings.filter(function (w) { return w.panel; }), [{ panel: true, overflow: 20 }], 'a panel taller than the main area is a warning');
+    eq(all.skipped, []);
+    var offAll = gen(noWR, { roomPanel: 'off' });
+    ok(offAll.layout.widgets.filter(function (w) { return w.type === 'dz-room'; }).length === 1, 'off keeps only the big room');
+
+    /* cap: the panel rooms are budgeted before the main sections; a room that does not fit leaves its devices in skipped */
+    (function () {
+        var plans = [{ idx: '90', Name: 'Buiten', Order: '0' }], devs = [dev(8000, 'Buiten temp', 'Temp', 'x', null, [90])];
+        for (var p = 1; p <= 30; p++) {
+            plans.push({ idx: String(p), Name: 'R' + p, Order: String(p) });
+            for (var k = 0; k < 13; k++) devs.push(dev(p * 100 + k, 'D' + p + '_' + k, 'Light/Switch', 'Switch', 'Dimmer', [p]));
+        }
+        var r = P.generate({ plans: plans, devices: devs, scenes: [], registry: REG }, { cap: 24, summaryLists: false });
+        ok(r.panel, 'hero keeps the main area alive'); invariants(r, REG, { cap: 24 }, 'cap 24 panel');
+        var nRooms = r.layout.widgets.filter(function (w) { return w.type === 'dz-room'; }).length, nHero = r.layout.widgets.length - nRooms;
+        eq(nRooms + nHero, 24); ok(nRooms > 0 && nRooms < 30, 'some rooms dropped: ' + nRooms);
+        eq(r.skipped.length, (30 - nRooms) * 13, 'a dropped room puts its 13 devices into skipped');
+        ok(r.skipped.every(function (e) { return /widget limit/.test(e.reason); }));
+        ok(r.warnings.some(function (w) { return w.panel && w.overflow > 0; }), 'a very tall panel is a warning');
+        /* rooms first: with room-only sections plus a plain one, the plain section is what loses its budget */
+        var r2 = P.generate({ plans: plans.slice(0, 4).concat([{ idx: '77', Name: 'Small', Order: '9' }]), devices: devs.filter(function (d) { return d.Name === 'Buiten temp' || d.Name.indexOf('D1_') === 0 || d.Name.indexOf('D2_') === 0 || d.Name.indexOf('D3_') === 0; }).concat([dev(7700, 'Solo', 'Light/Switch', 'Switch', 'Dimmer', [77])]), scenes: [], registry: REG }, { cap: 24, summaryLists: false });
+        eq(r2.layout.widgets.filter(function (w) { return w.type === 'dz-room'; }).length, 3);
+        eq(r2.skipped, []);
+    })();
 })();
 
 console.log('dashboard-wizard tests passed: ' + checks + ' checks');

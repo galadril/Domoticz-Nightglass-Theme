@@ -433,8 +433,10 @@
         opts = opts || {};
         var cap = parseInt(opts.cap, 10);
         if (!isFinite(cap)) cap = DEFAULT_CAP;
+        var template = TEMPLATES.indexOf(opts.template) >= 0 ? opts.template : 'overview';
+        var panelW = parseInt(opts.panelW, 10);
         return {
-            template: TEMPLATES.indexOf(opts.template) >= 0 ? opts.template : 'overview',
+            template: template,
             period: PERIODS.indexOf(opts.period) >= 0 ? opts.period : DEFAULT_PERIOD,
             density: opts.density === 'comfortable' ? 'comfortable' : 'dense',
             compact: opts.compact !== false,
@@ -442,6 +444,11 @@
             hero: opts.hero !== false,
             summaryLists: opts.summaryLists !== false,
             cap: clamp(cap, MIN_CAP, MAX_CAP),
+            /* room side panel: overview and lights only (energy, insights and climate never get one) */
+            roomPanel: (template === 'overview' || template === 'lights') && (opts.roomPanel === 'off' || opts.roomPanel === 'all') ? opts.roomPanel
+                     : ((template === 'overview' || template === 'lights') ? 'auto' : 'off'),
+            panelSide: opts.panelSide === 'left' ? 'left' : 'right',
+            panelW: panelW === 8 ? 8 : 6,
             plans: Array.isArray(opts.plans) ? opts.plans.map(String) : null,
             unassigned: opts.unassigned !== false,
             favoritesOnly: !!opts.favoritesOnly,
@@ -581,6 +588,27 @@
     var PAIR_SPLITS = [[8, 16], [16, 8], [12, 12]];
     var PAIR2_SPLIT = [[4, 8, 4, 8]];                               /* two pairs on one row (dense) */
     var FEATURE_SPLITS = { 1: [[24]], 2: [[12, 12]], 3: [[12, 6, 6]], 4: [[10, 6, 4, 4]] };   /* energy-dashboard + companions */
+    /* A split written for 24 columns on a narrower area (the main area beside a side panel): every width scaled by
+       cols / 24 with largest-remainder rounding so the widths sum to cols (at least 1 each); at 24 it is the input. */
+    function scaleSplit(sp, cols) {
+        cols = cols || COLS;
+        if (cols === COLS) return sp.slice();
+        var exact = sp.map(function (w) { return w * cols / COLS; }), out = exact.map(function (v) { return Math.max(1, Math.floor(v)); });
+        var left = cols - out.reduce(function (a, b) { return a + b; }, 0);
+        var order = exact.map(function (v, i) { return { i: i, f: v - Math.floor(v) }; })
+            .sort(function (a, b) { return (b.f - a.f) || (a.i - b.i); });
+        for (var k = 0; left > 0 && order.length; k++, left--) out[order[k % order.length].i]++;
+        for (k = out.length - 1; left < 0 && k >= 0; k--) { while (left < 0 && out[k] > 1) { out[k]--; left++; } }
+        return out;
+    }
+    /* a list of splits (or a { n: splits } table) for cols columns */
+    function splitsFor(list, cols) {
+        if (!list || !cols || cols === COLS) return list;
+        if (Array.isArray(list)) return list.map(function (sp) { return scaleSplit(sp, cols); });
+        var out = {};
+        Object.keys(list).forEach(function (n) { out[n] = splitsFor(list[n], cols); });
+        return out;
+    }
     var FEATURE_MIN_H = 4;   /* the energy-dashboard is never laid out below this height */
 
     function isDense(o) { return !!(o && o.density === 'dense'); }
@@ -637,24 +665,25 @@
     /* Widths for one row of items (in order). The first split whose widths all fit the items' limits wins; otherwise
        each split is clamped and the one with the largest total wins (ties: the earlier). Any gap stays at the row
        end. null when nothing fits (no split for this count, a clamp overflows 24, or an item rejects h). */
-    function fitRow(items, h, splits) {
-        var n = items.length, list = splits || SPLITS[n], best = null, i, s;
+    function fitRow(items, h, splits, cols) {
+        cols = cols || COLS;
+        var n = items.length, list = splits || splitsFor(SPLITS[n], cols), best = null, i, s;
         if (!list || !n) return null;
         for (i = 0; i < n; i++) if (!acceptsH(items[i], h)) return null;
         for (s = 0; s < list.length; s++) {
             var sp = list[s];
             if (sp.length !== n) continue;
             var inRange = sp.every(function (w, k) { var L = itemLimits(items[k]); return w >= L.minW && w <= L.maxW; });
-            if (inRange) return { widths: sp.slice(), gap: COLS - sp.reduce(function (a, b) { return a + b; }, 0) };
+            if (inRange) return { widths: sp.slice(), gap: cols - sp.reduce(function (a, b) { return a + b; }, 0) };
         }
         for (s = 0; s < list.length; s++) {
             if (list[s].length !== n) continue;
             var ws = list[s].map(function (w, k) { var L = itemLimits(items[k]); return clamp(w, L.minW, L.maxW); });
             var sum = ws.reduce(function (a, b) { return a + b; }, 0);
-            if (sum > COLS) continue;
+            if (sum > cols) continue;
             if (!best || sum > best.sum) best = { widths: ws, sum: sum };
         }
-        return best ? { widths: best.widths, gap: COLS - best.sum } : null;
+        return best ? { widths: best.widths, gap: cols - best.sum } : null;
     }
 
     /* Band of an item (not for hero, header or pairs). The compact option is applied once, in prepare(). */
@@ -744,7 +773,8 @@
     /* bands: [{ band, items }] in the order to stack. Returns { rows: [{ band, h, cells: [{ item, x, w }] }], warnings }.
        Every row has one height, widths sum to 24 or the gap is at the row end (and in warnings). */
     function packBands(bands, registry, o) {
-        var rows = [], warnings = [];
+        var rows = [], warnings = [], cols = (o && o.cols) || COLS;
+        function SP(list) { return splitsFor(list, cols); }
         function limit(it) { it.limits = limitsFor(it.widget, !!it.compact, registry) || itemLimits({}); }
         function push(band, h, items, fit) {
             var x = 0, cells = items.map(function (it, i) { var c = { item: it, x: x, w: fit.widths[i] }; x += fit.widths[i]; return c; });
@@ -754,8 +784,8 @@
         }
         function single(band, it, h) {
             var L = itemLimits(it), hh = clamp(h, L.minH, L.maxH);
-            var fit = fitRow([it], hh) || { widths: [clamp(COLS, L.minW, L.maxW)], gap: 0 };
-            fit.gap = COLS - fit.widths[0];
+            var fit = fitRow([it], hh, null, cols) || { widths: [clamp(cols, L.minW, Math.min(L.maxW, cols))], gap: 0 };
+            fit.gap = cols - fit.widths[0];
             push(band, hh, [it], fit);
             if (hh !== h) warnings.push({ row: rows.length - 1, band: band, degraded: true, items: [it.idx] });
         }
@@ -766,7 +796,7 @@
             for (var t = 0; t < tries.length; t++) {
                 var counts = n === 1 ? [1] : rowCounts(n, tries[t]), at = 0, fits = [];
                 var good = counts.every(function (c) {
-                    var f = fitRow(items.slice(at, at + c), h); at += c; fits.push(f); return !!f;
+                    var f = fitRow(items.slice(at, at + c), h, null, cols); at += c; fits.push(f); return !!f;
                 });
                 if (!good) continue;
                 at = 0;
@@ -797,12 +827,12 @@
                 if (isDense(o) && k + 1 < group.length) {
                     var four = group[k].items.concat(group[k + 1].items), h4 = BAND_SPEC.pair.hDense;
                     four.forEach(limit);
-                    var f4 = four.every(function (it) { return acceptsH(it, h4); }) ? fitRow(four, h4, PAIR2_SPLIT) : null;
+                    var f4 = four.every(function (it) { return acceptsH(it, h4); }) ? fitRow(four, h4, SP(PAIR2_SPLIT), cols) : null;
                     if (f4 && f4.gap === 0) { push('pair', h4, four, f4); k += 2; continue; }
                 }
                 var b = group[k++];
                 b.items.forEach(limit);
-                var h = pairH(b.items, o), fit = fitRow(b.items, h, PAIR_SPLITS);
+                var h = pairH(b.items, o), fit = fitRow(b.items, h, SP(PAIR_SPLITS), cols);
                 if (fit) { push('pair', h, b.items, fit); continue; }
                 plain(bandOf(b.items[0]), [b.items[0]]);
                 plain('chart', [b.items[1]]);
@@ -812,9 +842,9 @@
         function packFeature(items) {
             items.forEach(limit);
             /* the energy-dashboard never goes below h4 (its floor in a feature row): no h3 fallback */
-            var hs = [bandH('feature', o), FEATURE_MIN_H].filter(function (h, i, a) { return a.indexOf(h) === i; }), splits = FEATURE_SPLITS[items.length];
+            var hs = [bandH('feature', o), FEATURE_MIN_H].filter(function (h, i, a) { return a.indexOf(h) === i; }), splits = SP(FEATURE_SPLITS[items.length]);
             for (var i = 0; splits && i < hs.length; i++) {
-                var fit = fitRow(items, hs[i], splits);
+                var fit = fitRow(items, hs[i], splits, cols);
                 if (fit) { push('feature', hs[i], items, fit); return; }
             }
             items.forEach(function (it) { single('feature', it, bandH('feature', o)); });
@@ -823,7 +853,7 @@
         function fillGap(it) {
             var last = rows[rows.length - 1];
             if (!last || !/^(tile|compact|kpi|list)$/.test(last.band)) return false;
-            var used = last.cells.reduce(function (a, c) { return a + c.w; }, 0), gap = COLS - used, L = itemLimits(it);
+            var used = last.cells.reduce(function (a, c) { return a + c.w; }, 0), gap = cols - used, L = itemLimits(it);
             if (gap < L.minW || last.h < L.minH || last.h > L.maxH) return false;
             var w = Math.min(gap, L.maxW), at = rows.length - 1;
             last.cells.push({ item: it, x: used, w: w });
@@ -1302,30 +1332,74 @@
        never split (with one slot left the summary goes on alone). A section holding only a dz-room gets no header
        (the room widget shows its own title); in dense mode neighbouring room-only sections share rows.
        Returns { widgets, placed, labels, kinds, bands (widget id to the band of its row), sections, dropped, warnings }. */
-    function layoutSections(hero, sections, o, registry) {
+    function layoutSections(hero, sections, o, registry, panel) {
+        var r = layoutOnce(hero, sections, o, registry, panel || null);
+        /* no room for the panel, or nothing left for the main area: no panel, the rooms go full width as before */
+        if (panel && (r.mainEmpty || !r.panel)) r = layoutOnce(hero, sections, o, registry, null);
+        delete r.mainEmpty;
+        return r;
+    }
+
+    /* Room side panel: the heights of the stacked rooms. naturals: the height each room would like. Below mainH the
+       spare rows are shared in proportion to the naturals (each capped at maxH) so the panel ends where the main
+       area does; a room never goes below its natural height. A panel taller than mainH keeps its natural heights
+       and reports the excess rows as overflow. Returns { heights, overflow }. */
+    function panelHeights(naturals, mainH, minH, maxH) {
+        var hs = naturals.map(function (n) { return clamp(n, minH, maxH); });
+        var sum = hs.reduce(function (a, b) { return a + b; }, 0), total = sum;
+        if (!hs.length) return { heights: hs, overflow: 0 };
+        if (sum >= mainH) return { heights: hs, overflow: sum - mainH };
+        var extra = mainH - sum, base = hs.slice(), add = hs.map(function () { return 0; }), left = extra, i;
+        for (i = 0; i < hs.length; i++) {
+            var share = Math.floor(extra * base[i] / total);
+            add[i] = Math.min(share, maxH - base[i]);
+            left -= add[i];
+        }
+        /* the rest, one row at a time: largest fractional share first (ties: the earlier), skipping rooms at maxH */
+        var order = base.map(function (b, k) { var ex = extra * b / total; return { k: k, f: ex - Math.floor(ex) }; })
+            .sort(function (a, b) { return (b.f - a.f) || (a.k - b.k); });
+        while (left > 0) {
+            var moved = false;
+            for (i = 0; i < order.length && left > 0; i++) {
+                var kk = order[i].k;
+                if (base[kk] + add[kk] < maxH) { add[kk]++; left--; moved = true; }
+            }
+            if (!moved) break;
+        }
+        return { heights: base.map(function (b, k) { return b + add[k]; }), overflow: 0 };
+    }
+    /* provisional: a room widget shows its devices as list rows, about ROOM_PER_ROW to a row; to be tuned once the
+       real scroll behaviour of dz-room in a tall column has been checked */
+    var ROOM_PER_ROW = 2;
+    function roomNaturalH(count) { return clamp(1 + Math.ceil((count || 0) / ROOM_PER_ROW), 4, 20); }
+
+    function layoutOnce(hero, sections, o, registry, panel) {
         var template = o.template, headerOk = !!(o.headers && hasType('text-note', registry));
         var budget = o.cap, widgets = [], placed = [], labels = {}, kinds = {}, bandTag = {}, usedIds = {}, y = 0, ordinal = 0, prevEmitted = false;
         var dropped = [], warnings = [], outSecs = [];
-        function emit(it, x, w, h, secKey, band) {
+        var xOff = panel && panel.side === 'left' ? panel.w : 0, mainW = panel ? COLS - panel.w : COLS, mainO = panel ? Object.assign({}, o, { cols: mainW }) : o;
+        function pushW(it, x, w, h, secKey, band, cfgOver) {
             var sec = it.widget === 'dz-room' && it.section ? it.section : secKey;
             var id = makeId([template, sec, it.widget, it.idx, ordinal++], usedIds);
-            var cfg = it.config;
+            var cfg = cfgOver || it.config;
             if (it.compact && it.widget === 'dz-device') { cfg = {}; Object.keys(it.config).forEach(function (k) { cfg[k] = it.config[k]; }); cfg.compact = true; }
             widgets.push({ id: id, type: it.widget, x: x, y: y, w: w, h: h, config: cfg });
             bandTag[id] = band;
             placed.push({ id: id, type: it.widget, idx: it.idx, name: it.name, role: it.role,
                           kind: it.kind, section: sec, compact: !!it.compact, guessed: !!it.guessed });
+            return id;
         }
+        function emit(it, x, w, h, secKey, band) { pushW(it, x + xOff, w, h, secKey, band); }
         function note(secKey, text) {
             var L = limitsFor('text-note', false, registry);
             var h = BAND_SPEC.header.h, id = makeId([template, secKey, 'text-note', 'header', ordinal++], usedIds);
-            widgets.push({ id: id, type: 'text-note', x: 0, y: y, w: Math.min(COLS, L.maxW), h: h,
+            widgets.push({ id: id, type: 'text-note', x: xOff, y: y, w: Math.min(mainW, L.maxW), h: h,
                            config: headerConfig(text) });
             labels[id] = text; kinds[id] = 'header';
             y += h;
         }
         function emitBands(bands, secKey) {
-            var res = packBands(bands, registry, o), base = y, hs = [];
+            var res = packBands(bands, registry, mainO), base = y, hs = [];
             res.rows.forEach(function (row) {
                 hs.push(y);
                 row.cells.forEach(function (c) { emit(c.item, c.x, c.w, row.h, secKey, row.band); });
@@ -1340,8 +1414,19 @@
         budget -= heroKeep.length;
         if (heroKeep.length) emitBands([{ band: 'hero', items: heroKeep }], 'hero');
 
+        /* with a panel the room-only sections leave the main flow; they take their budget before the main sections */
+        var panelRooms = [];
+        if (panel) {
+            sections.forEach(function (rs) {
+                if (!roomOnly(rs)) return;
+                if (budget >= 1) { budget--; panelRooms.push(rs); }
+                else dropped.push({ item: rs.items[0], section: rs.key });
+            });
+        }
+
         for (var si = 0; si < sections.length; si++) {
             var s = sections[si];
+            if (panel && roomOnly(s)) continue;
             if (roomOnly(s)) {
                 var run = [s];
                 while (isDense(o) && si + 1 < sections.length && roomOnly(sections[si + 1])) run.push(sections[++si]);
@@ -1380,7 +1465,29 @@
             outSecs.push({ key: s.key, title: s.title, count: keep.length });
             prevEmitted = keep.length > 0;
         }
-        return { widgets: widgets, placed: placed, labels: labels, kinds: kinds, bands: bandTag, sections: outSecs, dropped: dropped, warnings: warnings };
+        var mainH = y, panelInfo = null, mainEmpty = !widgets.length;
+        if (panel && panelRooms.length && !mainEmpty) {
+            var RL = limitsFor('dz-room', false, registry), px = panel.side === 'left' ? 0 : COLS - panel.w;
+            var ph = panelHeights(panelRooms.map(function (rs) { return roomNaturalH(rs.items[0].count); }), mainH, RL.minH, RL.maxH), ids = [], at = widgets.length, pat = placed.length;
+            y = 0;
+            panelRooms.forEach(function (rs, i) {
+                var it = rs.items[0], cfg = { planIdx: String(it.config && it.config.planIdx != null ? it.config.planIdx : rs.key), layout: true, showTabs: false };
+                ids.push(pushW(it, px, panel.w, ph.heights[i], rs.key, 'panel', cfg));
+                y += ph.heights[i];
+                outSecs.push({ key: rs.key, title: rs.title, count: 1 });
+            });
+            if (ph.overflow > 0) warnings.push({ panel: true, overflow: ph.overflow });
+            /* left: the panel comes first in the widget list */
+            if (panel.side === 'left') {
+                widgets.unshift.apply(widgets, widgets.splice(at, widgets.length - at));
+                placed.unshift.apply(placed, placed.splice(pat, placed.length - pat));
+            }
+            panelInfo = { side: panel.side, x: px, w: panel.w, ids: ids };
+        } else if (panel && panelRooms.length) {
+            panelRooms.forEach(function (rs) { dropped.push({ item: rs.items[0], section: rs.key }); });
+        }
+        return { widgets: widgets, placed: placed, labels: labels, kinds: kinds, bands: bandTag, sections: outSecs, dropped: dropped, warnings: warnings,
+                 panel: panelInfo, mainH: mainH, mainEmpty: mainEmpty };
     }
 
     /* ── summary lists ─────────────────────────────────────────────── */
@@ -1497,6 +1604,7 @@
             if (o.template === 'climate' && it.role === 'setpoint' && it.widget === 'setpoint' && hasType('dial', registry)) { it.widget = 'dial'; it.config = { deviceIdx: it.idx }; }
         });
         pool.forEach(function (it) { it.rank = rankOf(it); });
+        var preHero = pool.slice();
 
         /* hero row (overview only) */
         var hero = [];
@@ -1546,6 +1654,21 @@
         pool = pool.filter(known);
         hero = hero.filter(function (it) { return it.hero === 'clock' || known(it); });
 
+        /* Room side panel (overview and lights): rooms stacked in a column at one edge. 'all' puts every room in it
+           and counts a room's devices before the hero row and the summary lists took theirs, so a room whose items
+           all moved still gets its widget. */
+        var RL = hasType('dz-room', registry) ? limitsFor('dz-room', false, registry) : null;
+        var panelOn = !built && !!RL && (o.template === 'overview' || o.template === 'lights') && o.roomPanel !== 'off';
+        var panelCfg = panelOn ? { side: o.panelSide, w: clamp(o.panelW, RL.minW, RL.maxW) } : null;
+        var allRooms = panelOn && o.roomPanel === 'all', roomCount = {};
+        if (allRooms) {
+            preHero.forEach(function (it) {
+                if (ROLES && !ROLES[it.role]) return;
+                if (it.hero !== 'item' && !hasType(it.widget, registry)) return;
+                roomCount[it.section] = (roomCount[it.section] || 0) + 1;
+            });
+        }
+
         /* sections, rows and the widget cap for one pool; pre: sections that go before the rooms. Everything it
            reports comes back in the result (nothing is pushed to `skipped` here), so variants can be compared. */
         function arrange(poolV, pre) {
@@ -1561,7 +1684,7 @@
             } else {
                 (pre || []).forEach(function (ps) { sections.push(ps); });
                 prep.plans.forEach(function (p) {
-                    if (bySec[p.idx]) sections.push({ key: p.idx, title: headerText(p.name, 'Room'), planName: p.name, items: bySec[p.idx] });
+                    if (bySec[p.idx] || (allRooms && roomCount[p.idx])) sections.push({ key: p.idx, title: headerText(p.name, 'Room'), planName: p.name, plan: true, items: bySec[p.idx] || [] });
                 });
                 if (bySec.unassigned) sections.push({ key: 'unassigned', title: 'Unassigned', items: bySec.unassigned });
             }
@@ -1571,13 +1694,15 @@
                rest is reported as not placed. */
             sections.forEach(function (s) {
                 s.items.sort(cmpItems);
-                if (s.items.length <= ROOM_CAP) return;
+                var forced = allRooms && s.key !== 'unassigned' && !s.energy && s.plan && hasType('dz-room', registry);
+                if (s.items.length <= ROOM_CAP && !forced) return;
                 if (s.key !== 'unassigned' && !s.energy && hasType('dz-room', registry)) {
                     s.items.forEach(function (it) {
                         inRoom.push({ idx: it.idx, name: it.name, kind: it.kind, section: s.key, room: s.planName || s.title });
                     });
                     s.items = [{ kind: 'synthetic', idx: s.key, name: s.planName || s.title, widget: 'dz-room', role: 'room',
-                                 config: o.density === 'dense' ? { planIdx: s.key, layout: true } : { planIdx: s.key }, rank: RANK.room, section: s.key }];
+                                 config: o.density === 'dense' ? { planIdx: s.key, layout: true } : { planIdx: s.key }, rank: RANK.room, section: s.key,
+                                 count: forced ? Math.max(roomCount[s.key] || 0, s.items.length) : s.items.length }];
                 } else {
                     s.items.slice(ROOM_CAP).forEach(function (it) {
                         addSkipped.push({ idx: it.idx, name: it.name, reason: 'Over the section limit (' + ROOM_CAP + ')' });
@@ -1595,7 +1720,7 @@
             }
 
             /* bands, widget cap, rows */
-            var lay = layoutSections(hero, sections, o, registry);
+            var lay = layoutSections(hero, sections, o, registry, panelCfg);
             lay.dropped.forEach(function (d) {
                 var it = d.item;
                 if (it.widget === 'dz-room') {
@@ -1619,7 +1744,7 @@
                 });
             });
             var rows = lay.widgets.reduce(function (a, w) { return Math.max(a, w.y + w.h); }, 0);
-            return { lay: lay, inRoom: inRoom, skipped: addSkipped, rows: rows };
+            return { lay: lay, inRoom: inRoom, skipped: addSkipped, rows: rows, mainRows: lay.mainH };
         }
 
         /* Summary lists (overview, climate): read-only sensors leave their rooms for one quick-stat, the scenes and
@@ -1631,7 +1756,7 @@
             var base = arrange(pool, null), best = base;
             cands.forEach(function (c) {
                 var r = arrange(c.pool, c.sections);
-                if (r.skipped.length < best.skipped.length || (r.skipped.length === best.skipped.length && r.rows < best.rows)) { best = r; }
+                if (r.skipped.length < best.skipped.length || (r.skipped.length === best.skipped.length && r.mainRows < best.mainRows)) { best = r; }
             });
             chosen = best;
         }
@@ -1645,7 +1770,7 @@
         return {
             layout: { version: 2, columns: COLS, rowHeight: ROW_HEIGHT, margin: 8, animate: true, widgets: widgets },
             placed: placed, skipped: skipped, inRoomWidget: inRoom, labels: labels,
-            sections: lay.sections, warnings: lay.warnings, kinds: lay.kinds, bands: lay.bands
+            sections: lay.sections, warnings: lay.warnings, kinds: lay.kinds, bands: lay.bands, panel: lay.panel
         };
     }
 
@@ -2043,7 +2168,7 @@
             : 'Nothing matches these choices. Go back and pick more rooms or another goal.';
     }
     var P = {
-        BAND_SPEC: BAND_SPEC, SPLITS: SPLITS, rowCounts: rowCounts, fitRow: fitRow, packBands: packBands, bandOf: bandOf, camerasFrom: camerasFrom,
+        BAND_SPEC: BAND_SPEC, SPLITS: SPLITS, scaleSplit: scaleSplit, splitsFor: splitsFor, panelHeights: panelHeights, roomNaturalH: roomNaturalH, rowCounts: rowCounts, fitRow: fitRow, packBands: packBands, bandOf: bandOf, camerasFrom: camerasFrom,
         assignBands: assignBands, layoutSections: layoutSections, COLS: COLS, MIN_CAP: MIN_CAP, MAX_CAP: MAX_CAP, ROW_HEIGHT: ROW_HEIGHT, ROOM_CAP: ROOM_CAP, GOALS: GOALS, FALLBACK_LIMITS: FALLBACK_LIMITS,
         MESSAGES: MESSAGES, resolveEnergyRoles: resolveEnergyRoles, energyRoles: energyRoles, isUnsetId: isUnsetId,
         classify: classify, generate: generate, summarize: summarize, limitsFor: limitsFor, scaleW: scaleW,
@@ -2177,12 +2302,12 @@
     function freshState() {
         return { step: 0, reached: 0, load: 'loading', data: null, registry: null, summary: null,
                  goal: 'overview', plans: null, unassigned: true, favoritesOnly: false,
-                 period: DEFAULT_PERIOD, density: 'dense', compact: true, headers: true, hero: true, summaryLists: true, cap: 48, energySettings: null, exclude: [],
+                 period: DEFAULT_PERIOD, density: 'dense', compact: true, headers: true, hero: true, summaryLists: true, roomPanel: 'auto', panelSide: 'right', panelW: 6, cap: 48, energySettings: null, exclude: [],
                  result: null, name: '', nameTouched: false, existing: [], busy: false, msg: null };
     }
     function genOpts() {
         return { template: S.goal, period: S.period, density: S.density, compact: S.compact, headers: S.headers, hero: S.hero, summaryLists: S.summaryLists,
-                 cap: S.cap, plans: S.plans, unassigned: S.unassigned, favoritesOnly: S.favoritesOnly,
+                 roomPanel: S.roomPanel, panelSide: S.panelSide, panelW: S.panelW, cap: S.cap, plans: S.plans, unassigned: S.unassigned, favoritesOnly: S.favoritesOnly,
                  energyExclude: S.exclude };
     }
     function summaryOpts() { return { favoritesOnly: S.favoritesOnly }; }
@@ -2287,6 +2412,25 @@
         return P.energyRolesMarkup(res, S.energyState, escUi, S.goal);
     }
 
+    /* Room side panel options (overview and lights): chips in labelled groups like the density ones */
+    function panelOptionsHtml() {
+        if (S.goal !== 'overview' && S.goal !== 'lights') return '';
+        var off = S.roomPanel === 'off';
+        function group(id, label, items) {
+            return '<div class="dzw-field"><span class="dzw-label" id="dzw-' + id + '">' + escUi(label) + '</span>' +
+                   '<div class="dzw-chips" role="group" aria-labelledby="dzw-' + id + '">' + items + '</div></div>';
+        }
+        return group('rpan', 'Rooms', [['off', 'In the page'], ['auto', 'Large rooms as side panel'], ['all', 'All rooms as side panel']].map(function (c) {
+                   return chip('data-act="rpanel" data-v="' + c[0] + '" data-k="rpan-' + c[0] + '"', S.roomPanel === c[0], escUi(c[1]));
+               }).join('')) +
+               group('rside', 'Panel side', [['right', 'Right'], ['left', 'Left']].map(function (c) {
+                   return chip('data-act="pside" data-v="' + c[0] + '" data-k="pside-' + c[0] + '"', S.panelSide === c[0], escUi(c[1]), off);
+               }).join('')) +
+               group('rwid', 'Panel width (of 24 columns)', [6, 8].map(function (n) {
+                   return chip('data-act="pwidth" data-v="' + n + '" data-k="pwidth-' + n + '"', S.panelW === n, escUi(String(n)), off);
+               }).join(''));
+    }
+
     function stepOptions() {
         function check(key, label, on, disabled) {
             return '<label class="dzw-check"><input type="checkbox" data-opt="' + key + '" data-k="opt-' + key + '"' + (on ? ' checked' : '') +
@@ -2300,7 +2444,7 @@
             check('headers', 'Section headers (room names)', S.headers) +
             check('hero', 'Hero row (clock, outdoor temperature, power, thermostat; Overview only)', S.hero, S.goal !== 'overview') +
             check('summaryLists', 'Summary lists (an "At a glance" list of sensors and a scenes block; Overview and Climate only)', S.summaryLists, !P.summaryOptionApplies(S.goal)) +
-            '</div>' +
+            '</div>' + panelOptionsHtml() +
             '<div class="dzw-field"><label class="dzw-label" for="dzw-cap">Widget limit (24 to 48)</label>' +
             '<input type="number" id="dzw-cap" class="dzw-input dzw-input--num" min="' + P.MIN_CAP + '" max="' + P.MAX_CAP + '" step="1" value="' + (+S.cap | 0) + '" data-opt="cap" data-k="opt-cap">' +
             '<span class="dzw-hint">A dashboard never has more than ' + P.MAX_CAP + ' widgets and a section never more than ' + P.ROOM_CAP + '. A room over that becomes one room widget; anything else over a limit is listed as not placed.</span></div>';
@@ -2528,6 +2672,9 @@
         else if (act === 'fav') { S.favoritesOnly = !S.favoritesOnly; refreshSummary(); render(); }
         else if (act === 'period') { S.period = PERIODS.indexOf(v) >= 0 ? v : DEFAULT_PERIOD; render(); }
         else if (act === 'density') { S.density = v === 'dense' ? 'dense' : 'comfortable'; render(); }
+        else if (act === 'rpanel') { S.roomPanel = v === 'off' || v === 'all' ? v : 'auto'; render(); }
+        else if (act === 'pside') { S.panelSide = v === 'left' ? 'left' : 'right'; render(); }
+        else if (act === 'pwidth') { S.panelW = v === '8' ? 8 : 6; render(); }
         else if (act === 'save') doSave();
         else if (act === 'download') doDownload();
     }
