@@ -14,6 +14,7 @@ win.requestAnimationFrame = noop;
 win.setTimeout = noop; win.setInterval = noop; win.clearTimeout = noop;
 win.localStorage = { getItem: function () { return null; }, setItem: noop };
 win.ngWhenAngular = noop; win.jQuery = win.$ = undefined;
+win.navigator = { language: 'en-US' };
 win.window = win; win.document = doc;
 var ctx = vm.createContext(win);
 try {
@@ -28,4 +29,20 @@ assert.strictEqual(f(360), 'rotate(90deg)');
 assert.strictEqual(f(-90), 'rotate(0deg)');
 assert.strictEqual(f('90'), 'rotate(0deg) scaleX(-1)');
 [NaN, 'x', null, undefined, '', Infinity].forEach(function (v) { assert.strictEqual(f(v), null); });
+/* PNG path (dashboard, Dynamic Dashboard, floorplan): fa-wind, same transform as the native path */
+var parse = win._dzWindPure.resolveIcon, fromStr = win._dzWindPure.windRotationFromStr;
+assert.ok(parse && fromStr, 'resolveIcon / windRotationFromStr exposed');
+var ese = parse('images/WindESE.png');
+assert.strictEqual(ese.type, 'wind');
+assert.strictEqual(ese.cls, 'fa-solid fa-wind dz-fa-device dz-wind');
+assert.strictEqual(ese.dir, 'ESE');
+[['N', 0], ['E', 90], ['ESE', 112], ['S', 180], ['W', 270], ['NNW', 337]].forEach(function (c) {
+    var r = parse('images/Wind' + c[0] + '.png');
+    assert.strictEqual(r.cls, 'fa-solid fa-wind dz-fa-device dz-wind', c[0]);
+    assert.strictEqual(fromStr(r.dir), c[1], 'letters ' + c[0]);
+    assert.strictEqual(f(fromStr(r.dir)), f(c[1]), 'same transform as native for ' + c[0]);
+});
+assert.strictEqual(f(112), 'rotate(22deg) scaleX(-1)');
+assert.strictEqual(f(112.5), 'rotate(22.5deg) scaleX(-1)');
+assert.strictEqual(fromStr('XYZ'), null);
 console.log('wind tests passed');
