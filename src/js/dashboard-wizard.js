@@ -3131,6 +3131,50 @@
             });
         };
     }
+    /* Open a saved dashboard in DD's editor. getScope() -> DD scope or null, getTimeout() -> the injector $timeout or null (this module never uses
+       the window timers), digest(fn) runs fn in a digest, leaveEdit() is makeLeaveEdit's, show(id) switches to the dashboard (false: it could not).
+       DD's switchLayout is asynchronous: it confirms, then loadLayout sets loading and, when the read is back, activeLayout and activeData together.
+       So the new dashboard is there when activeLayout.id matches AND loading is off; only then does toggleEditMode snapshot the right data.
+       Resolves true with the editor open; rejects { error: 'no_scope' | 'dirty' | 'not_switched' | 'no_toggle' | 'stuck' }. Nothing is written. */
+    var OPEN_TICKS = 30, OPEN_MS = 100;
+    function makeOpenEditor(getScope, getTimeout, digest, leaveEdit, show) {
+        return function openEditor(id) {
+            if (!getScope()) return Promise.reject({ error: 'no_scope' });
+            return Promise.resolve().then(function () { return leaveEdit(); }).then(null, function (e) {
+                throw { error: e && e.error === 'dirty' ? 'dirty' : (e && e.error === 'no_scope' ? 'no_scope' : 'stuck') };
+            }).then(function () {
+                if (!getScope()) throw { error: 'no_scope' };
+                if (show(id) === false) throw { error: 'not_switched' };
+                return new Promise(function (resolve, reject) {
+                    var ticks = 0;
+                    function tick(next) {
+                        var to = getTimeout();
+                        if (!to) { reject({ error: 'stuck' }); return; }
+                        to(next, OPEN_MS);
+                    }
+                    function ready(sc) { return !!(sc.activeLayout && String(sc.activeLayout.id) === String(id)) && !sc.loading; }
+                    function confirmOn() {
+                        var sc = getScope();
+                        if (!sc) { reject({ error: 'no_scope' }); return; }
+                        if (sc.editMode === true) resolve(true); else reject({ error: 'stuck' });
+                    }
+                    function poll() {
+                        var sc = getScope();
+                        if (!sc) { reject({ error: 'no_scope' }); return; }
+                        if (!ready(sc)) {
+                            if (++ticks >= OPEN_TICKS) { reject({ error: 'not_switched' }); return; }
+                            tick(poll); return;
+                        }
+                        if (sc.editMode) { resolve(true); return; }
+                        if (typeof sc.toggleEditMode !== 'function') { reject({ error: 'no_toggle' }); return; }
+                        try { digest(function () { sc.toggleEditMode(); }); } catch (e) { reject({ error: 'stuck' }); return; }
+                        tick(confirmOn);
+                    }
+                    poll();
+                });
+            });
+        };
+    }
     function rawString(v) { return typeof v === 'string' ? v : JSON.stringify(v); }
     function inList(list, id) {
         return (Array.isArray(list) ? list : []).some(function (l) { return l && String(l.id) === String(id); });
@@ -3995,12 +4039,24 @@
         }
         return h;
     }
+    /* The save buttons of the "new dashboard" mode: save and show, or save and open in DD's editor (off while DD holds unsaved edits). */
+    var EDIT_BLOCKED = 'Unavailable: the dashboard has unsaved edits. Save or cancel them first.';
+    function saveActionsMarkup(st, esc) {
+        var off = !!st.editing;
+        return '<div class="dzw-actions"><button type="button" class="dzw-btn" data-act="save" data-v="show" data-k="save">' +
+            '<i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> Save as new dashboard</button>' +
+            '<button type="button" class="dzw-btn dzw-btn--quiet" data-act="save" data-v="edit" data-k="save-edit"' + (off ? ' disabled data-off="1" aria-describedby="dzw-edit-hint"' : '') + '>' +
+            '<i class="fa-solid fa-pen-to-square" aria-hidden="true"></i> Save and edit</button></div>' +
+            (off ? '<p class="dzw-hint" id="dzw-edit-hint" role="note">' + esc(EDIT_BLOCKED) + '</p>' : '');
+    }
     function replaceConfirmMarkup(st, esc) {
         var n = st.baseline ? widgetCount(st.baseline.layout) : -1, nm = esc(st.target.name);
         return '<div class="dzw-confirm" role="group" aria-labelledby="dzw-confirm-text"><p class="dzw-lead" id="dzw-confirm-text">Replace all ' + (n >= 0 ? n : '?') +
             ' widgets of &#39;' + nm + '&#39; with these ' + st.count + ' widgets? The current layout is kept so you can undo it or download it.</p>' +
             '<div class="dzw-actions"><button type="button" class="dzw-btn dzw-btn--quiet" data-act="replace-cancel" data-k="replace-cancel">Cancel</button>' +
-            '<button type="button" class="dzw-btn dzw-btn--danger" data-act="replace-confirm" data-k="replace-confirm"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> Replace &#39;' + nm + '&#39;</button></div></div>';
+            '<button type="button" class="dzw-btn dzw-btn--danger" data-act="replace-confirm" data-v="show" data-k="replace-confirm"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> Replace &#39;' + nm + '&#39;</button>' +
+            '<button type="button" class="dzw-btn dzw-btn--danger" data-act="replace-confirm" data-v="edit" data-k="replace-confirm-edit"' + (st.editing ? ' disabled data-off="1" aria-describedby="dzw-edit-hint"' : '') + '><i class="fa-solid fa-pen-to-square" aria-hidden="true"></i> Replace and edit</button></div>' +
+            (st.editing ? '<p class="dzw-hint" id="dzw-edit-hint" role="note">' + esc(EDIT_BLOCKED) + '</p>' : '') + '</div>';
     }
     /* Undo / download of the kept layout. o: { lead, close } (lead is plain text). */
     function undoBlockMarkup(o, esc) {
@@ -4319,7 +4375,7 @@
         uniqueName: uniqueName, defaultName: defaultName, headerText: headerText, makeId: makeId, fnv1a: fnv1a,
         buildExport: buildExport, previewHtml: previewHtml, previewCardHtml: previewCardHtml, previewLegendHtml: previewLegendHtml, familyOf: familyOf, categoryOf: categoryOf, valueText: valueText, fractionOf: fractionOf, ariaLabel: ariaLabel, saveFlow: saveFlow, classifyError: classifyError,
         guessKwhToken: guessKwhToken, energyKwhToken: energyKwhToken, DD_FILTER: DD_FILTER, energyLoadState: energyLoadState, pruneExclude: pruneExclude, energyRolesMarkup: energyRolesMarkup, failureText: failureText, revisionFrom: revisionFrom, mayClose: mayClose,
-        makeLeaveEdit: makeLeaveEdit, reasonOf: reasonOf, updateFlow: updateFlow, undoFlow: undoFlow, canon: canon, sameBase: sameBase, replaceAvail: replaceAvail, saveModeOf: saveModeOf,
+        makeLeaveEdit: makeLeaveEdit, makeOpenEditor: makeOpenEditor, saveActionsMarkup: saveActionsMarkup, reasonOf: reasonOf, updateFlow: updateFlow, undoFlow: undoFlow, canon: canon, sameBase: sameBase, replaceAvail: replaceAvail, saveModeOf: saveModeOf,
         saveChoicesMarkup: saveChoicesMarkup, replaceConfirmMarkup: replaceConfirmMarkup, undoBlockMarkup: undoBlockMarkup, widgetCount: widgetCount,
         PERIOD_MAP: PERIOD_MAP, PERIODS: PERIODS, DEFAULT_PERIOD: DEFAULT_PERIOD, TEMPLATES: TEMPLATES, energyKit: energyKit, buildInsights: buildInsights,
         PERIOD_NOTE: PERIOD_NOTE, emptyText: emptyText, periodChips: periodChips, periodChipsFor: periodChipsFor, roomsRequired: roomsRequired,
@@ -4440,6 +4496,9 @@
        $evalAsync, so wait for editMode to go false). Never saveCurrentLayout. With no cancelEdit, toggleEditMode
        only when not dirty. After this, switchLayout -> confirmIfDirty sees editMode false and shows no prompt. */
     var leaveEdit = makeLeaveEdit(ddScope, function () { var inj = injector(); return inj && inj.get('$timeout'); }, digest);
+    var pendingShow = null;   /* the saved dashboard being opened: showLayout adds a new one to DD's list before it switches */
+    var openEditor = makeOpenEditor(ddScope, function () { var inj = injector(); return inj && inj.get('$timeout'); }, digest, leaveEdit,
+        function (id) { return showLayout(pendingShow && String(pendingShow.id) === String(id) ? pendingShow : { id: id }); });
     function mutate(params) {
         if (typeof window.ngApiMutate !== 'function') {
             return Promise.reject({ error: 'no_helper', message: 'ngApiMutate is not available' });
@@ -4501,7 +4560,7 @@
                  goal: 'overview', plans: null, unassigned: true, favoritesOnly: false,
                  period: DEFAULT_PERIOD, density: 'dense', compact: true, headers: true, heroByGoal: {}, summaryLists: true, roomPanel: 'auto', panelSide: 'right', panelW: 6, cap: 48, energySettings: null, exclude: [],
                  result: null, genRev: -1, dataRev: 0, edit: null, editStash: null, name: '', nameTouched: false, existing: [], busy: false, msg: null,
-                 target: null, saveMode: 'new', baseline: null, baseState: 'loading', baseErr: '', confirm: false, done: null };
+                 target: null, saveMode: 'new', after: 'show', baseline: null, baseState: 'loading', baseErr: '', confirm: false, done: null };
     }
     function heroOn(goal) { return S.heroByGoal[goal] !== false; }   /* the Hero box is remembered per goal, on until unchecked */
     /* Temperature with its hero on: why there may be none (read from a layout made for the current choices, kept until they change) */
@@ -5098,8 +5157,7 @@
             h += '<div class="dzw-actions"><button type="button" class="dzw-btn" data-act="download" data-k="download">' +
                 '<i class="fa-solid fa-download" aria-hidden="true"></i> Download JSON</button></div>';
         } else {
-            h += '<div class="dzw-actions"><button type="button" class="dzw-btn" data-act="save" data-k="save">' +
-                '<i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> Save as new dashboard</button></div>';
+            h += P.saveActionsMarkup(v, escUi);
         }
         if (offer) h += P.undoBlockMarkup({ lead: 'Undo restores the layout of \'' + offer.name + '\' from before your first replace this session.', close: false }, escUi);
         return h;
@@ -5251,7 +5309,7 @@
         P.saveFlow(makeEnv(), S.name, currentLayout()).then(function (r) {
             if (!S) return;
             S.busy = false;
-            if (r.ok) { finishSaved(r); return; }
+            if (r.ok) { finishSaved(r, S.after); return; }
             if (r.reason === 'name_taken' && r.suggest) {
                 S.name = r.suggest; S.nameTouched = true;
                 var inp = root.querySelector('#dzw-name'); if (inp) inp.value = S.name;
@@ -5297,6 +5355,23 @@
         return false;
     }
 
+    /* Open the dashboard in DD's editor; on a failure show it anyway and say why. */
+    var OPEN_FAIL = {
+        dirty: 'The dashboard has unsaved edits, so the editor was not opened.',
+        no_scope: 'The dashboard page is not open, so the editor was not opened.',
+        not_switched: 'The dashboard did not open in time. Open it and press Edit.',
+        no_toggle: 'This Domoticz version has no edit toggle. Open it and press Edit.',
+        stuck: 'The editor did not open. Open the dashboard and press Edit.'
+    };
+    function startEditing(r, ok) {
+        pendingShow = r;
+        openEditor(String(r.id)).then(function () { pendingShow = null; ok(); }, function (e) {
+            pendingShow = null;
+            var why = e && e.error;
+            if (why === 'dirty' || why === 'no_scope') showLayout(r);
+            toast('device', 'fa-wand-magic-sparkles', 'Saved, editor not opened', OPEN_FAIL[why] || OPEN_FAIL.stuck);
+        });
+    }
     var RELOAD = ' Reload the page before editing this dashboard.';
     function doReplace() {
         if (S.busy || !S.target || !S.baseline) return;
@@ -5318,6 +5393,12 @@
                             written: r.wrote || written, sent: r.sent || written, count: layout.widgets.length };
                 lastReplace[tgt.id] = mem;
                 S.done = { ok: !!r.ok, r: r, mem: mem }; S.confirm = false;
+                if (r.ok && S.after === 'edit') {
+                    /* close the wizard and open the editor; the undo stays in the wizard's Save step (lastReplace outlives it) */
+                    close();
+                    startEditing({ id: tgt.id }, function () { toast('device', 'fa-wand-magic-sparkles', 'Dashboard replaced', mem.name + ' is open for editing. Undo is still in the wizard\'s Save step.'); });
+                    return;
+                }
                 var shown = showLayout({ id: tgt.id });
                 S.done.reload = !shown;
                 S.msg = r.ok ? { kind: shown ? 'info' : 'error', text: shown ? 'Dashboard replaced.' : 'Dashboard replaced.' + RELOAD } : { kind: 'error', text: P.failureText(r, tgt.name) + (shown ? '' : RELOAD) };
@@ -5364,8 +5445,12 @@
         });
     }
 
-    function finishSaved(r) {
+    function finishSaved(r, after) {
         close();
+        if (after === 'edit') {
+            startEditing(r, function () { toast('device', 'fa-wand-magic-sparkles', 'Dashboard created', r.name + ' (' + r.count + ' widgets) is open for editing'); });
+            return;
+        }
         var switched = showLayout(r);
         if (switched) toast('device', 'fa-wand-magic-sparkles', 'Dashboard created', r.name + ' (' + r.count + ' widgets)');
         else toast('device', 'fa-wand-magic-sparkles', 'Dashboard saved', r.name + ' was saved. Reload the page to open it.');
@@ -5444,14 +5529,14 @@
             S.saveMode = v === 'replace' || v === 'download' ? v : 'new'; S.confirm = false; render(); }
         else if (act === 'replace') { S.confirm = true; render(); var cb = root.querySelector('[data-k="replace-cancel"]'); if (cb) cb.focus(); }
         else if (act === 'replace-cancel') { S.confirm = false; render(); var rb = root.querySelector('[data-k="replace"]'); if (rb) rb.focus(); }
-        else if (act === 'replace-confirm') doReplace();
+        else if (act === 'replace-confirm') { S.after = v === 'edit' ? 'edit' : 'show'; doReplace(); }
         else if (act === 'undo') doUndo();
         else if (act === 'download-old') doDownloadOld();
         else if (act === 'done-close') {
             var nm = S.done && S.done.mem ? S.done.mem.name : '', ok = !!(S.done && S.done.ok);
             if (P.mayClose(S)) { close(); if (ok) toast('device', 'fa-wand-magic-sparkles', 'Dashboard replaced', nm); }
         }
-        else if (act === 'save') doSave();
+        else if (act === 'save') { S.after = v === 'edit' ? 'edit' : 'show'; doSave(); }
         else if (act === 'download') doDownload();
     }
     /* Start from: a goal's layout read back as a selection (the earlier one is kept for Undo) */

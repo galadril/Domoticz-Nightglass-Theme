@@ -1249,6 +1249,91 @@ later('makeLeaveEdit drives a fake DD scope', function () {
         ok(r.ok); return res(mk(scope({})).run());
     }).then(function (r) { eq(r.e.error, 'no_leave'); eq(log, []); });
 });
+later('makeOpenEditor drives a fake DD scope', function () {
+    /* a fake scope and a fake $timeout queue: tick() runs the oldest queued callback */
+    function mk(o) {
+        o = o || {};
+        var log = [], queue = [];
+        var sc = o.noScope ? null : { editMode: !!o.editMode, isDirty: !!o.dirty, activeLayout: { id: o.active || 'old' }, loading: false };
+        if (sc) sc.cancelEdit = function () { log.push('cancel'); sc.editMode = false; };
+        if (sc && !o.noToggle) sc.toggleEditMode = function () { log.push('toggle'); if (!o.sticky) sc.editMode = !sc.editMode; };
+        if (sc) sc.saveCurrentLayout = function () { log.push('SAVE'); };
+        var leave = P.makeLeaveEdit(function () { return sc; }, function () { return function (f) { queue.push(f); }; }, function (f) { f(); });
+        var scopeReads = 0;
+        var fn = P.makeOpenEditor(function () { scopeReads++; return sc; }, function () { return o.noTimeout ? null : function (f, ms) { eq(ms === 100, true, 'polls every 100 ms'); queue.push(f); }; }, function (f) { f(); }, leave,
+            function (id) { log.push('show ' + id); if (o.switchAt === 0) sc.activeLayout = { id: id }; return o.showFalse ? false : undefined; });
+        function tick() { var f = queue.shift(); if (f) f(); return !!f; }
+        return { run: fn, sc: sc, log: log, tick: tick, reads: function () { return scopeReads; } };
+    }
+    function res(p) { return p.then(function (v) { return { ok: true, v: v }; }, function (e) { return { ok: false, e: e }; }); }
+    function flush() { return new Promise(function (r) { setImmediate(r); }); }
+    /* run the queued ticks until the promise settles */
+    function drive(m, p) {
+        var done = false; p.then(function () { done = true; }, function () { done = true; });
+        function step() { return flush().then(function () { if (done) return p; m.tick(); return step(); }); }
+        return res(step());
+    }
+    var m1 = mk({ switchAt: 0 });
+    return drive(m1, m1.run('new1')).then(function (r) {
+        ok(r.ok && r.v === true, 'opens'); eq(m1.log, ['show new1', 'toggle']); eq(m1.sc.editMode, true);
+        /* the activeLayout changes only on tick 3 (and is loading for one more); the editor is toggled after it and confirmed on the next tick */
+        var m2 = mk(), p2 = res(m2.run('n2'));
+        return flush().then(function () {
+            eq(m2.log, ['show n2'], 'shown once, not toggled yet');
+            m2.tick(); m2.tick(); eq(m2.log, ['show n2'], 'two ticks: still the old dashboard');
+            m2.sc.activeLayout = { id: 'n2' }; m2.sc.loading = true; m2.tick(); eq(m2.log, ['show n2'], 'matching id but still loading: wait');
+            m2.sc.loading = false; m2.tick(); eq(m2.log, ['show n2', 'toggle'], 'toggled once it is loaded');
+            m2.tick();
+            return p2;
+        });
+    }).then(function (r) {
+        ok(r.ok && r.v === true);
+        var m = mk({ switchAt: 0 }); m.sc.activeLayout = { id: 7 };   /* a numeric id from DD against a string */
+        m.sc.activeLayout = { id: 7 };
+        var run = P.makeOpenEditor(function () { return m.sc; }, function () { return function (f) { setImmediate(f); }; }, function (f) { f(); }, function () { return Promise.resolve(true); }, function () { m.sc.activeLayout = { id: 7 }; });
+        return res(run('7')).then(function (r2) { ok(r2.ok, 'ids compare as strings'); });
+    }).then(function () {
+        var m = mk(), p = res(m.run('x')), ticks = 0;
+        return flush().then(function () {
+            while (m.tick()) ticks++;
+            return p;
+        }).then(function (r) { eq(r.e.error, 'not_switched'); eq(ticks, 29, 'at most 30 polls'); eq(m.log, ['show x'], 'never toggled'); ok(m.reads() > 30, 'the scope is read on each tick'); });
+    }).then(function () {
+        var m = mk({ showFalse: true }); return res(m.run('x')).then(function (r) { eq(r.e.error, 'not_switched', 'show says no'); });
+    }).then(function () {
+        var m = mk({ switchAt: 0, noToggle: true }); return res(m.run('x')).then(function (r) { eq(r.e.error, 'no_toggle'); eq(m.log, ['show x']); });
+    }).then(function () {
+        var m = mk({ editMode: true, dirty: true, switchAt: 0 }); return res(m.run('x')).then(function (r) { eq(r.e.error, 'dirty'); eq(m.log, [], 'show is never called'); });
+    }).then(function () {
+        var m = mk({ editMode: true, switchAt: 0 }); return drive(m, m.run('x')).then(function (r) { ok(r.ok); eq(m.log, ['cancel', 'show x', 'toggle'], 'clean edit mode is left first; nothing is saved'); });
+    }).then(function () {
+        var m = mk({ switchAt: 0, sticky: true }); return drive(m, m.run('x')).then(function (r) { eq(r.e.error, 'stuck', 'the toggle did not stick'); });
+    }).then(function () {
+        var m = mk({ noScope: true }); return res(m.run('x')).then(function (r2) { eq(r2.e.error, 'no_scope'); eq(m.log, []); });
+    }).then(function () {
+        var m = mk({ noTimeout: true }); return res(m.run('y')).then(function (r) { eq(r.e.error, 'stuck', 'no $timeout while waiting'); });
+    });
+});
+later('save and edit: markup, source rules', function () {
+    var esc = win.ngEsc, base = { target: { id: 'd', name: 'Home', isDefault: false }, saveMode: 'replace', baseState: 'ready', baseline: { layout: OLD_LAYOUT }, editing: false, count: 7, name: 'N' };
+    var a = P.saveActionsMarkup(base, esc);
+    ok(/data-act="save" data-v="show"/.test(a) && /data-act="save" data-v="edit"[^>]*>/.test(a) && /Save and edit/.test(a) && !/disabled/.test(a) && !/dzw-edit-hint/.test(a), 'both buttons, enabled');
+    var ae = P.saveActionsMarkup(Object.assign({}, base, { editing: true }), esc);
+    ok(/data-v="edit"[^>]* disabled data-off="1" aria-describedby="dzw-edit-hint"/.test(ae) && /id="dzw-edit-hint"[^>]*>Unavailable: the dashboard has unsaved edits/.test(ae) && !/data-v="show"[^>]* disabled/.test(ae), 'edit is off with a hint while DD holds edits; plain save is not');
+    var c = P.replaceConfirmMarkup(base, esc);
+    ok(/data-act="replace-confirm" data-v="edit"[^>]*>[^]*Replace and edit/.test(c) && !/data-off/.test(c), 'replace and edit button');
+    var ce = P.replaceConfirmMarkup(Object.assign({}, base, { editing: true }), esc);
+    ok(/data-v="edit"[^>]* disabled data-off="1"/.test(ce) && /dzw-edit-hint/.test(ce), 'replace and edit is off while editing');
+    var src = fs.readFileSync(path.join(__dirname, '..', 'src', 'js', 'dashboard-wizard.js'), 'utf8');
+    var oe = src.slice(src.indexOf('function makeOpenEditor('), src.indexOf('function rawString('));
+    ok(oe.length > 200 && !/setTimeout/.test(oe) && !/saveCurrentLayout/.test(oe) && /\.loading/.test(oe), 'makeOpenEditor: no timers, never saves, waits for loading');
+    ok(!/setTimeout\s*\(/.test(src.replace(/\/\*[\s\S]*?\*\//g, '')), 'no setTimeout in the module');
+    ok(/var openEditor = makeOpenEditor\(ddScope,/.test(src), 'browser openEditor built from the factory');
+    ok(/S\.after = v === 'edit' \? 'edit' : 'show'; doSave\(\)/.test(src) && /S\.after = v === 'edit' \? 'edit' : 'show'; doReplace\(\)/.test(src) && /after: 'show'/.test(src), 'S.after is set from the button');
+    ok(/finishSaved\(r, S\.after\)/.test(src) && /if \(r\.ok && S\.after === 'edit'\)/.test(src) && /Undo is still in the wizard/.test(src), 'save and replace open the editor; the replace toast names Undo');
+    ok(/if \(why === 'dirty' \|\| why === 'no_scope'\) showLayout\(r\)/.test(src) && /Saved, editor not opened/.test(src), 'a failure shows the dashboard and says why');
+    return Promise.resolve();
+});
 later('update: no target, editing, target gone and precheck errors', function () {
     var env = makeUpdateEnv();
     return P.updateFlow(env, null, LAY, null).then(function (r) {
