@@ -2547,11 +2547,12 @@
 
         /* Temperature: the hero row is a combo thermostat beside one chart of every room's temperature (the room graphs below it
            are then three, side by side) */
-        var tempHero = false;
+        var tempHero = false, heroNote = '';
         if (o.template === 'temperature' && def.hero && o.hero && hasType('custom-chart', registry)) {
             var tcombos = pool.filter(function (it) { return it.role === 'combo' && it.widget === 'combo-thermostat'; });
             /* exactly one: a second thermostat would sit 8 wide beside a 12 wide tile and leave a gap of 4 */
             var tcombo = tcombos.length === 1 ? tcombos[0] : null;
+            if (!tcombo) heroNote = HERO_NEEDS_ONE;
             var tall = indoorTemps((graphSrc || []).slice().sort(cmpItems), o, prep.plans, function (it) { return !outdoor[it.idx]; }).temps;
             if (tcombo && tall.length >= 2) {
                 overlayCapNote(tall, skipped);
@@ -2722,11 +2723,14 @@
 
         function byName(a, b) { return String(a.name).localeCompare(String(b.name)) || cmpIdx(a.idx, b.idx); }
         skipped.sort(byName); inRoom.sort(byName);
-        return {
+        var out = {
             layout: { version: 2, columns: COLS, rowHeight: ROW_HEIGHT, margin: 8, animate: true, widgets: widgets },
             placed: placed, skipped: skipped, inRoomWidget: inRoom, labels: labels,
             sections: lay.sections, warnings: lay.warnings, kinds: lay.kinds, bands: lay.bands, panel: lay.panel
         };
+        /* not enumerable: it is for the options step only, and stays out of copies and of the layout hashes */
+        Object.defineProperty(out, 'heroNote', { value: heroNote, enumerable: false });
+        return out;
     }
 
     /* ── export / preview ──────────────────────────────────────────── */
@@ -2965,7 +2969,7 @@
         if (opts.edit) {
             var ed = opts.edit;
             return '<div class="' + cls + '" style="' + (opts.pos || '') + '" role="button" tabindex="' + (ed.tab ? 0 : -1) + '" aria-pressed="' + (ed.sel ? 'true' : 'false') +
-                   '" aria-describedby="dzw-ed-help" data-id="' + E(widget.id) + '" aria-label="' + E(al + ' at column ' + ((widget.x | 0) + 1) + ', row ' + ((widget.y | 0) + 1)) +
+                   '" aria-describedby="dzw-ed-help" data-id="' + E(widget.id) + '" aria-label="' + E(al) +
                    '" data-family="' + fam + '" data-cat="' + cat + '"><span class="dzw-pv-in">' + body + '</span></div>';
         }
         return '<div class="' + cls + '" style="' + (opts.pos || '') + '" role="img" aria-label="' + E(al) + '" data-family="' + fam + '" data-cat="' + cat + '">' +
@@ -3289,6 +3293,17 @@
     function summaryOptionApplies(goal) { return !!defOf(goal).summary; }
     /* the Hero checkbox of a goal: { applies, fixed, label }; a goal without a hero row has no box to use */
     function heroOption(goal) { var d = defOf(goal); return { applies: !!d.hero && !d.heroFixed, fixed: !!d.heroFixed, label: d.heroLabel || 'Hero row (Overview and Temperature)' }; }
+    var HERO_NEEDS_ONE = 'Hero needs exactly one thermostat.';
+    /* The Hero checkbox and its reason line, or nothing for a goal without a hero row. st: { goal, on, note }; the wall panel's is checked and locked
+       (aria-describedby points at the visible reason), Temperature may carry a note when the hero could not be made. */
+    function heroFieldMarkup(st, esc) {
+        var o = heroOption(st.goal);
+        if (!o.applies && !o.fixed) return '';
+        var why = o.fixed ? 'Always on for this goal.' : (st.on && st.note ? st.note : '');
+        return '<label class="dzw-check"><input type="checkbox" data-opt="hero" data-k="opt-hero"' + ((o.fixed || st.on) ? ' checked' : '') + (o.fixed ? ' disabled' : '') +
+               (why ? ' aria-describedby="dzw-hero-why"' : '') + '> <span>' + esc(o.label) + '</span></label>' +
+               (why ? '<span class="dzw-hint" id="dzw-hero-why" role="note">' + esc(why) + '</span>' : '');
+    }
     var EMPTY_TEXT = {
         insights: 'There is nothing to chart yet. Insights needs energy meters, temperature sensors or weather sensors (rain, wind, barometer). Go back and pick more rooms or another goal.',
         temperature: 'No indoor temperature sensors or thermostats match these choices. Outdoor sensors are in Weather. Go back and pick more rooms or another goal.',
@@ -4052,7 +4067,8 @@
         });
         return ws;
     }
-    /* GridStack's float-off gravity: every widget rises as far as it can, in (y, x, id) order; repeated to a fixed point. */
+    /* Gravity: every widget rises as far as it can, in (y, x, id) order; repeated to a fixed point. DD's grid floats (float: true,
+       ddGrid.directive.js), so it never does this by itself and neither do the edit ops; only the "Tidy up" action calls it. */
     function compactUp(widgets) {
         var ws = cloneWs(widgets);
         for (var pass = 0; pass < 12; pass++) {
@@ -4079,13 +4095,14 @@
         return a.length === b.length && a.every(function (w, i) { var o = b[i]; return o && o.id === w.id && o.x === w.x && o.y === w.y && o.w === w.w && o.h === w.h; });
     }
     function editSettle(widgets, id, limits, reason) {
-        var ws = compactUp(pushDown(widgets, id));
+        var ws = pushDown(widgets, id);   /* floating grid: only what the edited widget now overlaps moves, down */
         return layoutValid(ws, limits) ? { widgets: ws, changed: true, reason: reason } : null;
     }
     function moveWidget(widgets, id, x, y, limits) {
         var w = findW(widgets, id);
         if (!w || !isInt(x) || !isInt(y)) return { widgets: widgets, changed: false, reason: 'invalid' };
-        var nx = clamp(x, 0, COLS - w.w), ny = Math.max(0, y);
+        var maxBottom = widgets.reduce(function (a, o) { return o.id === id ? a : Math.max(a, o.y + o.h); }, 0);
+        var nx = clamp(x, 0, COLS - w.w), ny = clamp(y, 0, maxBottom);   /* not far below the content */
         var edge = nx !== x ? 'edge' : undefined;
         if (nx === w.x && ny === w.y) return { widgets: widgets, changed: false, reason: edge || undefined };
         var rect = { x: nx, y: ny, w: w.w, h: w.h }, hit = collides(widgets, rect, id), res;
@@ -4124,7 +4141,7 @@
         return r;
     }
     /* One step by key or button. Sideways: trade places with the widget next to it (same row, same height) or move a
-       column. Up and down: the first row offset that changes the layout (a taller neighbour is passed in one go). */
+       column. Up and down: past a neighbour in one go, else the first row offset that changes the layout. */
     function nudge(widgets, id, dx, dy, limits) {
         var w = findW(widgets, id);
         if (!w) return { widgets: widgets, changed: false, reason: 'invalid' };
@@ -4140,6 +4157,15 @@
             return moveWidget(widgets, id, w.x + dx, w.y, limits);
         }
         if (!dy) return { widgets: widgets, changed: false, reason: 'invalid' };
+        /* one row onto a neighbour: go past it in one step (up: take its row and push it down; down: land just below it) */
+        if (w.y + dy >= 0) {
+            var cs = collides(widgets, { x: w.x, y: w.y + dy, w: w.w, h: w.h }, id);
+            if (cs.length) {
+                var py = dy < 0 ? Math.max(0, Math.min.apply(null, cs.map(function (c) { return c.y; }))) : Math.max.apply(null, cs.map(function (c) { return c.y + c.h; }));
+                var pr = moveWidget(widgets, id, w.x, py, limits);
+                if (pr.changed) return pr;
+            }
+        }
         for (var k = 1; k <= 60; k++) {
             var ny = w.y + dy * k;
             if (ny < 0) break;
@@ -4150,7 +4176,13 @@
     }
     function removeWidget(widgets, id) {
         if (!findW(widgets, id)) return { widgets: widgets, changed: false, reason: 'invalid' };
-        return { widgets: compactUp(widgets.filter(function (w) { return w.id !== id; }).map(function (w) { return Object.assign({}, w); })), changed: true };
+        return { widgets: widgets.filter(function (w) { return w.id !== id; }).map(function (w) { return Object.assign({}, w); }), changed: true };   /* the hole stays (floating grid) */
+    }
+    /* "Tidy up": every widget rises into the gaps above it. On demand only; undoable like any edit. */
+    function tidyUp(widgets, limits) {
+        var ws = compactUp(widgets);
+        if (samePos(ws, widgets) || !layoutValid(ws, limits)) return { widgets: widgets, changed: false };
+        return { widgets: ws, changed: true };
     }
     /* back to the generated layout */
     function editReset(base, widgets) {
@@ -4164,6 +4196,11 @@
     function historyUndo(past) {
         if (!past || !past.length) return null;
         return { widgets: past[past.length - 1], past: past.slice(0, -1) };
+    }
+    /* Redo takes the same shape from the future stack: { widgets, future }. */
+    function historyRedo(future) {
+        if (!future || !future.length) return null;
+        return { widgets: future[future.length - 1], future: future.slice(0, -1) };
     }
     /* Which card is next to this one in a direction (arrow keys with nothing selected). Null when there is none. */
     function neighbourOf(widgets, id, dx, dy) {
@@ -4194,13 +4231,15 @@
         var k = ev.key, mod = !!(ev.ctrlKey || ev.metaKey);
         if (k === 'Escape') return st.dragging ? { act: 'cancel-drag' } : (st.sel ? { act: 'deselect' } : null);
         if ((k === 'z' || k === 'Z') && mod && !ev.shiftKey) return st.inText ? null : { act: 'undo' };
+        if (mod && ((k === 'y' || k === 'Y') || ((k === 'z' || k === 'Z') && ev.shiftKey))) return st.inText ? null : { act: 'redo' };
         if (mod || ev.altKey || st.inText || !st.inCard) return null;
-        var d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[k];
+        /* arrows and Delete act on the card that has the focus (and select it); the selection only counts when the focus is not on a card */
+        var d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[k], at = st.focusId || st.sel;
         if (d) {
             if (!st.sel) return { act: 'focus-move', dx: d[0], dy: d[1] };
-            return ev.shiftKey ? { act: 'resize', dw: d[0], dh: d[1] } : { act: 'move', dx: d[0], dy: d[1] };
+            return ev.shiftKey ? { act: 'resize', dw: d[0], dh: d[1], id: at } : { act: 'move', dx: d[0], dy: d[1], id: at };
         }
-        if ((k === 'Delete' || k === 'Backspace') && st.sel) return { act: 'remove' };
+        if ((k === 'Delete' || k === 'Backspace') && st.sel) return { act: 'remove', id: at };
         if ((k === 'Enter' || k === ' ' || k === 'Spacebar') && st.focusId) return st.sel === st.focusId ? { act: 'deselect' } : { act: 'select', id: st.focusId };
         return null;
     }
@@ -4215,6 +4254,8 @@
             if (r.reason === 'blocked') return 'Cannot go further that way';
             if (r.reason === 'invalid') return 'That change is not possible';
             if (op === 'undo') return 'Nothing to undo';
+            if (op === 'redo') return 'Nothing to redo';
+            if (op === 'tidy') return 'Nothing to tidy up';
             if (op === 'reset') return 'Already the generated layout';
         }
         var pos = widget ? 'column ' + (widget.x + 1) + ', row ' + (widget.y + 1) : '';
@@ -4223,6 +4264,8 @@
         case 'resize': return nm + ' is now ' + widget.w + ' columns by ' + widget.h + ' rows';
         case 'remove': return 'Removed ' + nm + '. Ctrl+Z undoes';
         case 'undo': return 'Undid the last change';
+        case 'redo': return 'Redid the change';
+        case 'tidy': return 'Tidied up: widgets moved up into the gaps. Ctrl+Z undoes';
         case 'reset': return 'Layout reset to the generated one. Ctrl+Z undoes';
         case 'cancel': return 'Move cancelled';
         case 'select': return nm + ' selected, ' + pos + ', ' + widget.w + ' by ' + widget.h + '. Arrow keys move it, Shift and arrows resize it';
@@ -4254,8 +4297,8 @@
             return '<button type="button" class="dzw-ed-btn' + (extra || '') + '" data-act="' + act + '" data-k="' + act + '" aria-label="' + E(label) + '" title="' + E(label) + '"' +
                    (off ? ' aria-disabled="true" data-off="1"' : '') + '><i class="fa-solid ' + icon + '" aria-hidden="true"></i></button>';
         }
-        return '<div class="dzw-edbar" role="toolbar" aria-label="Edit the layout">' +
-            '<span class="dzw-ed-sel" aria-live="off">' + (sel ? 'Selected: ' + E(st.sel.name) + ', ' + st.sel.w + '×' + st.sel.h : 'Select a widget to edit it') + '</span>' +
+        return '<div class="dzw-edbar" role="group" aria-label="Edit the layout">' +
+            '<span class="dzw-ed-sel">' + (sel ? 'Selected: ' + E(st.sel.name) + ', ' + st.sel.w + '×' + st.sel.h : 'Select a widget to edit it') + '</span>' +
             '<span class="dzw-ed-grp" role="group" aria-label="Move">' +
               btn('ed-left', 'fa-arrow-left', 'Move left', sel) + btn('ed-right', 'fa-arrow-right', 'Move right', sel) +
               btn('ed-up', 'fa-arrow-up', 'Move up', sel) + btn('ed-down', 'fa-arrow-down', 'Move down', sel) + '</span>' +
@@ -4263,8 +4306,9 @@
               btn('ed-wider', 'fa-left-right', 'Wider', sel) + btn('ed-narrower', 'fa-minimize', 'Narrower', sel) +
               btn('ed-taller', 'fa-up-down', 'Taller', sel) + btn('ed-shorter', 'fa-compress', 'Shorter', sel) + '</span>' +
             '<span class="dzw-ed-grp">' + btn('ed-remove', 'fa-trash-can', 'Remove from the layout', sel) +
-              btn('ed-undo', 'fa-rotate-left', 'Undo', !!st.canUndo) + btn('ed-reset', 'fa-arrow-rotate-right', 'Start over with the generated layout', !!st.canUndo) + '</span>' +
-            '<span class="dzw-hint" id="dzw-ed-help">Drag to move, drag the corner to resize; or select and use arrows, Shift+arrows, Delete, Ctrl+Z.</span></div>';
+              btn('ed-undo', 'fa-rotate-left', 'Undo', !!st.canUndo) + btn('ed-redo', 'fa-rotate-right', 'Redo', !!st.canRedo) +
+              btn('ed-tidy', 'fa-arrows-up-to-line', 'Tidy up: move widgets up into the gaps', !!st.canTidy) + btn('ed-reset', 'fa-arrow-rotate-right', 'Start over with the generated layout', !!st.canUndo) + '</span>' +
+            '<span class="dzw-hint" id="dzw-ed-help">Drag to move, drag the corner to resize; or use arrows, Shift+arrows, Delete, Ctrl+Z to undo, Ctrl+Y to redo.</span></div>';
     }
 
     var P = {
@@ -4279,7 +4323,7 @@
         saveChoicesMarkup: saveChoicesMarkup, replaceConfirmMarkup: replaceConfirmMarkup, undoBlockMarkup: undoBlockMarkup, widgetCount: widgetCount,
         PERIOD_MAP: PERIOD_MAP, PERIODS: PERIODS, DEFAULT_PERIOD: DEFAULT_PERIOD, TEMPLATES: TEMPLATES, energyKit: energyKit, buildInsights: buildInsights,
         PERIOD_NOTE: PERIOD_NOTE, emptyText: emptyText, periodChips: periodChips, periodChipsFor: periodChipsFor, roomsRequired: roomsRequired,
-        WIDGET_SPECS: WIDGET_SPECS, TYPE_LABEL: TYPE_LABEL, summaryOptionApplies: summaryOptionApplies, heroOption: heroOption, defaultRoomPanel: defaultRoomPanel,
+        WIDGET_SPECS: WIDGET_SPECS, TYPE_LABEL: TYPE_LABEL, summaryOptionApplies: summaryOptionApplies, heroOption: heroOption, heroFieldMarkup: heroFieldMarkup, defaultRoomPanel: defaultRoomPanel,
         outdoorOf: outdoorOf, forecastLocationFrom: forecastLocationFrom, isAdmin: isAdmin, camerasUsable: camerasUsable, goalAvailable: goalAvailable, actionsRows: actionsRows, actionsFit: actionsFit, availComputes: function () { return availComputes; },
         goalCardsMarkup: goalCardsMarkup, TEMPLATE_DEF: TEMPLATE_DEF, resultEmpty: resultEmpty, defOf: defOf,
         STEP_DEF: STEP_DEF, stepsFor: stepsFor, instanceMode: instanceMode, normaliseSelection: normaliseSelection, stripPickKeys: stripPickKeys, PICK_KEY_RE: PICK_KEY_RE, CONFIG_KEYS: CONFIG_KEYS,
@@ -4289,7 +4333,7 @@
         selectionToggleType: selectionToggleType, entryKey: entryKey, totalText: totalText, selectionTogglePick: selectionTogglePick, selectionSetSlot: selectionSetSlot, PICK_PAGE: PICK_PAGE,
         editLimits: editLimits, editLimitsMap: editLimitsMap, layoutValid: layoutValid, collides: collides, pushDown: pushDown, compactUp: compactUp, swapWidgets: swapWidgets,
         moveWidget: moveWidget, resizeTo: resizeTo, resizeBy: resizeBy, nudge: nudge, removeWidget: removeWidget, editReset: editReset, historyPush: historyPush, historyUndo: historyUndo,
-        neighbourOf: neighbourOf, gridCell: gridCell, editKeyAction: editKeyAction, editAnnounce: editAnnounce, editKeyDecision: editKeyDecision, editLabel: editLabel, editBarMarkup: editBarMarkup, EDIT_CAP: EDIT_CAP
+        neighbourOf: neighbourOf, tidyUp: tidyUp, historyRedo: historyRedo, gridCell: gridCell, editKeyAction: editKeyAction, editAnnounce: editAnnounce, editKeyDecision: editKeyDecision, editLabel: editLabel, editBarMarkup: editBarMarkup, EDIT_CAP: EDIT_CAP
     };
     window._ngDashWizardPure = P;
     /* browser-side pieces, exposed so tests can drive them with a stubbed fetch / ngApiMutate */
@@ -4455,12 +4499,20 @@
     function freshState() {
         return { step: 0, reached: 0, genKey: '', railKey: '', custom: { selection: { template: '', specs: [] }, prev: null, ui: { q: {}, more: {}, base: {} }, removed: {} }, load: 'loading', data: null, registry: null, summary: null,
                  goal: 'overview', plans: null, unassigned: true, favoritesOnly: false,
-                 period: DEFAULT_PERIOD, density: 'dense', compact: true, headers: true, hero: true, summaryLists: true, roomPanel: 'auto', panelSide: 'right', panelW: 6, cap: 48, energySettings: null, exclude: [],
+                 period: DEFAULT_PERIOD, density: 'dense', compact: true, headers: true, heroByGoal: {}, summaryLists: true, roomPanel: 'auto', panelSide: 'right', panelW: 6, cap: 48, energySettings: null, exclude: [],
                  result: null, genRev: -1, dataRev: 0, edit: null, editStash: null, name: '', nameTouched: false, existing: [], busy: false, msg: null,
                  target: null, saveMode: 'new', baseline: null, baseState: 'loading', baseErr: '', confirm: false, done: null };
     }
+    function heroOn(goal) { return S.heroByGoal[goal] !== false; }   /* the Hero box is remembered per goal, on until unchecked */
+    /* Temperature with its hero on: why there may be none (read from a layout made for the current choices, kept until they change) */
+    function heroNote() {
+        if (S.goal !== 'temperature' || !heroOn('temperature') || !S.data) return '';
+        var gk = P.genKeyOf(genOpts(), S.custom.selection);
+        if (!S.optGen || S.optGen.key !== gk || S.optGen.rev !== S.dataRev) S.optGen = { key: gk, rev: S.dataRev, res: P.generate(genData(), genOpts()) };
+        return S.optGen.res.heroNote || '';
+    }
     function genOpts() {
-        return { template: S.goal, period: S.period, density: S.density, compact: S.compact, headers: S.headers, hero: S.hero, summaryLists: S.summaryLists,
+        return { template: S.goal, period: S.period, density: S.density, compact: S.compact, headers: S.headers, hero: heroOn(S.goal), summaryLists: S.summaryLists,
                  roomPanel: S.roomPanel, panelSide: S.panelSide, panelW: S.panelW, cap: S.cap, plans: S.plans, unassigned: S.unassigned, favoritesOnly: S.favoritesOnly,
                  energyExclude: S.exclude, selection: S.custom.selection };
     }
@@ -4495,6 +4547,10 @@
             S.energySettings = r[5].settings;
             S.energyState = r[5].state;
             S.dataRev++;   /* the generated layout is made again when the preview next opens */
+            /* edits and stashed edits belong to the old data: neither can match the new layout key */
+            var lostEdits = editedCount() > 0 || !!(S.editStash && S.editStash.edit && S.editStash.edit.past.length);
+            S.edit = null; S.editStash = null; S.optGen = null;
+            if (lostEdits) S.msg = { kind: 'info', text: 'The device data was reloaded; your preview edits were dropped' };
             S.registry = getService('widgetRegistry');
             /* a goal this Domoticz cannot fill is not offered */
             var off = P.goalAvailable(S.goal, genData());
@@ -4602,14 +4658,14 @@
             return '<label class="dzw-check"><input type="checkbox" data-opt="' + key + '" data-k="opt-' + key + '"' + (on ? ' checked' : '') +
                    (disabled ? ' disabled' : '') + '> <span>' + label + '</span></label>';
         }
-        var wall = S.goal === 'wallpanel', heroOpt = P.heroOption(S.goal);
+        var wall = S.goal === 'wallpanel';
         var h = '<div class="dzw-field"><span class="dzw-label" id="dzw-dens">Density</span><div class="dzw-chips" role="group" aria-labelledby="dzw-dens">' +
             chip('data-act="density" data-v="comfortable" data-k="dens-c"', S.density === 'comfortable' || wall, 'Comfortable', wall) +
             chip('data-act="density" data-v="dense" data-k="dens-d"', S.density === 'dense' && !wall, 'Dense', wall) + '</div></div>' +
             '<div class="dzw-field">' +
             check('compact', 'Compact tiles for plain on/off switches, push buttons, contacts, motion sensors and sensors (temperature, weather, meters)', S.compact) +
             check('headers', 'Section headers (room names)', S.headers && !wall, wall) +
-            check('hero', escUi(heroOpt.label), heroOpt.fixed || S.hero, !heroOpt.applies) +
+            P.heroFieldMarkup({ goal: S.goal, on: heroOn(S.goal), note: heroNote() }, escUi) +
             check('summaryLists', 'Summary lists (a list of sensors and a scenes block; Overview and Temperature only)', S.summaryLists, !P.summaryOptionApplies(S.goal)) +
             '</div>' + panelOptionsHtml(S) +
             '<div class="dzw-field"><label class="dzw-label" for="dzw-cap">Widget limit (24 to 48)</label>' +
@@ -4640,7 +4696,6 @@
 
     /* ── editable preview (browser) ────────────────────────────────── */
 
-    var NO_CLICK_MS = 350;   /* a drag ends with a click on the grid; ignore it for this long */
     function editKey() { return S.genKey + '|' + S.genRev; }
     /* The layout as it is now: the generated one with the user's preview edits. A fresh object each call, so nothing downstream can change the edit. */
     function currentLayout() {
@@ -4657,10 +4712,10 @@
         var key = editKey(), d = P.editKeyDecision(S.edit, S.editStash, key);
         S.editStash = d.stash;
         if (d.action === 'keep') return null;
-        if (d.action === 'restore') { S.edit = d.edit; S.edit.drag = null; return d.edit.past.length ? { kind: 'info', text: 'Your earlier preview edits are back.' } : null; }
+        if (d.action === 'restore') { S.edit = d.edit; S.edit.drag = null; S.edit.noClick = false; return d.edit.past.length ? { kind: 'info', text: 'Your earlier preview edits are back.' } : null; }
         var rl = S.result, base = rl.layout.widgets, limits = P.editLimitsMap(base, S.registry, S.compact);
         S.edit = { key: key, base: base.map(function (w) { return Object.assign({}, w); }), layout: base.map(function (w) { return Object.assign({}, w); }),
-                   past: [], sel: null, limits: limits, drag: null, off: !P.layoutValid(base, limits), focusId: null, noClick: 0 };
+                   past: [], future: [], sel: null, limits: limits, drag: null, off: !P.layoutValid(base, limits), focusId: null, noClick: false };
         return d.dropped ? { kind: 'info', text: 'Your choices changed, so the layout was made again; your preview edits were dropped' } : null;
     }
 
@@ -4672,7 +4727,8 @@
     function labelOf(id) { return P.editLabel(S.result, widgetOf(id) || S.edit.base.filter(function (w) { return w.id === id; })[0]); }
     function editBarHtml() {
         var E = S.edit, w = widgetOf(E.sel);
-        return P.editBarMarkup({ off: E.off, sel: w ? { name: labelOf(w.id), w: w.w, h: w.h } : null, canUndo: E.past.length > 0 }, escUi);
+        return P.editBarMarkup({ off: E.off, sel: w ? { name: labelOf(w.id), w: w.w, h: w.h } : null, canUndo: E.past.length > 0, canRedo: E.future.length > 0,
+                                  canTidy: P.tidyUp(E.layout, E.limits).changed }, escUi);
     }
     function leadText(r, n) {
         var ir = r.inRoomWidget || [], sk = r.skipped.filter(function (s) { return !s.part; }), parts = r.skipped.filter(function (s) { return s.part; }), rm = removedCount();
@@ -4701,6 +4757,7 @@
         var fid = S.edit.focusId || (onCard ? onCard.getAttribute('data-id') : null);
         S.edit.focusId = null;
         var top = wrap.scrollTop, left = wrap.scrollLeft;
+        if (S.discardArmed) { S.discardArmed = false; S.msg = null; renderStatus(); }
         pv.innerHTML = previewInner();
         if (host) host.innerHTML = editBarHtml();
         if (lead) lead.textContent = leadText(S.result, S.edit.layout.length);
@@ -4708,14 +4765,18 @@
         var target = null;
         if (fid) target = pv.querySelector('.dzw-pv[data-id="' + fid.replace(/"/g, '') + '"]');
         else if (k && host) Array.prototype.forEach.call(host.querySelectorAll('[data-k]'), function (n) { if (!target && n.getAttribute('data-k') === k) target = n; });
-        if (target) target.focus();
+        if (target) target.focus({ preventScroll: true });
         applyNav();
+    }
+    /* one new edit: the undo step, and whatever could have been redone is gone */
+    function editCommit(E, widgets) {
+        E.past = P.historyPush(E.past, E.layout);
+        E.layout = widgets; E.future = [];
     }
     function editApply(res, op, id) {
         var E = S.edit, lab = labelOf(id);
         if (!res.changed) { announce(P.editAnnounce(op, widgetOf(id), res, lab)); return false; }
-        E.past = P.historyPush(E.past, E.layout);
-        E.layout = res.widgets;
+        editCommit(E, res.widgets);
         renderPreview();
         announce(P.editAnnounce(op, widgetOf(id), res, lab));
         return true;
@@ -4729,11 +4790,30 @@
     function editUndo() {
         var E = S.edit, u = P.historyUndo(E.past);
         if (!u) { announce(P.editAnnounce('undo', null, { changed: false })); return; }
+        E.future = E.future.concat([E.layout]);
         E.layout = u.widgets; E.past = u.past;
         if (E.sel && !widgetOf(E.sel)) E.sel = null;
         E.focusId = E.sel;
         renderPreview();
         announce(P.editAnnounce('undo', null, { changed: true }));
+    }
+    function editRedo() {
+        var E = S.edit, u = P.historyRedo(E.future);
+        if (!u) { announce(P.editAnnounce('redo', null, { changed: false })); return; }
+        E.past = P.historyPush(E.past, E.layout);
+        E.layout = u.widgets; E.future = u.future;
+        if (E.sel && !widgetOf(E.sel)) E.sel = null;
+        E.focusId = E.sel;
+        renderPreview();
+        announce(P.editAnnounce('redo', null, { changed: true }));
+    }
+    function editTidy() {
+        var E = S.edit, res = P.tidyUp(E.layout, E.limits);
+        if (!res.changed) { announce(P.editAnnounce('tidy', null, { changed: false })); return; }
+        editCommit(E, res.widgets);
+        E.focusId = E.sel;
+        renderPreview();
+        announce(P.editAnnounce('tidy', null, { changed: true }));
     }
     function editRemove() {
         var E = S.edit, id = E.sel;
@@ -4741,16 +4821,14 @@
         var order = E.layout.slice().sort(function (a, b) { return (a.y - b.y) || (a.x - b.x); }), at = order.map(function (w) { return w.id; }).indexOf(id);
         var next = order[at + 1] || order[at - 1] || null, lab = labelOf(id), res = P.removeWidget(E.layout, id);
         if (!res.changed) return;
-        E.past = P.historyPush(E.past, E.layout);
-        E.layout = res.widgets; E.sel = null; E.focusId = next ? next.id : null;
+        editCommit(E, res.widgets); E.sel = null; E.focusId = next ? next.id : null;
         renderPreview();
         announce(P.editAnnounce('remove', null, res, lab));
     }
     function editStartOver() {
         var E = S.edit, res = P.editReset(E.base, E.layout);
         if (!res.changed) { announce(P.editAnnounce('reset', null, { changed: false })); return; }
-        E.past = P.historyPush(E.past, E.layout);
-        E.layout = res.widgets; if (E.sel && !widgetOf(E.sel)) E.sel = null;
+        editCommit(E, res.widgets); if (E.sel && !widgetOf(E.sel)) E.sel = null;
         E.focusId = E.sel;
         renderPreview();
         announce(P.editAnnounce('reset', null, { changed: true }));
@@ -4761,6 +4839,8 @@
         if (!editOn()) return;
         var E = S.edit;
         if (act === 'ed-undo') { editUndo(); return; }
+        if (act === 'ed-redo') { editRedo(); return; }
+        if (act === 'ed-tidy') { editTidy(); return; }
         if (act === 'ed-reset') { editStartOver(); return; }
         if (!E.sel) { announce('Select a widget first'); return; }
         if (act === 'ed-remove') { editRemove(); return; }
@@ -4790,12 +4870,15 @@
         else if (a.act === 'deselect') { if (E.drag) cancelDrag(false); editSelect(null); }
         else if (a.act === 'select') editSelect(a.id);
         else if (a.act === 'undo') { if (E.drag) cancelDrag(false); editUndo(); }
-        else if (a.act === 'remove') editRemove();
+        else if (a.act === 'redo') { if (E.drag) cancelDrag(false); editRedo(); }
+        else if (a.act === 'remove') { actOn(a.id); editRemove(); }
         else if (a.act === 'focus-move') focusMove(a.dx, a.dy, card ? card.getAttribute('data-id') : null);
-        else if (a.act === 'move') { E.focusId = E.sel; editApply(P.nudge(E.layout, E.sel, a.dx, a.dy, E.limits), 'move', E.sel); }
-        else if (a.act === 'resize') { E.focusId = E.sel; editApply(P.resizeBy(E.layout, E.sel, a.dw, a.dh, E.limits), 'resize', E.sel); }
+        else if (a.act === 'move') { actOn(a.id); E.focusId = E.sel; editApply(P.nudge(E.layout, E.sel, a.dx, a.dy, E.limits), 'move', E.sel); }
+        else if (a.act === 'resize') { actOn(a.id); E.focusId = E.sel; editApply(P.resizeBy(E.layout, E.sel, a.dw, a.dh, E.limits), 'resize', E.sel); }
         return true;
     }
+    /* a key that acts on the focused card selects it first (no announcement of its own: the result is announced) */
+    function actOn(id) { if (id && widgetOf(id)) S.edit.sel = id; }
 
     /* pointer: a press on a card (or the corner handle) becomes a drag after a few pixels; before that it is a click and selects */
     function previewGeom(el) {
@@ -4892,13 +4975,18 @@
         if (!d) return;
         E.drag = null;
         dragEnd(d);
-        if (d.started) { E.noClick = Date.now(); if (say) announce(P.editAnnounce('cancel')); }
+        if (d.started) { E.noClick = true; if (say) announce(P.editAnnounce('cancel')); }
     }
     function onPointerDown(e) {
         if (!editOn() || S.busy || (e.button != null && e.button !== 0) || e.isPrimary === false) return;
         var rh = e.target.closest ? e.target.closest('.dzw-pv-rh') : null, card = !rh && e.target.closest ? e.target.closest('.dzw-pv[data-id]') : null, E = S.edit;
+        E.noClick = false;   /* the click that follows this press is a real one */
         var el = rh || card;
-        if (!el || E.drag) return;
+        if (!el) return;
+        if (E.drag) {
+            if (E.drag.started && E.drag.pointerId === e.pointerId) return;
+            cancelDrag(false);   /* a lost pointerup must not lock dragging */
+        }
         var id = el.getAttribute('data-id'), w = widgetOf(id), pv = root.querySelector('.dzw-preview');
         if (!w || !pv) return;
         if (e.pointerType === 'touch' && !rh && E.sel !== id) return;   /* a finger on an unselected card scrolls; a tap selects */
@@ -4928,7 +5016,7 @@
         var res = dragTentative(d);
         E.drag = null;
         dragEnd(d);
-        E.noClick = Date.now();
+        E.noClick = true;
         E.sel = d.id; E.focusId = d.id;
         var op = d.mode === 'move' ? 'move' : 'resize';
         if (res.changed) editApply(res, op, d.id);
@@ -4948,7 +5036,7 @@
         if (!editOn()) return false;
         var E = S.edit, t = e.target;
         if (!t.closest || !t.closest('.dzw-preview')) return false;
-        if (Date.now() - E.noClick < NO_CLICK_MS) return true;
+        if (E.noClick) return true;   /* the click that ends a drag; the next press clears this */
         if (t.closest('.dzw-pv-rh')) return true;
         var card = t.closest('.dzw-pv[data-id]');
         if (card) { var id = card.getAttribute('data-id'); editSelect(E.sel === id ? null : id); }
@@ -5092,6 +5180,8 @@
 
     function go(n) {
         if (!S || S.load !== 'ready' || S.busy) return;
+        cancelDrag(false);
+        S.discardArmed = false;
         var ids = curSteps();
         n = clamp(n, 0, ids.length - 1);
         if (n > S.step + 1) n = S.step + 1;
@@ -5302,7 +5392,7 @@
         if (t.getAttribute('data-step') != null) { go(+t.getAttribute('data-step')); return; }
         var act = t.getAttribute('data-act'), v = t.getAttribute('data-v');
         if (act && act.indexOf('ed-') === 0) { if (t.getAttribute('data-off') === '1') announce(act === 'ed-undo' || act === 'ed-reset' ? 'Nothing to undo' : 'Select a widget first'); else editBar(act); return; }
-        if (act === 'close') { if (P.mayClose(S)) close(); }
+        if (act === 'close') { if (P.mayClose(S)) askClose(); }
         else if (act === 'back') go(S.step - 1);
         else if (act === 'next') go(S.step + 1);
         else if (act === 'retry') loadData();
@@ -5369,7 +5459,7 @@
         if (t && P.goalAvailable(t, genData())) return;
         var sel = { template: '', specs: [] }, n = 0, label = 'Empty';
         if (t) {
-            var res = P.generate(genData(), Object.assign(genOpts(), { template: t, plans: null, favoritesOnly: false, selection: null, cap: P.MAX_CAP }));
+            var res = P.generate(genData(), Object.assign(genOpts(), { template: t, hero: heroOn(t), plans: null, favoritesOnly: false, selection: null, cap: P.MAX_CAP }));
             sel = P.selectionFromResult(res, t);
             n = P.customWidgetCount(sel);
             label = (P.GOALS.filter(function (g) { return g.id === t; })[0] || { label: t }).label;
@@ -5406,6 +5496,7 @@
         }
         var opt = t.getAttribute('data-opt');
         if (opt === 'cap') { S.cap = clamp(parseInt(t.value, 10) || P.MAX_CAP, P.MIN_CAP, P.MAX_CAP); render(); }
+        else if (opt === 'hero') { S.heroByGoal[S.goal] = !!t.checked; render(); }
         else if (opt) { S[opt] = !!t.checked; render(); }
         else if (t.getAttribute('data-role')) {
             var rk = t.getAttribute('data-role'), at = S.exclude.indexOf(rk);
@@ -5432,7 +5523,7 @@
             e.preventDefault(); e.target.value = ''; onInput({ target: e.target }); return;
         }
         if (editKeys(e)) return;
-        if (e.key === 'Escape') { e.preventDefault(); if (P.mayClose(S)) close(); return; }
+        if (e.key === 'Escape') { e.preventDefault(); if (P.mayClose(S)) askClose(); return; }
         if (e.key !== 'Tab') return;
         var stops = Array.prototype.filter.call(root.querySelectorAll('button, [href], input, select, textarea, summary, [tabindex]:not([tabindex="-1"])'),
             function (n) { return !n.disabled && !n.hidden; });
@@ -5474,7 +5565,7 @@
         root.addEventListener('change', onChange);
         root.addEventListener('input', onInput);
         root.addEventListener('pointerdown', onPointerDown);
-        root.addEventListener('mousedown', function (e) { if (e.target === root && P.mayClose(S)) close(); });
+        root.addEventListener('mousedown', function (e) { if (e.target === root && P.mayClose(S)) askClose(); });
         document.body.appendChild(root);
         document.body.classList.add('dzw-open');
         document.addEventListener('keydown', onKey, true);
@@ -5485,6 +5576,14 @@
         var t = root.querySelector('.dzw-title'); if (t) t.focus();
     }
 
+    /* closing with layout edits takes a second press; true when the wizard closed */
+    function askClose() {
+        if (!S || editedCount() === 0 || S.discardArmed) { close(); return true; }
+        S.discardArmed = true;
+        S.msg = { kind: 'info', text: 'Press Escape or Close again to discard your layout edits.' };
+        renderStatus(); announce(S.msg.text);
+        return false;
+    }
     function close() {
         if (!root) return;
         cancelDrag(false);

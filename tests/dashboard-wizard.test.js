@@ -3862,20 +3862,33 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     function pos(ws) { return ws.map(function (w) { return w.id + '@' + w.x + ',' + w.y + ' ' + w.w + 'x' + w.h; }).sort(); }
     function lim(ws) { return P.editLimitsMap(ws, REG, false); }
 
-    /* compactUp is a no-op on everything the generator makes (otherwise the generator leaves gaps) */
+    /* DD's grid floats (float: true), so the edit ops never compact: an edit moves only the widget itself and what it now overlaps.
+       compactUp is kept for the Tidy up action (P.tidyUp) only. */
     var n = 0, moved = [];
     genAll(function (res, label) {
         var ws = res.layout.widgets, c = P.compactUp(ws);
         n++;
         if (JSON.stringify(pos(c)) !== JSON.stringify(pos(ws))) moved.push(label);
         eq(pos(P.compactUp(c)), pos(c), label + ' compactUp is idempotent');
+        eq(P.tidyUp(ws, P.editLimitsMap(ws, REG, true)).changed, JSON.stringify(pos(c)) !== JSON.stringify(pos(ws)), label + ' tidy changes exactly the layouts with gaps');
+        /* nothing moves unless it is pushed: removing a widget or making one smaller leaves every other one where it was */
+        if (ws.length > 1) {
+            var rm = P.removeWidget(ws, ws[0].id);
+            eq(pos(rm.widgets), pos(ws.slice(1)), label + ' remove leaves the hole');
+            var lm = P.editLimitsMap(ws, REG, true), sm = ws.filter(function (w) { return w.h > lm[w.id].minH; })[0];
+            if (sm) {
+                var rs = P.resizeBy(ws, sm.id, 0, -1, lm);
+                ok(rs.changed, label + ' shrinks');
+                eq(pos(rs.widgets.filter(function (w) { return w.id !== sm.id; })), pos(ws.filter(function (w) { return w.id !== sm.id; })), label + ' unrelated widgets stay on a resize');
+            }
+        }
         ok(P.layoutValid(ws, P.editLimitsMap(ws, REG, true)), label + ' generated layout is valid for editing');
     });
     ok(n >= 200, 'edit scan ran: ' + n);
     /* Four fixture and template pairs (all density and panel modes) have vertical holes by design (a 12 wide list beside a taller chart, a lone 12 wide tile; see GAP_ALLOW
-       in the layout lint): GridStack gravity would pull the rows below up into them. Nothing else is moved. The preview keeps the generated layout until the first edit. */
+       in the layout lint): Tidy up would pull the rows below up into them; an edit never does. */
     var movedPairs = {}; moved.forEach(function (l) { movedPairs[l.split('/').slice(0, 2).join('/')] = (movedPairs[l.split('/').slice(0, 2).join('/')] || 0) + 1; });
-    eq(Object.keys(movedPairs).sort(), ['big/lights', 'outdoor/energy', 'outdoorES/energy', 'ownerish/energy'], 'compactUp changes only the known generated layouts');
+    eq(Object.keys(movedPairs).sort(), ['big/lights', 'outdoor/energy', 'outdoorES/energy', 'ownerish/energy'], 'compactUp (Tidy up) changes only the known generated layouts');
 
     /* layoutValid */
     var A = [W('a', 0, 0, 6, 2), W('b', 6, 0, 6, 2)];
@@ -3906,7 +3919,9 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     eq(P.pushDown(fixedB, 'b').filter(function (w) { return w.id === 'b'; })[0].y, 2, 'b is fixed');
     eq(P.pushDown(fixedB, 'b').filter(function (w) { return w.id === 'a'; })[0].y, 4, 'a (above, overlapping) goes under b');
     eq(chain[0].y, 0, 'inputs are not mutated');
-    eq(pos(P.compactUp([W('a', 0, 3, 6, 2), W('b', 6, 5, 6, 2)])), ['a@0,0 6x2', 'b@6,0 6x2'], 'float off gravity');
+    eq(pos(P.compactUp([W('a', 0, 3, 6, 2), W('b', 6, 5, 6, 2)])), ['a@0,0 6x2', 'b@6,0 6x2'], 'gravity (Tidy up only)');
+    var tdy = P.tidyUp([W('a', 0, 3, 6, 2), W('b', 6, 5, 6, 2)], null); ok(tdy.changed, 'tidy changes a layout with gaps');
+    eq(P.tidyUp(A, lim(A)).changed, false, 'tidy of a compact layout is no change');
     eq(pos(P.swapWidgets(A, 'a', 'b')), ['a@6,0 6x2', 'b@0,0 6x2']);
 
     /* moveWidget */
@@ -3917,8 +3932,16 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     var sw = P.moveWidget(chain, 'a', 0, 2, L);
     eq(pos(sw.widgets), ['a@0,2 6x2', 'b@0,0 6x2', 'c@0,4 6x2'], 'same size at the exact spot swaps'); ok(sw.changed);
     var tall = [W('a', 0, 0, 6, 2), W('b', 0, 2, 6, 3)];
-    eq(P.moveWidget(tall, 'a', 0, 3, lim(tall)).changed, false, 'a taller neighbour is not passed by a short hop (gravity)');
-    eq(pos(P.moveWidget(tall, 'a', 0, 5, lim(tall)).widgets), ['a@0,3 6x2', 'b@0,0 6x3'], 'past the neighbour: it trades places');
+    eq(pos(P.moveWidget(tall, 'a', 0, 3, lim(tall)).widgets), ['a@0,3 6x2', 'b@0,5 6x3'], 'a card dropped onto a neighbour pushes it down (and no hole is closed)');
+    eq(pos(P.moveWidget(tall, 'a', 0, 5, lim(tall)).widgets), ['a@0,5 6x2', 'b@0,2 6x3'], 'past the neighbour: it lands below it, the other stays');
+    /* holes: a card placed into one stays there, nothing else moves; the target row is clamped to the content */
+    var holey = [W('a', 0, 0, 6, 2), W('b', 6, 0, 6, 2), W('c', 0, 2, 6, 2), W('d', 0, 4, 6, 2)];
+    var hm = P.moveWidget(holey, 'd', 6, 2, lim(holey));
+    eq(pos(hm.widgets), ['a@0,0 6x2', 'b@6,0 6x2', 'c@0,2 6x2', 'd@6,2 6x2'], 'a card moves into a hole and nothing else moves');
+    eq(pos(P.moveWidget(hm.widgets, 'a', 12, 0, lim(holey)).widgets.filter(function (w) { return w.id === 'd'; }).map(function (w) { return w; })), ['d@6,2 6x2'], 'it stays after another edit');
+    eq(pos(P.moveWidget(holey, 'b', 6, 99, lim(holey)).widgets), ['a@0,0 6x2', 'b@6,6 6x2', 'c@0,2 6x2', 'd@0,4 6x2'], 'a drop far below lands just under the content');
+    eq(pos(P.nudge(holey, 'b', 0, 1, lim(holey)).widgets), ['a@0,0 6x2', 'b@6,1 6x2', 'c@0,2 6x2', 'd@0,4 6x2'], 'nudge down leaves the rest');
+    var rmh = P.removeWidget(holey, 'a'); eq(pos(rmh.widgets), ['b@6,0 6x2', 'c@0,2 6x2', 'd@0,4 6x2'], 'remove leaves a hole');
     eq(P.moveWidget(chain, 'zz', 0, 0, L).reason, 'invalid');
     /* the same widget objects (config) are kept */
     ok(P.moveWidget(chain, 'a', 6, 0, L).widgets.every(function (w) { return w.config === chain.filter(function (o) { return o.id === w.id; })[0].config; }), 'config is shared by reference');
@@ -3934,7 +3957,7 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     eq(P.nudge(row, 'd', 0, -1, Lr).widgets.filter(function (w) { return w.id === 'd'; })[0].y, 0, 'up trades places with the one above');
     eq(P.nudge(row, 'd', 0, -1, Lr).widgets.filter(function (w) { return w.id === 'a'; })[0].y, 2, 'the one above went down');
     var dn = P.nudge(tall, 'a', 0, 1, lim(tall));
-    ok(dn.changed && dn.widgets.filter(function (w) { return w.id === 'a'; })[0].y === 3, 'down past a taller neighbour moves for real');
+    ok(dn.changed && dn.widgets.filter(function (w) { return w.id === 'a'; })[0].y === 5 && dn.widgets.filter(function (w) { return w.id === 'b'; })[0].y === 2, 'down past a taller neighbour lands below it; it stays');
     var stuck = P.nudge([W('a', 0, 0, 6, 2)], 'a', 0, 1, lim([W('a', 0, 0, 6, 2)]));
     eq([stuck.changed, stuck.reason], [false, 'blocked']);
     eq(P.nudge([W('a', 0, 0, 6, 2)], 'a', 0, -1, lim([W('a', 0, 0, 6, 2)])).reason, 'edge');
@@ -3955,7 +3978,7 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
 
     /* remove, history */
     var rm = P.removeWidget(chain, 'b');
-    eq(pos(rm.widgets), ['a@0,0 6x2', 'c@0,2 6x2'], 'the rest rises'); eq(P.removeWidget(chain, 'x').changed, false);
+    eq(pos(rm.widgets), ['a@0,0 6x2', 'c@0,4 6x2'], 'the rest stays (a hole)'); eq(P.removeWidget(chain, 'x').changed, false);
     var past = [];
     for (var i = 0; i < 60; i++) past = P.historyPush(past, [W('w' + i, 0, 0, 6, 2)]);
     eq(past.length, 50, 'history is capped'); eq(past[0][0].id, 'w10'); eq(past[49][0].id, 'w59');
@@ -3977,11 +4000,18 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
             else if (kind === 1) r = P.resizeTo(ws, id, rnd(30), rnd(12), LM);
             else if (kind === 2) r = P.nudge(ws, id, rnd(3) - 1, rnd(3) - 1, LM);
             else r = P.resizeBy(ws, id, rnd(3) - 1, rnd(3) - 1, LM);
+            var prevWs = ws, lastId = id;
             ws = r.widgets;
             ok(P.layoutValid(ws, LM), fx + ' step ' + s + ' stays valid');
             eq(ws.map(function (w) { return w.id; }).sort(), ids, 'same ids');
             ok(ws.every(function (w) { return w.config === cfgs[w.id]; }), 'same config references');
-            eq(pos(P.compactUp(ws)), pos(ws), 'settled layouts are compact');
+            /* an edit that touches nothing else moves nothing else; whatever else moved was pushed down (a swap trades places) */
+            var before = prevWs, after = ws;
+            after.forEach(function (w) {
+                var o = before.filter(function (b) { return b.id === w.id; })[0];
+                if (w.id === lastId || (o.x === w.x && o.y === w.y && o.w === w.w && o.h === w.h)) return;
+                ok((o.x === w.x && o.w === w.w && o.h === w.h && w.y > o.y) || kind === 0 || kind === 2, fx + ' step ' + s + ' ' + w.id + ' moved only by being pushed down');
+            });
             checkedProp++;
         }
     });
@@ -4005,13 +4035,19 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     var K = P.editKeyAction;
     function ev(k, o) { return Object.assign({ key: k }, o || {}); }
     var sel = { sel: 'a', dragging: false, inCard: true, focusId: 'a', inText: false }, none = Object.assign({}, sel, { sel: null });
-    eq(K(ev('ArrowLeft'), sel), { act: 'move', dx: -1, dy: 0 }); eq(K(ev('ArrowDown'), sel), { act: 'move', dx: 0, dy: 1 });
-    eq(K(ev('ArrowRight', { shiftKey: true }), sel), { act: 'resize', dw: 1, dh: 0 }); eq(K(ev('ArrowUp', { shiftKey: true }), sel), { act: 'resize', dw: 0, dh: -1 });
+    eq(K(ev('ArrowLeft'), sel), { act: 'move', dx: -1, dy: 0, id: 'a' }); eq(K(ev('ArrowDown'), sel), { act: 'move', dx: 0, dy: 1, id: 'a' });
+    eq(K(ev('ArrowRight', { shiftKey: true }), sel), { act: 'resize', dw: 1, dh: 0, id: 'a' }); eq(K(ev('ArrowUp', { shiftKey: true }), sel), { act: 'resize', dw: 0, dh: -1, id: 'a' });
+    var other = Object.assign({}, sel, { focusId: 'b' });
+    eq(K(ev('ArrowLeft'), other), { act: 'move', dx: -1, dy: 0, id: 'b' }, 'arrows act on the focused card, not the selected one');
+    eq(K(ev('ArrowRight', { shiftKey: true }), other).id, 'b'); eq(K(ev('Delete'), other).id, 'b');
+    eq(K(ev('ArrowLeft'), Object.assign({}, sel, { focusId: null })).id, 'a', 'focus off the cards: the selection');
     eq(K(ev('ArrowRight'), none), { act: 'focus-move', dx: 1, dy: 0 }, 'arrows with nothing selected move the focus');
-    eq(K(ev('Delete'), sel), { act: 'remove' }); eq(K(ev('Backspace'), sel), { act: 'remove' }); eq(K(ev('Delete'), none), null);
+    eq(K(ev('Delete'), sel), { act: 'remove', id: 'a' }); eq(K(ev('Backspace'), sel), { act: 'remove', id: 'a' }); eq(K(ev('Delete'), none), null);
     eq(K(ev('z', { ctrlKey: true }), sel), { act: 'undo' }); eq(K(ev('Z', { metaKey: true }), none), { act: 'undo' });
     eq(K(ev('z', { ctrlKey: true }), Object.assign({}, sel, { inText: true })), null, 'Ctrl+Z belongs to a text box');
-    eq(K(ev('z', { ctrlKey: true, shiftKey: true }), sel), null);
+    eq(K(ev('z', { ctrlKey: true, shiftKey: true }), sel), { act: 'redo' }); eq(K(ev('Z', { metaKey: true, shiftKey: true }), none), { act: 'redo' });
+    eq(K(ev('y', { ctrlKey: true }), sel), { act: 'redo' }, 'Ctrl+Y redoes');
+    eq(K(ev('y', { ctrlKey: true }), Object.assign({}, sel, { inText: true })), null); eq(K(ev('y'), sel), null, 'a plain y is nothing');
     eq(K(ev('Enter'), none), { act: 'select', id: 'a' }); eq(K(ev(' '), none), { act: 'select', id: 'a' }); eq(K(ev('Enter'), sel), { act: 'deselect' });
     eq(K(ev('Enter'), Object.assign({}, none, { focusId: null })), null, 'Enter on a button is the browser\'s');
     eq(K(ev('ArrowLeft'), Object.assign({}, sel, { inCard: false })), null, 'arrows on the edit bar are the browser\'s');
@@ -4036,6 +4072,9 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     eq(P.editAnnounce('move', wa, { changed: false, reason: 'blocked' }, 'X'), 'Cannot go further that way');
     ok(/column 5, row 3/.test(P.editAnnounce('select', wa, undefined, 'X')));
     eq(P.editAnnounce('undo', null, { changed: false }), 'Nothing to undo');
+    eq(P.editAnnounce('redo', null, { changed: false }), 'Nothing to redo'); eq(P.editAnnounce('redo', null, { changed: true }), 'Redid the change');
+    eq(P.editAnnounce('tidy', null, { changed: false }), 'Nothing to tidy up'); ok(/Tidied up/.test(P.editAnnounce('tidy', null, { changed: true })));
+    var hs = P.historyRedo([[1], [2]]); eq([hs.widgets, hs.future], [[2], [[1]]], 'redo pops the future'); eq(P.historyRedo([]), null);
 
     /* stash and restore of the edits */
     var D = P.editKeyDecision, e1 = { key: 'k1', past: [[]] }, e0 = { key: 'k1', past: [] };
@@ -4045,6 +4084,15 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     eq(D(e0, null, 'k2').dropped, false, 'no edits, nothing to tell');
     eq(D(e0, { key: 'k0', edit: e1 }, 'k2').stash.key, 'k0', 'an older stash survives an edit-free visit');
     var d4 = D({ key: 'k2', past: [[1]] }, { key: 'k1', edit: e1 }, 'k1'); eq([d4.action, d4.dropped, d4.stash.key], ['restore', true, 'k2'], 'switch back and forth');
+    /* the preview round trip as the wizard drives it: preview, edit, back, change a choice, preview (stash), revert the choice, preview (restored) */
+    var ed0 = null, stash0 = null, st1 = D(ed0, stash0, 'kA');   /* first preview: fresh */
+    eq(st1.action, 'fresh'); ed0 = { key: 'kA', past: [[1]], future: [] }; stash0 = st1.stash;   /* an edit is made */
+    var st2 = D(ed0, stash0, 'kA'); eq(st2.action, 'keep', 'back and forth with the same choices keeps the edits');
+    var st3 = D(ed0, stash0, 'kB');   /* a choice changed */
+    eq([st3.action, st3.dropped, st3.stash.key], ['fresh', true, 'kA'], 'new choices: fresh, the old edits set aside'); var edB = { key: 'kB', past: [], future: [] };
+    var st4 = D(edB, st3.stash, 'kA');   /* the choice was reverted */
+    eq([st4.action, st4.edit === ed0, st4.dropped, st4.stash], ['restore', true, false, null], 'reverting the choice brings the edits back; an edit-free visit is not a drop');
+    var st5 = D(st4.edit, st4.stash, 'kA'); eq(st5.action, 'keep');
 
     /* markup */
     var res = P.generate(Object.assign({ plans: FIXTURES.mixed.plans, devices: JSON.parse(JSON.stringify(FIXTURES.mixed.devices)), scenes: FIXTURES.mixed.scenes || [], registry: REG }, extraOf(FIXTURES.mixed)), { template: 'overview' });
@@ -4057,18 +4105,49 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     ok((eh.match(/role="button"/g) || []).length === res.layout.widgets.filter(function (w) { return res.kinds && res.kinds[w.id] === 'header' || res.placed.some(function (p) { return p.id === w.id; }); }).length, 'every card is a button');
     ok((eh.match(/aria-pressed="true"/g) || []).length === 1 && eh.indexOf('data-id="' + first + '"') >= 0, 'one card is pressed');
     ok((eh.match(/tabindex="0"/g) || []).length === 1 && (eh.match(/tabindex="-1"/g) || []).length === res.layout.widgets.length - 1, 'roving tabindex');
-    ok(/aria-describedby="dzw-ed-help"/.test(eh) && / at column \d+, row \d+"/.test(eh), 'help and position in the label');
+    ok(/aria-describedby="dzw-ed-help"/.test(eh) && !/ at column \d+, row \d+"/.test(eh), 'help in the description; no live-changing position in the label (the live region says it)');
     var sw1 = res.layout.widgets[1];
     ok(eh.indexOf('<span class="dzw-pv-rh" data-id="' + first + '" aria-hidden="true" style="grid-column:' + (sw1.x + sw1.w) + ' / span 1;grid-row:' + (sw1.y + sw1.h) + ' / span 1">') >= 0, 'the handle is in the last cell');
     var nosel = P.previewHtml(res, Object.assign({}, h0, { edit: { sel: null } }));
     ok(!/dzw-pv-rh/.test(nosel) && (nosel.match(/tabindex="0"/g) || []).length === 1, 'no handle without a selection; one tab stop');
     var bar = P.editBarMarkup({ sel: null, canUndo: false }, win.ngEsc);
-    ok(/role="toolbar"/.test(bar) && /aria-label="Edit the layout"/.test(bar) && /id="dzw-ed-help"/.test(bar), 'toolbar');
-    ok((bar.match(/data-off="1"/g) || []).length === 11, 'everything is off with nothing selected and no history');
-    var bar2 = P.editBarMarkup({ sel: { name: 'Lamp <b>', w: 6, h: 2 }, canUndo: true }, win.ngEsc);
+    ok(/role="group" aria-label="Edit the layout"/.test(bar) && !/role="toolbar"/.test(bar) && /id="dzw-ed-help"/.test(bar), 'a group, not a toolbar');
+    ok(!/aria-live/.test(bar), 'no useless aria-live');
+    ok((bar.match(/data-off="1"/g) || []).length === 13, 'everything is off with nothing selected and no history');
+    var bar2 = P.editBarMarkup({ sel: { name: 'Lamp <b>', w: 6, h: 2 }, canUndo: true, canRedo: true, canTidy: true }, win.ngEsc);
     ok(!/data-off/.test(bar2) && /Selected: Lamp &lt;b&gt;, 6×2/.test(bar2), 'enabled, escaped');
     ok(/data-act="ed-undo" data-k="ed-undo"/.test(bar2) && /ed-reset/.test(bar2) && /ed-remove/.test(bar2));
+    ok(/data-act="ed-redo" data-k="ed-redo"/.test(bar2) && /data-act="ed-tidy" data-k="ed-tidy"/.test(bar2), 'redo and tidy buttons');
+    ok(/data-act="ed-redo"[^>]*data-off="1"/.test(bar) && /data-act="ed-tidy"[^>]*data-off="1"/.test(bar), 'both are off when there is nothing to redo or tidy');
     ok(/cannot be edited/.test(P.editBarMarkup({ off: true }, win.ngEsc)), 'edit off');
+
+    /* the Hero checkbox: one per goal, hidden where the goal has no hero row, locked and explained on the wall panel */
+    var HF = function (goal, on, note) { return P.heroFieldMarkup({ goal: goal, on: on, note: note || '' }, win.ngEsc); };
+    ['lights', 'energy', 'custom', 'weather', 'system', 'insights'].forEach(function (g) { eq(HF(g, true), '', g + ' has no hero box'); });
+    var hov = HF('overview', true), hovOff = HF('overview', false), htmp = HF('temperature', true), hwall = HF('wallpanel', false);
+    ok(/data-opt="hero"/.test(hov) && / checked/.test(hov) && !/disabled/.test(hov) && !/aria-describedby/.test(hov), 'overview: checked, enabled, no description');
+    ok(!/ checked/.test(hovOff) && !/disabled/.test(hovOff), 'overview: unchecked when off');
+    ok(/ checked/.test(htmp) && !/disabled/.test(htmp) && /thermostat and all-rooms chart/.test(htmp), 'temperature: its own label');
+    ok(/ checked disabled aria-describedby="dzw-hero-why"/.test(hwall) && /id="dzw-hero-why"[^>]*>Always on for this goal\./.test(hwall), 'wall panel: checked, locked, described by a visible reason');
+    ok(/aria-describedby="dzw-hero-why"/.test(HF('temperature', true, 'Hero needs exactly one thermostat.')) && /id="dzw-hero-why"[^>]*>Hero needs exactly one thermostat\./.test(HF('temperature', true, 'Hero needs exactly one thermostat.')), 'the note is described');
+    ok(!/dzw-hero-why/.test(HF('temperature', false, 'Hero needs exactly one thermostat.')), 'no note while the hero is off');
+    ok(!/<script/.test(HF('overview', true, '<script>')), 'escaped');
+
+    /* Temperature: the hero needs exactly one thermostat; with one setpoint and 12 sensors the overlay cap is noted once per sensor, no duplicates */
+    var tsens = []; for (var ti = 0; ti < 12; ti++) tsens.push(dev(100 + ti, 'Sensor ' + (ti < 10 ? '0' : '') + ti, 'Temp', 'LaCrosse', null, [3]));
+    tsens.unshift(dev(99, 'Temp living', 'Temp', 'LaCrosse', null, [2]));   /* the setpoint's room has exactly one sensor, so they pair into one thermostat */
+    var tsp = dev(200, 'Thermostat', 'Setpoint', 'SetPoint', null, [2]);
+    function tgen(devs, hero) { return P.generate({ plans: PLANS, devices: devs, scenes: [], registry: REG }, { template: 'temperature', hero: hero }); }
+    var t1 = tgen([tsp].concat(tsens), true), capNotes = t1.skipped.filter(function (s) { return /all-rooms chart/.test(s.reason); });
+    var capNames = capNotes.map(function (s) { return s.name; });
+    eq(capNames.slice().sort(), ['Sensor 09', 'Sensor 10', 'Sensor 11'], 'only the sensors past the chart limit (10) are noted');
+    eq(capNames.length, 3, 'one thermostat + 13 sensors with the hero on: exactly three cap notes');
+    ok(t1.layout.widgets.some(function (w) { return w.type === 'custom-chart'; }), 'the hero chart is there');
+    eq(capNames.length, new Set(capNames).size, 'no duplicate cap notes');
+    eq(t1.heroNote || '', '', 'one thermostat: no hero note');
+    var t0 = tgen(tsens, true); eq(t0.heroNote, 'Hero needs exactly one thermostat.', 'no thermostat: the note');
+    eq(tgen([tsp].concat(tsens), false).heroNote, '', 'hero off: no note');
+    eq(Object.keys(t1).indexOf('heroNote'), -1, 'the note stays out of the enumerable result');
 
     /* the UI source: edits flow into save, replace and download through currentLayout() */
     var src2 = fs.readFileSync(path.join(__dirname, '..', 'src', 'js', 'dashboard-wizard.js'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
@@ -4077,6 +4156,21 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     ok(/P\.saveFlow\(makeEnv\(\), S\.name, currentLayout\(\)\)/.test(src2) && /var layout = currentLayout\(\), written = JSON\.stringify\(layout\)/.test(src2) && /P\.buildExport\(name, rev, currentLayout\(\)\)/.test(src2), 'save, replace and download use the edited layout');
     ok(/e\.key === 'Escape'\) \{ e\.preventDefault\(\); if \(P\.mayClose\(S\)\)/.test(src2), 'the Escape line is intact');
     ok(src2.indexOf('editKeys(e)') < src2.indexOf("e.key === 'Escape') { e.preventDefault(); if (P.mayClose(S))"), 'edit keys are handled before Escape closes');
+    /* review minors of the editable preview */
+    var goSrc = src2.slice(src2.indexOf('function go(n)'), src2.indexOf('function go(n)') + 260);
+    ok(/function go\(n\) \{\s*if \(!S \|\| S\.load !== 'ready' \|\| S\.busy\) return;\s*cancelDrag\(false\);/.test(goSrc), 'go() drops a drag first');
+    var pd = src2.slice(src2.indexOf('function onPointerDown('), src2.indexOf('function onPointerMove('));
+    ok(/E\.drag\.started && E\.drag\.pointerId === e\.pointerId\) return;\s*cancelDrag\(false\)/.test(pd), 'a stale drag is discarded by the next press');
+    ok(/E\.noClick = false/.test(pd) && !/NO_CLICK_MS/.test(src2) && /if \(E\.noClick\) return true/.test(src2) && !/E\.noClick = Date/.test(src2), 'the click after a cancelled drag is ignored until the next press (no timer)');
+    ok(/target\.focus\(\{ preventScroll: true \}\)/.test(src2), 'renderPreview focuses without scrolling');
+    ok(/function askClose\(\)/.test(src2) && /act === 'close'\) \{ if \(P\.mayClose\(S\)\) askClose\(\)/.test(src2) && /e\.target === root && P\.mayClose\(S\)\) askClose\(\)/.test(src2) && /editedCount\(\) === 0 \|\| S\.discardArmed/.test(src2) && /Press Escape or Close again to discard your layout edits/.test(src2), 'closing with edits takes a second press');
+    var ld = src2.slice(src2.indexOf('function loadData()'), src2.indexOf('function loadData()') + 2600);
+    ok(/S\.editStash = null/.test(ld) && /The device data was reloaded; your preview edits were dropped/.test(ld), 'a data reload clears the stash and says so');
+    ok(/function editRedo\(\)/.test(src2) && /E\.future = \[\]/.test(src2) && /act === 'ed-redo'/.test(src2) && /act === 'ed-tidy'/.test(src2), 'redo and tidy are wired');
+    var cssW = fs.readFileSync(path.join(__dirname, '..', 'src', 'css', 'dashboard-wizard.css'), 'utf8');
+    ok(!/prefers-reduced-motion[^}]*dzw-pv--drag/.test(cssW), 'no dead reduced-motion rule for a drag that has no transition');
+    ok(!/compactUp\(/.test(src2.slice(src2.indexOf('function editSettle('), src2.indexOf('function resizeTo('))) && !/compactUp\(/.test(src2.slice(src2.indexOf('function removeWidget('), src2.indexOf('function tidyUp('))), 'the edit ops do not compact');
+    ok(/function heroOn\(goal\)/.test(src2) && !/S\.hero\b/.test(src2) && /S\.heroByGoal\[S\.goal\] = !!t\.checked/.test(src2), 'the hero choice is per goal');
 })();
 
 console.log('dashboard-wizard tests passed: ' + checks + ' checks');
