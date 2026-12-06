@@ -3843,5 +3843,241 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     ok(gen(FIXTURES.house, { template: 'overview', roomPanel: P.defaultRoomPanel('overview') }).panel !== null, 'overview default: the panel is on');
 })();
 
+/* ── editable preview: pure ops, keys, markup, history ── */
+(function () {
+    var TPLS = ['overview', 'lights', 'energy', 'temperature', 'weather', 'wallpanel', 'system', 'insights'];
+    function genAll(cb) {
+        Object.keys(FIXTURES).forEach(function (fx) {
+            TPLS.forEach(function (t) {
+                ['dense', 'comfortable'].forEach(function (d) {
+                    ['off', 'auto', 'all'].forEach(function (rp) {
+                        var f = FIXTURES[fx], res = P.generate(Object.assign({ plans: f.plans, devices: JSON.parse(JSON.stringify(f.devices)), scenes: f.scenes || [], registry: REG }, extraOf(f)), { template: t, density: d, roomPanel: rp });
+                        cb(res, fx + '/' + t + '/' + d + '/' + rp);
+                    });
+                });
+            });
+        });
+    }
+    function W(id, x, y, w, h, type) { return { id: id, type: type || 'dz-device', x: x, y: y, w: w, h: h, config: { id: id } }; }
+    function pos(ws) { return ws.map(function (w) { return w.id + '@' + w.x + ',' + w.y + ' ' + w.w + 'x' + w.h; }).sort(); }
+    function lim(ws) { return P.editLimitsMap(ws, REG, false); }
+
+    /* compactUp is a no-op on everything the generator makes (otherwise the generator leaves gaps) */
+    var n = 0, moved = [];
+    genAll(function (res, label) {
+        var ws = res.layout.widgets, c = P.compactUp(ws);
+        n++;
+        if (JSON.stringify(pos(c)) !== JSON.stringify(pos(ws))) moved.push(label);
+        eq(pos(P.compactUp(c)), pos(c), label + ' compactUp is idempotent');
+        ok(P.layoutValid(ws, P.editLimitsMap(ws, REG, true)), label + ' generated layout is valid for editing');
+    });
+    ok(n >= 200, 'edit scan ran: ' + n);
+    /* Four fixture and template pairs (all density and panel modes) have vertical holes by design (a 12 wide list beside a taller chart, a lone 12 wide tile; see GAP_ALLOW
+       in the layout lint): GridStack gravity would pull the rows below up into them. Nothing else is moved. The preview keeps the generated layout until the first edit. */
+    var movedPairs = {}; moved.forEach(function (l) { movedPairs[l.split('/').slice(0, 2).join('/')] = (movedPairs[l.split('/').slice(0, 2).join('/')] || 0) + 1; });
+    eq(Object.keys(movedPairs).sort(), ['big/lights', 'outdoor/energy', 'outdoorES/energy', 'ownerish/energy'], 'compactUp changes only the known generated layouts');
+
+    /* layoutValid */
+    var A = [W('a', 0, 0, 6, 2), W('b', 6, 0, 6, 2)];
+    ok(P.layoutValid(A, lim(A)));
+    ok(!P.layoutValid([W('a', 0, 0, 6, 2), W('a', 6, 0, 6, 2)], null), 'duplicate id');
+    ok(!P.layoutValid([W('a', 0, 0, 6, 2), W('b', 5, 1, 6, 2)], null), 'overlap');
+    ok(!P.layoutValid([W('a', 20, 0, 6, 2)], null), 'past the right edge');
+    ok(!P.layoutValid([W('a', -1, 0, 6, 2)], null) && !P.layoutValid([W('a', 0, -1, 6, 2)], null), 'negative');
+    ok(!P.layoutValid([W('a', 0.5, 0, 6, 2)], null) && !P.layoutValid([W('a', 0, 0, 0, 2)], null), 'fraction and zero size');
+    ok(!P.layoutValid([W('a', 0, 0, 20, 2)], { a: { minW: 2, maxW: 6, minH: 1, maxH: 9 } }), 'over the limit');
+    ok(!P.layoutValid(null, null));
+
+    /* editLimits */
+    eq(P.editLimits(W('a', 0, 0, 6, 2, 'dz-device'), REG, false), { minW: 4, maxW: 12, minH: 2, maxH: 6 }, 'registry values (x2)');
+    eq(P.editLimits(W('a', 0, 0, 6, 2, 'dz-device'), REG, true).minW, 2, 'compact min width');
+    eq(P.editLimits(W('a', 0, 0, 6, 2, 'dz-device'), null, false), { minW: 4, maxW: 12, minH: 2, maxH: 6 }, 'FALLBACK values with no registry');
+    eq(P.editLimits(W('a', 0, 0, 6, 2, 'no-such'), REG, false), { minW: 1, maxW: 24, minH: 1, maxH: 99 }, 'unknown type');
+    eq(P.editLimits(W('a', 0, 0, 24, 9, 'dz-device'), REG, false), { minW: 4, maxW: 24, minH: 2, maxH: 9 }, 'an oversize start is widened to include itself');
+    var qa = W('q', 0, 0, 6, 3, 'quick-actions'); qa.config = { actions: new Array(12).join('x').split('x') };
+    eq(P.editLimits(qa, REG, false).minH, 3, 'quick-actions needs its list rows (clamped to the current height)');
+    qa.h = 8; eq(P.editLimits(qa, REG, false).minH, P.actionsRows(11), 'quick-actions minH from the action count');
+    eq(P.editLimits(W('q', 0, 0, 6, 5, 'quick-actions'), REG, false).maxH, 20, 'quick-actions maxH 20');
+
+    /* pushDown, compactUp, swap */
+    var chain = [W('a', 0, 0, 6, 2), W('b', 0, 2, 6, 2), W('c', 0, 4, 6, 2)];
+    var fixedB = chain.map(function (w) { return Object.assign({}, w); }); fixedB[0].y = 1;   /* a now overlaps b */
+    eq(pos(P.pushDown(fixedB, 'a')), ['a@0,1 6x2', 'b@0,3 6x2', 'c@0,5 6x2'], 'a chain is pushed down, the fixed one wins');
+    eq(P.pushDown(fixedB, 'b').filter(function (w) { return w.id === 'b'; })[0].y, 2, 'b is fixed');
+    eq(P.pushDown(fixedB, 'b').filter(function (w) { return w.id === 'a'; })[0].y, 4, 'a (above, overlapping) goes under b');
+    eq(chain[0].y, 0, 'inputs are not mutated');
+    eq(pos(P.compactUp([W('a', 0, 3, 6, 2), W('b', 6, 5, 6, 2)])), ['a@0,0 6x2', 'b@6,0 6x2'], 'float off gravity');
+    eq(pos(P.swapWidgets(A, 'a', 'b')), ['a@6,0 6x2', 'b@0,0 6x2']);
+
+    /* moveWidget */
+    var L = lim(chain);
+    eq(P.moveWidget(chain, 'a', 99, 0, L).widgets.filter(function (w) { return w.id === 'a'; })[0].x, 18, 'x is clamped to the last column that fits');
+    eq(P.moveWidget(chain, 'a', 99, 0, L).reason, 'edge');
+    eq(P.moveWidget(chain, 'a', 0, 0, L).changed, false, 'no move');
+    var sw = P.moveWidget(chain, 'a', 0, 2, L);
+    eq(pos(sw.widgets), ['a@0,2 6x2', 'b@0,0 6x2', 'c@0,4 6x2'], 'same size at the exact spot swaps'); ok(sw.changed);
+    var tall = [W('a', 0, 0, 6, 2), W('b', 0, 2, 6, 3)];
+    eq(P.moveWidget(tall, 'a', 0, 3, lim(tall)).changed, false, 'a taller neighbour is not passed by a short hop (gravity)');
+    eq(pos(P.moveWidget(tall, 'a', 0, 5, lim(tall)).widgets), ['a@0,3 6x2', 'b@0,0 6x3'], 'past the neighbour: it trades places');
+    eq(P.moveWidget(chain, 'zz', 0, 0, L).reason, 'invalid');
+    /* the same widget objects (config) are kept */
+    ok(P.moveWidget(chain, 'a', 6, 0, L).widgets.every(function (w) { return w.config === chain.filter(function (o) { return o.id === w.id; })[0].config; }), 'config is shared by reference');
+
+    /* nudge */
+    var row = [W('a', 0, 0, 6, 2), W('b', 6, 0, 6, 2), W('c', 12, 0, 12, 2), W('d', 0, 2, 6, 2)];
+    var Lr = lim(row);
+    eq(pos(P.nudge(row, 'a', 1, 0, Lr).widgets).slice(0, 2), ['a@6,0 6x2', 'b@0,0 6x2'], 'right swaps with the next one');
+    eq(pos(P.nudge(row, 'b', -1, 0, Lr).widgets).slice(0, 2), ['a@6,0 6x2', 'b@0,0 6x2'], 'left swaps too');
+    var uneven = [W('a', 0, 0, 6, 2), W('b', 6, 0, 8, 2)];
+    eq(pos(P.nudge(uneven, 'a', 1, 0, lim(uneven)).widgets), ['a@8,0 6x2', 'b@0,0 8x2'], 'unequal widths stay side by side');
+    eq(P.nudge(row, 'c', 1, 0, Lr).changed, false); eq(P.nudge(row, 'c', 1, 0, Lr).reason, 'edge');
+    eq(P.nudge(row, 'd', 0, -1, Lr).widgets.filter(function (w) { return w.id === 'd'; })[0].y, 0, 'up trades places with the one above');
+    eq(P.nudge(row, 'd', 0, -1, Lr).widgets.filter(function (w) { return w.id === 'a'; })[0].y, 2, 'the one above went down');
+    var dn = P.nudge(tall, 'a', 0, 1, lim(tall));
+    ok(dn.changed && dn.widgets.filter(function (w) { return w.id === 'a'; })[0].y === 3, 'down past a taller neighbour moves for real');
+    var stuck = P.nudge([W('a', 0, 0, 6, 2)], 'a', 0, 1, lim([W('a', 0, 0, 6, 2)]));
+    eq([stuck.changed, stuck.reason], [false, 'blocked']);
+    eq(P.nudge([W('a', 0, 0, 6, 2)], 'a', 0, -1, lim([W('a', 0, 0, 6, 2)])).reason, 'edge');
+
+    /* resize */
+    var one = [W('a', 0, 0, 6, 2), W('b', 6, 0, 6, 2), W('c', 0, 2, 12, 2)];
+    var Lo = lim(one);
+    eq([P.resizeBy(one, 'a', -3, 0, Lo).reason, P.resizeBy(one, 'a', -3, 0, Lo).dim, P.resizeBy(one, 'a', -3, 0, Lo).limit], ['min', 'w', 4], 'narrower than the minimum');
+    eq(P.resizeBy(one, 'a', 0, -1, Lo).reason, 'min');
+    eq(P.resizeTo(one, 'a', 30, 2, Lo).reason, 'max');
+    var wide = P.resizeBy(one, 'a', 1, 0, Lo);
+    ok(wide.changed, 'wider pushes the neighbour down'); eq(wide.widgets.filter(function (w) { return w.id === 'b'; })[0].y > 0, true);
+    ok(P.layoutValid(wide.widgets, Lo));
+    eq(P.resizeTo([W('a', 20, 0, 4, 2)], 'a', 8, 2, lim([W('a', 20, 0, 4, 2)])).reason, 'edge', 'no room to the right');
+    var qh = [W('q', 0, 0, 6, 5, 'quick-actions')];
+    eq(P.resizeTo(qh, 'q', 6, 20, lim(qh)).changed, true, 'quick-actions up to 20 rows');
+    eq(P.resizeTo(qh, 'q', 6, 21, lim(qh)).reason, 'max');
+
+    /* remove, history */
+    var rm = P.removeWidget(chain, 'b');
+    eq(pos(rm.widgets), ['a@0,0 6x2', 'c@0,2 6x2'], 'the rest rises'); eq(P.removeWidget(chain, 'x').changed, false);
+    var past = [];
+    for (var i = 0; i < 60; i++) past = P.historyPush(past, [W('w' + i, 0, 0, 6, 2)]);
+    eq(past.length, 50, 'history is capped'); eq(past[0][0].id, 'w10'); eq(past[49][0].id, 'w59');
+    var u = P.historyUndo(past); eq(u.widgets[0].id, 'w59'); eq(u.past.length, 49); eq(P.historyUndo([]), null);
+    eq(P.editReset(A, A).changed, false); eq(P.editReset(A, [A[0]]).changed, true);
+
+    /* property test: random moves and resizes keep the layout valid, the ids and the config references */
+    var seed = 2463534242;
+    function rnd(k) { seed ^= seed << 13; seed >>>= 0; seed ^= seed >>> 17; seed ^= seed << 5; seed >>>= 0; return seed % k; }
+    var checkedProp = 0;
+    ['house', 'big', 'mixed'].forEach(function (fx) {
+        var f = FIXTURES[fx], res = P.generate(Object.assign({ plans: f.plans, devices: JSON.parse(JSON.stringify(f.devices)), scenes: f.scenes || [], registry: REG }, extraOf(f)), { template: 'overview' });
+        var ws = res.layout.widgets, LM = P.editLimitsMap(ws, REG, false), ids = ws.map(function (w) { return w.id; }).sort(), cfgs = {};
+        ws.forEach(function (w) { cfgs[w.id] = w.config; });
+        for (var s = 0; s < 70; s++) {
+            var id = ws[rnd(ws.length)].id, r;
+            var kind = rnd(4);
+            if (kind === 0) r = P.moveWidget(ws, id, rnd(30) - 3, rnd(60) - 5, LM);
+            else if (kind === 1) r = P.resizeTo(ws, id, rnd(30), rnd(12), LM);
+            else if (kind === 2) r = P.nudge(ws, id, rnd(3) - 1, rnd(3) - 1, LM);
+            else r = P.resizeBy(ws, id, rnd(3) - 1, rnd(3) - 1, LM);
+            ws = r.widgets;
+            ok(P.layoutValid(ws, LM), fx + ' step ' + s + ' stays valid');
+            eq(ws.map(function (w) { return w.id; }).sort(), ids, 'same ids');
+            ok(ws.every(function (w) { return w.config === cfgs[w.id]; }), 'same config references');
+            eq(pos(P.compactUp(ws)), pos(ws), 'settled layouts are compact');
+            checkedProp++;
+        }
+    });
+    ok(checkedProp === 210);
+
+    /* gridCell */
+    var g = { left: 100, top: 50, width: 580, padL: 8, padR: 8, padT: 8, gap: 4, rowH: 28, cols: 24, scale: 1 };
+    /* pitch = (580 - 16 + 4) / 24 = 23.667 */
+    eq(P.gridCell(100, 50, g), { col: 0, row: 0 }, 'top left corner');
+    eq(P.gridCell(100 + 8 + 23.667 * 3 + 1, 50 + 8 + 32 * 2 + 1, g), { col: 3, row: 2 });
+    eq(P.gridCell(100 + 8 + 21.667 - 1, 50 + 8, g).col, 0, 'inside column 0');
+    eq(P.gridCell(100 + 8 + 21.667 + 1.5, 50 + 8, g).col, 1, 'past the middle of the gap: column 1');
+    eq(P.gridCell(9999, 50, g).col, 23, 'clamped to the last column');
+    eq(P.gridCell(-500, -500, g), { col: 0, row: 0 }, 'negative coordinates');
+    eq(P.gridCell(100 + 8 + 28 * 5, 50 + 8 + 32 * 5 - 2 - 1, g).row, 4, 'the half gap belongs to the cell above');
+    eq(P.gridCell(100 + 8 + 28 * 5, 50 + 8 + 32 * 5 - 2 + 1, g).row, 5, 'and below the middle of the gap to the next');
+    var g2 = Object.assign({}, g, { scale: 0.5, width: 290 });
+    eq(P.gridCell(100 + (8 + 23.667 * 3 + 1) / 2, 50 + (8 + 32 * 2 + 1) / 2, g2), { col: 3, row: 2 }, 'scale 0.5');
+
+    /* editKeyAction */
+    var K = P.editKeyAction;
+    function ev(k, o) { return Object.assign({ key: k }, o || {}); }
+    var sel = { sel: 'a', dragging: false, inCard: true, focusId: 'a', inText: false }, none = Object.assign({}, sel, { sel: null });
+    eq(K(ev('ArrowLeft'), sel), { act: 'move', dx: -1, dy: 0 }); eq(K(ev('ArrowDown'), sel), { act: 'move', dx: 0, dy: 1 });
+    eq(K(ev('ArrowRight', { shiftKey: true }), sel), { act: 'resize', dw: 1, dh: 0 }); eq(K(ev('ArrowUp', { shiftKey: true }), sel), { act: 'resize', dw: 0, dh: -1 });
+    eq(K(ev('ArrowRight'), none), { act: 'focus-move', dx: 1, dy: 0 }, 'arrows with nothing selected move the focus');
+    eq(K(ev('Delete'), sel), { act: 'remove' }); eq(K(ev('Backspace'), sel), { act: 'remove' }); eq(K(ev('Delete'), none), null);
+    eq(K(ev('z', { ctrlKey: true }), sel), { act: 'undo' }); eq(K(ev('Z', { metaKey: true }), none), { act: 'undo' });
+    eq(K(ev('z', { ctrlKey: true }), Object.assign({}, sel, { inText: true })), null, 'Ctrl+Z belongs to a text box');
+    eq(K(ev('z', { ctrlKey: true, shiftKey: true }), sel), null);
+    eq(K(ev('Enter'), none), { act: 'select', id: 'a' }); eq(K(ev(' '), none), { act: 'select', id: 'a' }); eq(K(ev('Enter'), sel), { act: 'deselect' });
+    eq(K(ev('Enter'), Object.assign({}, none, { focusId: null })), null, 'Enter on a button is the browser\'s');
+    eq(K(ev('ArrowLeft'), Object.assign({}, sel, { inCard: false })), null, 'arrows on the edit bar are the browser\'s');
+    eq(K(ev('Escape'), Object.assign({}, sel, { dragging: true })), { act: 'cancel-drag' }, 'Escape cancels a drag first');
+    eq(K(ev('Escape'), sel), { act: 'deselect' }, 'then deselects');
+    eq(K(ev('Escape'), none), null, 'then the wizard closes as before');
+    eq(K(ev('a'), sel), null);
+
+    /* neighbours (focus moves) */
+    var nb = [W('a', 0, 0, 6, 2), W('b', 6, 0, 6, 2), W('c', 0, 2, 12, 2)];
+    eq([P.neighbourOf(nb, 'a', 1, 0), P.neighbourOf(nb, 'a', 0, 1), P.neighbourOf(nb, 'b', -1, 0), P.neighbourOf(nb, 'c', 0, -1), P.neighbourOf(nb, 'a', -1, 0), P.neighbourOf(nb, 'zz', 1, 0)], ['b', 'c', 'a', 'a', null, null]);
+
+    /* announce */
+    var wa = W('a', 4, 2, 6, 2);
+    eq(P.editAnnounce('move', wa, { changed: true }, 'Kitchen light'), 'Kitchen light moved to column 5, row 3');
+    eq(P.editAnnounce('resize', wa, { changed: false, reason: 'min', dim: 'w', limit: 4 }, 'X'), 'Cannot be narrower than 4 columns');
+    eq(P.editAnnounce('resize', wa, { changed: false, reason: 'max', dim: 'h', limit: 6 }, 'X'), 'Cannot be taller than 6 rows');
+    eq(P.editAnnounce('resize', wa, { changed: false, reason: 'min', dim: 'h', limit: 2 }, 'X'), 'Cannot be shorter than 2 rows');
+    eq(P.editAnnounce('remove', null, { changed: true }, 'Kitchen light'), 'Removed Kitchen light. Ctrl+Z undoes');
+    eq(P.editAnnounce('cancel'), 'Move cancelled');
+    eq(P.editAnnounce('move', wa, { changed: false, reason: 'edge' }, 'X'), 'Already at the edge');
+    eq(P.editAnnounce('move', wa, { changed: false, reason: 'blocked' }, 'X'), 'Cannot go further that way');
+    ok(/column 5, row 3/.test(P.editAnnounce('select', wa, undefined, 'X')));
+    eq(P.editAnnounce('undo', null, { changed: false }), 'Nothing to undo');
+
+    /* stash and restore of the edits */
+    var D = P.editKeyDecision, e1 = { key: 'k1', past: [[]] }, e0 = { key: 'k1', past: [] };
+    eq(D(e1, null, 'k1').action, 'keep');
+    var d2 = D(e1, null, 'k2'); eq([d2.action, d2.dropped, d2.stash.key], ['fresh', true, 'k1']);
+    var d3 = D(null, d2.stash, 'k1'); eq([d3.action, d3.dropped, d3.edit === e1], ['restore', false, true]);
+    eq(D(e0, null, 'k2').dropped, false, 'no edits, nothing to tell');
+    eq(D(e0, { key: 'k0', edit: e1 }, 'k2').stash.key, 'k0', 'an older stash survives an edit-free visit');
+    var d4 = D({ key: 'k2', past: [[1]] }, { key: 'k1', edit: e1 }, 'k1'); eq([d4.action, d4.dropped, d4.stash.key], ['restore', true, 'k2'], 'switch back and forth');
+
+    /* markup */
+    var res = P.generate(Object.assign({ plans: FIXTURES.mixed.plans, devices: JSON.parse(JSON.stringify(FIXTURES.mixed.devices)), scenes: FIXTURES.mixed.scenes || [], registry: REG }, extraOf(FIXTURES.mixed)), { template: 'overview' });
+    var h0 = { esc: win.ngEsc, devices: FIXTURES.mixed.devices };
+    var plainHtml = P.previewHtml(res, h0);
+    eq(P.previewHtml(res, Object.assign({}, h0, { edit: null })), plainHtml, 'without edit the output is the same');
+    ok(!/data-id|role="button"|dzw-pv-rh/.test(plainHtml), 'the plain preview has no edit markup');
+    var first = res.layout.widgets[1].id;
+    var eh = P.previewHtml(res, Object.assign({}, h0, { edit: { sel: first } }));
+    ok((eh.match(/role="button"/g) || []).length === res.layout.widgets.filter(function (w) { return res.kinds && res.kinds[w.id] === 'header' || res.placed.some(function (p) { return p.id === w.id; }); }).length, 'every card is a button');
+    ok((eh.match(/aria-pressed="true"/g) || []).length === 1 && eh.indexOf('data-id="' + first + '"') >= 0, 'one card is pressed');
+    ok((eh.match(/tabindex="0"/g) || []).length === 1 && (eh.match(/tabindex="-1"/g) || []).length === res.layout.widgets.length - 1, 'roving tabindex');
+    ok(/aria-describedby="dzw-ed-help"/.test(eh) && / at column \d+, row \d+"/.test(eh), 'help and position in the label');
+    var sw1 = res.layout.widgets[1];
+    ok(eh.indexOf('<span class="dzw-pv-rh" data-id="' + first + '" aria-hidden="true" style="grid-column:' + (sw1.x + sw1.w) + ' / span 1;grid-row:' + (sw1.y + sw1.h) + ' / span 1">') >= 0, 'the handle is in the last cell');
+    var nosel = P.previewHtml(res, Object.assign({}, h0, { edit: { sel: null } }));
+    ok(!/dzw-pv-rh/.test(nosel) && (nosel.match(/tabindex="0"/g) || []).length === 1, 'no handle without a selection; one tab stop');
+    var bar = P.editBarMarkup({ sel: null, canUndo: false }, win.ngEsc);
+    ok(/role="toolbar"/.test(bar) && /aria-label="Edit the layout"/.test(bar) && /id="dzw-ed-help"/.test(bar), 'toolbar');
+    ok((bar.match(/data-off="1"/g) || []).length === 11, 'everything is off with nothing selected and no history');
+    var bar2 = P.editBarMarkup({ sel: { name: 'Lamp <b>', w: 6, h: 2 }, canUndo: true }, win.ngEsc);
+    ok(!/data-off/.test(bar2) && /Selected: Lamp &lt;b&gt;, 6×2/.test(bar2), 'enabled, escaped');
+    ok(/data-act="ed-undo" data-k="ed-undo"/.test(bar2) && /ed-reset/.test(bar2) && /ed-remove/.test(bar2));
+    ok(/cannot be edited/.test(P.editBarMarkup({ off: true }, win.ngEsc)), 'edit off');
+
+    /* the UI source: edits flow into save, replace and download through currentLayout() */
+    var src2 = fs.readFileSync(path.join(__dirname, '..', 'src', 'js', 'dashboard-wizard.js'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    ok(!/setTimeout\s*\(/.test(src2), 'still no timers');
+    eq(src2.match(/S\.result\.layout/g).length, 1, 'S.result.layout is read once (in currentLayout)');
+    ok(/P\.saveFlow\(makeEnv\(\), S\.name, currentLayout\(\)\)/.test(src2) && /var layout = currentLayout\(\), written = JSON\.stringify\(layout\)/.test(src2) && /P\.buildExport\(name, rev, currentLayout\(\)\)/.test(src2), 'save, replace and download use the edited layout');
+    ok(/e\.key === 'Escape'\) \{ e\.preventDefault\(\); if \(P\.mayClose\(S\)\)/.test(src2), 'the Escape line is intact');
+    ok(src2.indexOf('editKeys(e)') < src2.indexOf("e.key === 'Escape') { e.preventDefault(); if (P.mayClose(S))"), 'edit keys are handled before Escape closes');
+})();
+
 console.log('dashboard-wizard tests passed: ' + checks + ' checks');
 }, function (e) { console.error('FAIL ' + (e && e.stack || e)); process.exit(1); });
