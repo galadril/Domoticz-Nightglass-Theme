@@ -9,20 +9,20 @@
    Import order matches the original cascade.
    ──────────────────────────────────────────────────────────────── */
 
-@import url("src/css/variables.css?v=0.20.0");
-@import url("src/css/base.css?v=0.20.0");
-@import url("src/css/layout.css?v=0.20.0");
-@import url("src/css/cards.css?v=0.20.0");
-@import url("src/css/controls.css?v=0.20.0");
-@import url("src/css/modals.css?v=0.20.0");
-@import url("src/css/tables.css?v=0.20.0");
-@import url("src/css/components.css?v=0.20.0");
-@import url("src/css/events-editor.css?v=0.20.0");
-@import url("src/css/animations.css?v=0.20.0");
-@import url("src/css/settings-panel.css?v=0.20.0");
-@import url("src/css/pages.css?v=0.20.0");
-@import url("src/css/features.css?v=0.20.0");
-@import url("src/css/tour.css?v=0.20.0");
-@import url("src/css/statusbar.css?v=0.20.0");
-@import url("src/css/dashboard-wizard.css?v=0.20.0");
-@import url("src/css/doctor.css?v=0.20.0");
+@import url("src/css/variables.css?v=0.21.0");
+@import url("src/css/base.css?v=0.21.0");
+@import url("src/css/layout.css?v=0.21.0");
+@import url("src/css/cards.css?v=0.21.0");
+@import url("src/css/controls.css?v=0.21.0");
+@import url("src/css/modals.css?v=0.21.0");
+@import url("src/css/tables.css?v=0.21.0");
+@import url("src/css/components.css?v=0.21.0");
+@import url("src/css/events-editor.css?v=0.21.0");
+@import url("src/css/animations.css?v=0.21.0");
+@import url("src/css/settings-panel.css?v=0.21.0");
+@import url("src/css/pages.css?v=0.21.0");
+@import url("src/css/features.css?v=0.21.0");
+@import url("src/css/tour.css?v=0.21.0");
+@import url("src/css/statusbar.css?v=0.21.0");
+@import url("src/css/dashboard-wizard.css?v=0.21.0");
+@import url("src/css/doctor.css?v=0.21.0");
