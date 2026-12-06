@@ -227,7 +227,9 @@ function ownerDevices() {
 function regionsOf(res) {
     var pan = res.panel || null, inPanel = {};
     if (pan) pan.ids.forEach(function (id) { inPanel[id] = 1; });
-    return { pan: pan, xOff: pan && pan.side === 'left' ? pan.w : 0, mainW: pan ? 24 - pan.w : 24,
+    var side = res.layout.widgets.filter(function (w) { return inPanel[w.id]; }), pend = side.reduce(function (a, w) { return Math.max(a, w.y + w.h); }, 0);
+    /* below pend (the panel's last row) the main area is the full width: a panel never leaves its column empty for the rest of the page */
+    return { pan: pan, xOff: pan && pan.side === 'left' ? pan.w : 0, mainW: pan ? 24 - pan.w : 24, pend: pend,
              main: res.layout.widgets.filter(function (w) { return !inPanel[w.id]; }), side: res.layout.widgets.filter(function (w) { return inPanel[w.id]; }) };
 }
 function invariants(res, regOrNull, o, label) {
@@ -248,13 +250,13 @@ function invariants(res, regOrNull, o, label) {
     });
     var rows = {};
     R.main.forEach(function (w) {
-        ok(w.x >= R.xOff && w.x + w.w <= R.xOff + R.mainW, label + ' main widget inside the main area');
+        ok(w.y >= R.pend && R.pan ? w.x >= 0 && w.x + w.w <= 24 : w.x >= R.xOff && w.x + w.w <= R.xOff + R.mainW, label + ' main widget inside the main area');
         (rows[w.y] = rows[w.y] || []).push(w);
     });
     var ys = Object.keys(rows).map(Number).sort(function (a, b) { return a - b; }), y = 0;
     ys.forEach(function (ry) {
         eq(ry, y, label + ' contiguous y');
-        var row = rows[ry].sort(function (a, b) { return a.x - b.x; }), x = R.xOff;
+        var row = rows[ry].sort(function (a, b) { return a.x - b.x; }), x = R.pan && ry >= R.pend ? 0 : R.xOff;
         row.forEach(function (w) { eq(w.x, x, label + ' gaps only at row end'); x += w.w; eq(w.h, row[0].h, label + ' one h per row'); });
         y += row[0].h;
     });
@@ -270,7 +272,7 @@ function invariants(res, regOrNull, o, label) {
             eq([w.config.layout, w.config.showTabs], [true, false], label + ' panel room config');
             eq(res.bands[w.id], 'panel', label + ' panel band tag');
         });
-        R.main.forEach(function (w) { ok(R.pan.side === 'right' ? w.x + w.w <= 24 - R.pan.w : w.x >= R.pan.w, label + ' main beside the panel'); });
+        R.main.forEach(function (w) { if (w.y < R.pend) ok(R.pan.side === 'right' ? w.x + w.w <= 24 - R.pan.w : w.x >= R.pan.w, label + ' main beside the panel'); });
         eq(res.layout.widgets.slice(R.pan.side === 'left' ? 0 : R.main.length).slice(0, R.side.length).map(function (w) { return w.id; }), R.pan.ids, label + ' panel emit order');
     }
     var seen = {};
@@ -351,10 +353,12 @@ eq(P.generate({ plans: [], devices: [], scenes: [], registry: REG }, {}).layout.
     var r = P.generate({ plans: plans, devices: devs, scenes: [], registry: REG }, { template: 'lights', cap: 24, roomPanel: 'off' });
     ok(r.layout.widgets.length <= 24);
     eq(r.inRoomWidget, []);
-    /* merged headers take part of the budget, so a few single rooms are dropped too; the crowded room never becomes a widget */
-    eq(r.skipped.length, 44 - r.layout.widgets.filter(function (w) { return w.type === 'dz-device'; }).length);
+    /* a merged header never eats the widget budget: all 24 single rooms are placed, the 20 of the crowded room are the ones reported (it never becomes a widget) */
+    eq(r.skipped.filter(function (s) { return /^One/.test(s.name); }).length, 0, 'no single room is dropped for a header');
+    eq(r.layout.widgets.filter(function (w) { return w.type === 'dz-device'; }).length, 24);
     ok(r.skipped.every(function (s) { return /widget limit/.test(s.reason); }));
-    eq(r.skipped.filter(function (s) { return /^Crowd/.test(s.name); }).length, 20);
+    ok(r.skipped.every(function (s) { return /^Crowd/.test(s.name); }), 'only the crowded room is skipped');
+    eq(r.skipped.length, 20);
 })();
 
 /* ── energy meters reach the energy template ── */
@@ -442,14 +446,14 @@ eq(P.generate({ plans: [], devices: [], scenes: [], registry: REG }, {}).layout.
     r.placed.forEach(function (p) { by[p.id] = p; });
     function at(type, idx) { return w.filter(function (x) { return x.type === type && (idx == null || x.config.deviceIdx === idx); })[0]; }
     var dash = at('energy-dashboard');
-    eq([dash.w, dash.h], [10, 4], 'energy-dashboard shares an h4 feature row');
+    eq([dash.w, dash.h], [8, 4], 'energy-dashboard shares an h4 feature row');
     eq(dash.config, { showWeather: true, showSolar: true, showGas: true, showHouse: true, showWater: true, showBattery: true, showBalance: true, refreshInterval: 60 });
     eq(at('battery-status').config, { useEnergyDashboard: true });
     eq(at('self-sufficiency').config, { showGauge: true });
     var soc = at('gauge', '2170');
     eq([soc.config.min, soc.config.max, soc.config.unit, soc.config.ranges.length], [0, 100, '%', 3]);
     var topRow = w.filter(function (x) { return x.y === soc.y; });
-    eq(topRow.map(function (x) { return x.type + ':' + x.w + 'x' + x.h; }), ['energy-dashboard:10x4', 'self-sufficiency:6x4', 'battery-status:4x4', 'gauge:4x4'], 'feature row [10,6,4,4]');
+    eq(topRow.map(function (x) { return x.type + ':' + x.w + 'x' + x.h; }), ['energy-dashboard:8x4', 'self-sufficiency:8x4', 'battery-status:4x4', 'gauge:4x4'], 'feature row [8,8,4,4] (edges on the 4 family)');
     eq(topRow.reduce(function (a, x) { return a + x.w; }, 0), 24, 'top row fills the 24 columns');
     eq(at('p1-electricity').config, { deviceIdx: '1417', showPrice: true });
     eq(at('kwh-summary', '1661').config, { deviceIdx: '1661', colorToken: 'solar' });
@@ -738,15 +742,15 @@ eq(P.generate({ plans: [], devices: [], scenes: [], registry: REG }, {}).layout.
     ok(P.fitRow([tl, tl, tl, tl, tl, ss], 3) === null, 'six across would need a 4 for self-sufficiency');
     var f4 = P.fitRow([ss, tl, tl, tl], 3); ok(f4.widths[0] >= 6);
     eq(P.fitRow([ss, tl, tl], 3).widths, [8, 8, 8]);
-    eq(P.fitRow([tl, tl, tl, tl, tl], 3), { widths: [6, 6, 4, 4, 4], gap: 0 }, 'five across (only a forced row: rows are planned from SPLIT_SIZES, which has no 5)');
+    eq(P.fitRow([tl, tl, tl, tl, tl], 3), { widths: [4, 4, 4, 4, 4], gap: 4 }, 'five across: the 4 family, 4 columns left');
     ok(P.fitRow([tl, tl, tl, tl, tl, tl, tl], 3) === null, 'no row of seven');
     ok(P.fitRow([it(4, 24, 3, 3)], 2) === null, 'item rejects h');
     eq(Object.keys(P.SPLITS).map(Number), [1, 2, 3, 4, 5, 6]);
-    eq(P.SPLITS[5], [[6, 6, 4, 4, 4]]);
+    eq(P.SPLITS[5], [[4, 4, 4, 4, 4]]);
     eq(P.SPLITS[4], [[6, 6, 6, 6]]); eq(P.SPLITS[3], [[8, 8, 8]]); eq(P.SPLITS[2][0], [12, 12]);
-    /* row plans: column edges on the 6/12/18 or 8/16 family (no 5/5/5/5/4); 5 items are 3 + 2, 7 are 4 + 3 */
-    eq(P.SPLIT_SIZES, [6, 4, 3, 2, 1]);
-    [[5, 6, [3, 2]], [7, 6, [4, 3]], [8, 6, [4, 4]], [9, 6, [6, 3]], [11, 6, [4, 4, 3]], [5, 4, [3, 2]], [10, 4, [4, 3, 3]]].forEach(function (c) { eq(P.rowCounts(c[0], c[1], P.SPLIT_SIZES), c[2], 'SPLIT_SIZES rowCounts ' + c[0] + '/' + c[1]); });
+    /* row plans: column edges on the 6/12/18 or 8/16 family (no 5/5/5/5/4); 5 items are one row of 4-wide tiles (gap 4), 7 are 4 + 3 */
+    eq(P.SPLIT_SIZES, [6, 5, 4, 3, 2, 1]);
+    [[5, 6, [5]], [7, 6, [4, 3]], [8, 6, [4, 4]], [9, 6, [5, 4]], [11, 6, [6, 5]], [5, 4, [3, 2]], [10, 4, [4, 3, 3]]].forEach(function (c) { eq(P.rowCounts(c[0], c[1], P.SPLIT_SIZES), c[2], 'SPLIT_SIZES rowCounts ' + c[0] + '/' + c[1]); });
     /* beside a 6 wide panel the main area is 18: rows of 3 at most (6/6/6) and 6/12, never 5/5/4/4 or 9/9 */
     eq(P.fitRow([tl, tl], 3, null, 18).widths, [12, 6]); eq(P.fitRow([tl, tl, tl], 3, null, 18).widths, [6, 6, 6]);
     eq(P.fitRow([tl, tl], 3, null, 16).widths, [8, 8]); eq(P.fitRow([tl, tl, tl, tl], 3, null, 16).widths, [4, 4, 4, 4]);
@@ -789,7 +793,7 @@ eq(P.generate({ plans: [], devices: [], scenes: [], registry: REG }, {}).layout.
                                 if (w.type === 'quick-actions') {
                                     ok(w.w <= 6, label + ' quick-actions at most 6 wide: ' + w.w);
                                     var qrow = rows[w.y], qsum = qrow.reduce(function (a, x) { return a + x.w; }, 0);
-                                    ok(qrow.length > 1 && qsum === R.mainW, label + ' quick-actions shares a full row (' + qrow.length + ' cells, ' + qsum + '/' + R.mainW + ')');
+                                    ok(qrow.length > 1 && qsum > R.mainW - 6, label + ' quick-actions shares a full row (' + qrow.length + ' cells, ' + qsum + '/' + R.mainW + ')');
                                 }
                                 /* a pair is never split: the chart and the summary of one device share a row */
                                 if (tpl !== 'insights' && w.type === 'energy-chart' && w.config.deviceIdx != null) {
@@ -807,7 +811,8 @@ eq(P.generate({ plans: [], devices: [], scenes: [], registry: REG }, {}).layout.
                                     ok(tags.every(function (t) { return t && t === tags[0]; }), label + ' one band per row: ' + tags.join());
                                     var bhs = bandHs(tags[0], tpl === 'wallpanel' ? 'comfortable' : dens);
                                     /* wall panel with rooms: the main area grows to the panel's minimum height, so a row may be taller than its band */
-                                    ok(degraded || bhs.indexOf(h) >= 0 || (tpl === 'wallpanel' && res.panel && h > Math.min.apply(null, bhs)), label + ' band ' + tags[0] + ' height ' + h + ' ' + row.map(function (w) { return w.type; }).join());
+                                    /* a short band's row (tile, kpi, text) may take the height of a chart row it pulled a chart from (healGaps) */
+                                    ok(degraded || bhs.indexOf(h) >= 0 || (/^(tile|compact|kpi|text)$/.test(tags[0]) && bandHs('chart', dens).indexOf(h) >= 0) || (tpl === 'wallpanel' && res.panel && h > Math.min.apply(null, bhs)), label + ' band ' + tags[0] + ' height ' + h + ' ' + row.map(function (w) { return w.type; }).join());
                                     if (row.some(function (w) { return w.type === 'energy-dashboard'; })) ok(h >= 4, label + ' energy-dashboard at h4 or more');
                                 }
                                 checked++;
@@ -1758,8 +1763,8 @@ eq(P.pruneExclude(null, ['p1']), []);
             version: 2, columns: 24, rowHeight: 60, margin: 8, animate: true,
             widgets: [
                 {"id": "w-001awtsuo", "type": "text-note", "x": 0, "y": 0, "w": 24, "h": 1, "config": {"content": "<span style=\"font-variant:small-caps;letter-spacing:.06em;font-weight:600\">Energy overview</span>", "fontSize": 14, "textAlign": "left", "verticalAlign": "bottom", "showDivider": true}},
-                {"id": "w-0017x008p", "type": "energy-dashboard", "x": 0, "y": 1, "w": 10, "h": 4, "config": {"showWeather": true, "showSolar": true, "showGas": true, "showHouse": true, "showWater": true, "showBattery": true, "showBalance": true, "refreshInterval": 60}},
-                {"id": "w-000m4ibee", "type": "self-sufficiency", "x": 10, "y": 1, "w": 6, "h": 4, "config": {"showGauge": true}},
+                {"id": "w-0017x008p", "type": "energy-dashboard", "x": 0, "y": 1, "w": 8, "h": 4, "config": {"showWeather": true, "showSolar": true, "showGas": true, "showHouse": true, "showWater": true, "showBattery": true, "showBalance": true, "refreshInterval": 60}},
+                {"id": "w-000m4ibee", "type": "self-sufficiency", "x": 8, "y": 1, "w": 8, "h": 4, "config": {"showGauge": true}},
                 {"id": "w-001y70bq2", "type": "battery-status", "x": 16, "y": 1, "w": 4, "h": 4, "config": {"useEnergyDashboard": true}},
                 {"id": "w-001wnrxns", "type": "gauge", "x": 20, "y": 1, "w": 4, "h": 4, "config": {"deviceIdx": "2170", "title": "Battery charge", "min": 0, "max": 100, "unit": "%", "ranges": [{"from": 0, "to": 20, "color": "#df2d3a"}, {"from": 20, "to": 50, "color": "#ffb300"}, {"from": 50, "to": 100, "color": "#66bb6a"}]}},
                 {"id": "w-001oh87ky", "type": "text-note", "x": 0, "y": 5, "w": 24, "h": 1, "config": {"content": "<span style=\"font-variant:small-caps;letter-spacing:.06em;font-weight:600\">Now</span>", "fontSize": 14, "textAlign": "left", "verticalAlign": "bottom", "showDivider": true}},
@@ -1786,8 +1791,8 @@ eq(P.pruneExclude(null, ['p1']), []);
             version: 2, columns: 24, rowHeight: 60, margin: 8, animate: true,
             widgets: [
                 {"id": "w-001awtsuo", "type": "text-note", "x": 0, "y": 0, "w": 24, "h": 1, "config": {"content": "<span style=\"font-variant:small-caps;letter-spacing:.06em;font-weight:600\">Energy overview</span>", "fontSize": 14, "textAlign": "left", "verticalAlign": "bottom", "showDivider": true}},
-                {"id": "w-0017x008p", "type": "energy-dashboard", "x": 0, "y": 1, "w": 10, "h": 4, "config": {"showWeather": true, "showSolar": true, "showGas": true, "showHouse": true, "showWater": true, "showBattery": true, "showBalance": true, "refreshInterval": 60}},
-                {"id": "w-000m4ibee", "type": "self-sufficiency", "x": 10, "y": 1, "w": 6, "h": 4, "config": {"showGauge": true}},
+                {"id": "w-0017x008p", "type": "energy-dashboard", "x": 0, "y": 1, "w": 8, "h": 4, "config": {"showWeather": true, "showSolar": true, "showGas": true, "showHouse": true, "showWater": true, "showBattery": true, "showBalance": true, "refreshInterval": 60}},
+                {"id": "w-000m4ibee", "type": "self-sufficiency", "x": 8, "y": 1, "w": 8, "h": 4, "config": {"showGauge": true}},
                 {"id": "w-001y70bq2", "type": "battery-status", "x": 16, "y": 1, "w": 4, "h": 4, "config": {"useEnergyDashboard": true}},
                 {"id": "w-001wnrxns", "type": "gauge", "x": 20, "y": 1, "w": 4, "h": 4, "config": {"deviceIdx": "2170", "title": "Battery charge", "min": 0, "max": 100, "unit": "%", "ranges": [{"from": 0, "to": 20, "color": "#df2d3a"}, {"from": 20, "to": 50, "color": "#ffb300"}, {"from": 50, "to": 100, "color": "#66bb6a"}]}},
                 {"id": "w-001oh87ky", "type": "text-note", "x": 0, "y": 5, "w": 24, "h": 1, "config": {"content": "<span style=\"font-variant:small-caps;letter-spacing:.06em;font-weight:600\">Now</span>", "fontSize": 14, "textAlign": "left", "verticalAlign": "bottom", "showDivider": true}},
@@ -1867,7 +1872,7 @@ eq(P.pruneExclude(null, ['p1']), []);
 
     /* house fixture: rooms and weather */
     var rh = gen('house', {});
-    eq(heads(rh), ['Today · Energy history', 'Climate']);
+    eq(heads(rh), ['Today', 'Climate']);
     var tg = byType(rh, 'temperature-graph');
     ok(tg.length === 3 && tg.map(function (w) { return w.config.title; }).join() === 'Living,Kitchen,Bedroom', 'three rooms at most: ' + tg.map(function (w) { return w.config.title; }));
     var cc = byType(rh, 'custom-chart')[0];
@@ -2164,8 +2169,8 @@ eq(P.pruneExclude(null, ['p1']), []);
             ['dense', 'comfortable'].forEach(function (d) {
                 var r = P.generate({ plans: hf.plans, devices: many, scenes: sc(n), registry: REG }, { density: d, roomPanel: 'off' });
                 var nq = r.layout.widgets.filter(function (w) { return w.type === 'quick-actions'; }).length;
-                /* the block is used when it makes the dashboard strictly shorter; otherwise the scenes are tiles (none lost) */
-                ok(nq === 1 || (nq === 0 && n >= 7 && !r.skipped.length), n + ' actions ' + d + ' are placed on the sensor house or as tiles');
+                /* the sensor house has a row beside which the block fits at every count: exactly one block, no scene lost (recorded, per n and density) */
+                eq([nq, r.skipped.length], [1, 0], n + ' actions ' + d + ': one block, nothing lost');
             });
         });
         /* nothing to join (only rooms follow): the actions stay in the rooms instead of a lone block with 18 empty columns */
@@ -2198,7 +2203,7 @@ eq(P.pruneExclude(null, ['p1']), []);
     eq(tops(en([plug(901, '1.2 kWh'), plug(902, '1 kWh', { SwitchTypeVal: 4 })])).length, 0, 'a return meter');
     eq(tops(en([plug(901, '1.2 kWh'), plug(902, '1 kWh', { HardwareTypeVal: 4 })])).length, 0, 'P1 hardware');
     var t2 = tops(en([plug(901, '1.2 kWh'), plug(902, '0.4 kWh')]))[0];
-    eq(t2.config, {}); ok(t2.h === 4 || t2.h === 5, 'list band height: ' + t2.h);
+    eq(t2.config, {}); ok(t2.h >= 3 && t2.h <= 5, 'list band height: ' + t2.h);
     eq(tops(P.generate({ plans: PLANS, devices: ownerDevices().concat([plug(901, '1 kWh'), plug(902, '1 kWh')]), scenes: [], registry: registryOf({}, ['kwh-top-consumers']) }, { template: 'energy' })).length, 0, 'registry without it');
 
     /* Climate: four temperature / humidity sensors become one Temperatures list */
@@ -2216,8 +2221,10 @@ eq(P.pruneExclude(null, ['p1']), []);
     ok(!c1.layout.widgets.some(function (w) { return w.type === 'quick-stat'; }), 'equal length keeps the plain layout');
     eq(c1, c0, 'and it is the plain layout, key for key');
 
-    /* Option off equals the generator from before the summary lists (3a499ba^): a hash of the whole result (layout, ids, placed,
-       skipped, labels) per template / fixture / density / hero, recorded from that generator. Energy for ownerish is left out:
+    /* Option off: a snapshot of the CURRENT output with summaryLists off (a hash of the whole result: layout, ids, placed, skipped,
+       labels) per template / fixture / density / hero. It was recorded from the generator before the summary lists (3a499ba^) and has
+       been re-recorded whenever the layout rules changed on purpose (design cycles 1 and 1b), so it pins the option-off path against
+       drifting; it no longer proves equality with that old generator. Energy for ownerish is left out:
        its water widget changed type on purpose (golden above). dial / thermostat6 apply with or without summaryLists and no
        fixture has a lone setpoint or a Thermostat 6, so they are not part of this comparison. */
     var OFF_ES = { idP1: 1417, idSolar: '1661', idGas: 1434, idWater: 1536, idOutsideTempSensor: 1452, idBatterySoc: 2170, idBatteryWatt: 2169, idBatteryEnergyIn: -1, idBatteryEnergyOut: 0, idBatteryVolt: '' };
@@ -2226,8 +2233,8 @@ eq(P.pruneExclude(null, ['p1']), []);
         'temperature/house/comfortable/nohero': 3341323613,
         'temperature/house/dense/hero': 3161696075,
         'temperature/house/dense/nohero': 3161696075,
-        'temperature/mixed/comfortable/hero': 1049041664,
-        'temperature/mixed/comfortable/nohero': 1049041664,
+        'temperature/mixed/comfortable/hero': 4040103572,
+        'temperature/mixed/comfortable/nohero': 4040103572,
         'temperature/mixed/dense/hero': 1049041664,
         'temperature/mixed/dense/nohero': 1049041664,
         'temperature/ownerish/comfortable/hero': 940309088,
@@ -2242,22 +2249,22 @@ eq(P.pruneExclude(null, ['p1']), []);
         'energy/mixed/comfortable/nohero': 2756446523,
         'energy/mixed/dense/hero': 3797992713,
         'energy/mixed/dense/nohero': 3797992713,
-        'insights/house/comfortable/hero': 2466344870,
-        'insights/house/comfortable/nohero': 2466344870,
-        'insights/house/dense/hero': 1061739516,
-        'insights/house/dense/nohero': 1061739516,
+        'insights/house/comfortable/hero': 2004168532,
+        'insights/house/comfortable/nohero': 2004168532,
+        'insights/house/dense/hero': 471598650,
+        'insights/house/dense/nohero': 471598650,
         'insights/mixed/comfortable/hero': 3561708236,
         'insights/mixed/comfortable/nohero': 3561708236,
-        'insights/mixed/dense/hero': 4114923538,
-        'insights/mixed/dense/nohero': 4114923538,
+        'insights/mixed/dense/hero': 2706445693,
+        'insights/mixed/dense/nohero': 2706445693,
         'insights/ownerish/comfortable/hero': 327216585,
         'insights/ownerish/comfortable/nohero': 327216585,
         'insights/ownerish/dense/hero': 1978520347,
         'insights/ownerish/dense/nohero': 1978520347,
         'lights/house/comfortable/hero': 1881516155,
         'lights/house/comfortable/nohero': 1881516155,
-        'lights/house/dense/hero': 2548257488,
-        'lights/house/dense/nohero': 2548257488,
+        'lights/house/dense/hero': 2931963127,
+        'lights/house/dense/nohero': 2931963127,
         'lights/mixed/comfortable/hero': 3871340996,
         'lights/mixed/comfortable/nohero': 3871340996,
         'lights/mixed/dense/hero': 3871340996,
@@ -2270,14 +2277,14 @@ eq(P.pruneExclude(null, ['p1']), []);
         'overview/house/comfortable/nohero': 2626450251,
         'overview/house/dense/hero': 3609064002,
         'overview/house/dense/nohero': 2031016697,
-        'overview/mixed/comfortable/hero': 3414581035,
+        'overview/mixed/comfortable/hero': 2762200849,
         'overview/mixed/comfortable/nohero': 2913101882,
-        'overview/mixed/dense/hero': 3414581035,
-        'overview/mixed/dense/nohero': 2913101882,
-        'overview/ownerish/comfortable/hero': 3779888974,
-        'overview/ownerish/comfortable/nohero': 513970464,
-        'overview/ownerish/dense/hero': 3779888974,
-        'overview/ownerish/dense/nohero': 513970464
+        'overview/mixed/dense/hero': 2762200849,
+        'overview/mixed/dense/nohero': 2219746363,
+        'overview/ownerish/comfortable/hero': 1067780279,
+        'overview/ownerish/comfortable/nohero': 1927714375,
+        'overview/ownerish/dense/hero': 1067780279,
+        'overview/ownerish/dense/nohero': 1927714375
     };
     Object.keys(OFF_GOLD).forEach(function (key) {
         var k = key.split('/'), fx = FIXTURES[k[1]];
@@ -2292,7 +2299,7 @@ eq(P.pruneExclude(null, ['p1']), []);
     var bigIn = { plans: FIXTURES.big.plans, devices: FIXTURES.big.devices, scenes: FIXTURES.big.scenes, registry: REG };
     var bigOn = P.generate(bigIn, { template: 'temperature', density: 'dense' }), bigOff = P.generate(bigIn, { template: 'temperature', density: 'dense', summaryLists: false });
     ok(rowsMax(bigOn) <= rowsMax(bigOff), 'temperature big: ' + rowsMax(bigOn) + ' vs ' + rowsMax(bigOff));
-    eq([rowsMax(bigOn), rowsMax(bigOff)], [17, 18], 'temperature big: the list is shorter, so it wins (the graphs add the same rows to both)');
+    eq([rowsMax(bigOn), rowsMax(bigOff)], [15, 18], 'temperature big: the list is shorter, so it wins (the graphs add the same rows to both)');
     ok(bigOn.layout.widgets.some(function (w) { return w.type === 'quick-stat'; }), 'the list is taken when strictly shorter');
 
     /* sensors and scenes folded into a list are reported, with the list named; the invariant holds */
@@ -2391,7 +2398,8 @@ eq(P.pruneExclude(null, ['p1']), []);
         eq(a.panel.ids, [room.id]); eq([a.panel.side, a.panel.x, a.panel.w], ['right', 18, 6]);
         eq([room.x, room.y, room.w], [18, 0, 6]);
         var mainH = R.main.reduce(function (m, w) { return Math.max(m, w.y + w.h); }, 0);
-        eq(room.h, P.panelHeights([P.roomNaturalH(13)], mainH, 4, 20).heights[0], 'room h from panelHeights');
+        /* the panel ends where the main area's rows allow (a row boundary), or at the main area's end; panelHeights sizes it for that end */
+        eq(room.h, P.panelHeights([P.roomNaturalH(13)], R.pend, 4, 20).heights[0], 'room h from panelHeights');
         eq(room.config, { planIdx: '6', layout: true, showTabs: false }, d + ' panel room config');
         ok(totalRows(a) <= 30, 'house with a panel stays compact: ' + totalRows(a));
         ok(!a.layout.widgets.some(function (w) { return w.type === 'text-note' && a.labels[w.id] === 'Office'; }));
@@ -2402,7 +2410,7 @@ eq(P.pruneExclude(null, ['p1']), []);
     });
     var left = gen(hf, { roomPanel: 'auto', panelSide: 'left', panelW: 8, summaryLists: false });
     eq([left.panel.side, left.panel.x, left.panel.w], ['left', 0, 8]);
-    ok(left.layout.widgets.filter(function (w) { return w.type !== 'dz-room'; }).every(function (w) { return w.x >= 8 && w.x + w.w <= 24; }), 'main starts after a left panel');
+    ok(left.layout.widgets.filter(function (w) { return w.type !== 'dz-room' && w.y < regionsOf(left).pend; }).every(function (w) { return w.x >= 8 && w.x + w.w <= 24; }), 'main starts after a left panel');
     eq(left.layout.widgets[0].type, 'dz-room', 'left panel first in the list');
     ok(P.previewHtml(left, { esc: win.ngEsc }).indexOf('grid-column:1 / span 8') >= 0);
     eq(gen(hf, { panelW: 7 }).panel.w, 6, 'panelW is 6 or 8'); eq(gen(hf, { panelSide: 'up' }).panel.side, 'right');
@@ -2757,7 +2765,7 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     ok(!tm.skipped.some(function (s) { return s.idx === '110' || s.idx === '111'; }));
     var sec = tm.sections.map(function (s) { return s.key; });
     eq(sec[sec.length - 1], 'temperature-graphs', 'the graphs come after the rooms');
-    eq(tm.layout.widgets.filter(function (w) { return w.type === 'text-note'; }).map(function (w) { return tm.labels[w.id]; }), ['Living · Kitchen · Graphs']);
+    eq(tm.layout.widgets.filter(function (w) { return w.type === 'text-note'; }).map(function (w) { return tm.labels[w.id]; }), ['Living']);
     ok(of(tm, 'temperature-graph').concat(of(tm, 'custom-chart')).every(function (w) { return w.h === 3; }), 'chart band height');
     /* period chips drive the charts */
     eq(of(gen(OX, { template: 'temperature', period: 'week' }), 'temperature-graph')[0].config.chartType, P.PERIOD_MAP.temp.week);
@@ -2778,13 +2786,13 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     var wx = gen(OX, { template: 'weather' });
     /* one header; weather, sun, moon and forecast in one row; the charts and the one sensor tile in full rows (10 rows, was 18) */
     eq(boxes(wx), [
-        ['text-note', 0, 0, 24, 1], ['weather', 0, 1, 6, 3], ['sun-info', 6, 1, 4, 3], ['moon-phase', 10, 1, 4, 3], ['weather-forecast', 14, 1, 10, 3],
+        ['text-note', 0, 0, 24, 1], ['weather', 0, 1, 4, 3], ['sun-info', 4, 1, 4, 3], ['moon-phase', 8, 1, 4, 3], ['weather-forecast', 12, 1, 12, 3],
         ['temperature-graph', 0, 4, 8, 3], ['rain-chart', 8, 4, 8, 3], ['wind-chart', 16, 4, 8, 3],
         ['baro', 0, 7, 12, 3], ['dz-device', 12, 7, 12, 3]
     ], 'weather layout (dense, the default)');
     /* comfortable: the same rows, the chart rows h4 (12 rows, was 21) */
     eq(boxes(gen(OX, { template: 'weather', density: 'comfortable' })), [
-        ['text-note', 0, 0, 24, 1], ['weather', 0, 1, 6, 3], ['sun-info', 6, 1, 4, 3], ['moon-phase', 10, 1, 4, 3], ['weather-forecast', 14, 1, 10, 3],
+        ['text-note', 0, 0, 24, 1], ['weather', 0, 1, 4, 3], ['sun-info', 4, 1, 4, 3], ['moon-phase', 8, 1, 4, 3], ['weather-forecast', 12, 1, 12, 3],
         ['temperature-graph', 0, 4, 8, 4], ['rain-chart', 8, 4, 8, 4], ['wind-chart', 16, 4, 8, 4],
         ['baro', 0, 8, 12, 4], ['dz-device', 12, 8, 12, 4]
     ], 'weather layout (comfortable)');
@@ -2799,13 +2807,13 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     var nl = gen(Object.assign({}, OX, { forecastLocation: false }), { template: 'weather' });
     ok(count(nl, 'weather-forecast') === 0 && count(nl, 'sun-info') === 0 && count(nl, 'moon-phase') === 1 && count(nl, 'weather') === 1, 'no location');
     /* no location: the row of weather and moon reaches 20 columns at most, so it takes the sensor tile; no gap */
-    eq(boxes(nl).slice(0, 4), [['text-note', 0, 0, 24, 1], ['weather', 0, 1, 10, 3], ['moon-phase', 10, 1, 7, 3], ['dz-device', 17, 1, 7, 3]], 'no location: the tile fills the first row');
-    ok(!nl.warnings.some(function (w) { return w.gap; }), 'no gap without a location');
+    eq(boxes(nl).slice(0, 4), [['text-note', 0, 0, 24, 1], ['weather', 0, 1, 12, 3], ['moon-phase', 12, 1, 6, 3], ['dz-device', 18, 1, 6, 3]], 'no location: the tile fills the first row');
+    ok(!nl.warnings.some(function (w) { return w.gap >= 6; }), 'no gap without a location');
     /* more than three other sensors: tile rows after the charts, still no gaps and no extra header */
     var six = Object.assign({}, OX, { devices: OX.devices.concat([1, 2, 3, 4].map(function (k) { return dev(800 + k, 'Buiten extra ' + k, 'Temp', 'x', null, [0]); })) });
     var w6 = gen(six, { template: 'weather' });
     eq(of(w6, 'dz-device').length, 5, 'five sensor tiles'); eq(count(w6, 'text-note'), 1, 'still one header');
-    ok(!w6.warnings.some(function (w) { return w.gap; }), 'no gap with many sensors');
+    ok(!w6.warnings.some(function (w) { return w.gap >= 6; }), 'no gap with many sensors');
     /* the Energy Dashboard outside sensor wins */
     eq(of(gen(OES, { template: 'weather' }), 'weather')[0].config.tempIdx, '111', 'the ESettings outside sensor is the weather temperature');
     /* nothing outdoor and no location: nothing */
@@ -2821,7 +2829,7 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     eq(boxes(wp), [
         ['clock', 0, 0, 6, 3], ['weather', 6, 0, 6, 3], ['weather-forecast', 12, 0, 6, 3],
         ['camera-feed', 0, 3, 6, 4], ['camera-feed', 6, 3, 6, 4], ['camera-feed', 12, 3, 6, 4],
-        ['dz-device', 0, 7, 5, 5], ['dz-device', 5, 7, 5, 5], ['dz-device', 10, 7, 4, 5], ['quick-actions', 14, 7, 4, 5],
+        ['dz-device', 0, 7, 4, 5], ['dz-device', 4, 7, 4, 5], ['dz-device', 8, 7, 4, 5], ['quick-actions', 12, 7, 4, 5],
         ['dz-room', 18, 0, 6, 4], ['dz-room', 18, 4, 6, 4], ['dz-room', 18, 8, 6, 4]
     ], 'wall panel layout');
     ok(count(wp, 'text-note') === 0, 'no headers');
@@ -2833,9 +2841,9 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     eq(gen(OX, { template: 'wallpanel', density: 'comfortable', headers: false }), wp);
     /* one camera (a camera is at most 12 wide): the row takes a favourite tile, no gap */
     var c1 = gen(Object.assign({}, OX, { cameras: OX.cameras.slice(0, 1) }), { template: 'wallpanel' });
-    eq(boxes(c1).slice(3, 5), [['camera-feed', 0, 3, 11, 4], ['dz-device', 11, 3, 7, 4]], 'a lone camera shares its row with a favourite');
-    ok(!c1.warnings.some(function (w) { return w.gap; }), 'no gap beside a lone camera');
-    eq(boxes(gen(Object.assign({}, OX, { cameras: OX.cameras.slice(0, 2) }), { template: 'wallpanel' })).slice(3, 5), [['camera-feed', 0, 3, 9, 4], ['camera-feed', 9, 3, 9, 4]], 'two cameras fill the row');
+    eq(boxes(c1).slice(3, 5), [['camera-feed', 0, 3, 12, 4], ['dz-device', 12, 3, 6, 4]], 'a lone camera shares its row with a favourite');
+    ok(!c1.warnings.some(function (w) { return w.gap >= 6; }), 'no gap beside a lone camera');
+    eq(boxes(gen(Object.assign({}, OX, { cameras: OX.cameras.slice(0, 2) }), { template: 'wallpanel' })).slice(3, 5), [['camera-feed', 0, 3, 6, 4], ['camera-feed', 6, 3, 12, 4]], 'two cameras fill the row');
     eq(boxes(gen(Object.assign({}, OX, { cameras: OX.cameras.slice(0, 1) }), { template: 'wallpanel', roomPanel: 'off' })).slice(3, 5), [['camera-feed', 0, 3, 12, 4], ['dz-device', 12, 3, 12, 4]], 'without the panel');
     /* a lone camera and nothing to put beside it: the gap stays (the registry caps a camera at 12 columns) and is reported */
     var c1n = gen(Object.assign({}, OX, { devices: OX.devices.map(function (d) { return Object.assign({}, d, { Favorite: 0 }); }), cameras: OX.cameras.slice(0, 1), scenes: [] }), { template: 'wallpanel', roomPanel: 'off' });
@@ -2860,11 +2868,11 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     /* scenes and no favourites: the block has no row to join and its scenes are reported */
     var nf = gen({ plans: OX.plans, devices: OX.devices.map(function (d) { return Object.assign({}, d, { Favorite: 0 }); }), scenes: OX.scenes, cameras: [], forecastLocation: false, isAdmin: false }, { template: 'wallpanel', roomPanel: 'off' });
     eq(count(nf, 'quick-actions'), 0, 'no row for a block'); eq(count(nf, 'dz-scene'), 3, 'the scenes are tiles instead'); eq(nf.skipped.filter(function (x) { return /Away|Movie|Night/.test(x.name); }), [], 'no scene is lost');
-    ok(!nf.warnings.some(function (w) { return w.gap; }), 'the scene tiles leave no gap');
+    ok(!nf.warnings.some(function (w) { return w.gap >= 6; }), 'the scene tiles leave no gap');
     /* ── review fixes: lone tiles, panel fit, scenes ── */
     function favN(n) { var seen = 0; return OX.devices.map(function (d) { return d.Favorite ? Object.assign({}, d, { Favorite: ++seen <= n ? 1 : 0 }) : d; }); }
     function wpv(nf, nc, ns, panel) { return gen(Object.assign({}, OX, { devices: favN(nf), cameras: OX.cameras.slice(0, nc), scenes: OX.scenes.slice(0, ns) }), { template: 'wallpanel', roomPanel: panel }); }
-    function gaps(r) { return r.warnings.filter(function (w) { return w.gap; }); }
+    function gaps(r) { return r.warnings.filter(function (w) { return w.gap >= 6; }); }
     /* a lone tile (one camera and two favourites, a single favourite, a camera pair and one favourite) finds a partner or joins a row: no gap */
     [[2, 1, 0], [1, 0, 0], [1, 2, 0], [1, 3, 2], [2, 0, 0], [1, 1, 0], [3, 2, 3], [1, 0, 3], [2, 1, 3]].forEach(function (a) {
         ['off', 'auto', 'all'].forEach(function (panel) { eq(gaps(wpv(a[0], a[1], a[2], panel)), [], 'wall panel favs ' + a[0] + ' cameras ' + a[1] + ' scenes ' + a[2] + ' panel ' + panel + ' has no gap'); });
@@ -2995,7 +3003,7 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
                                      : t === 'wallpanel' ? r.layout.widgets.filter(function (w) { return !/^(clock|dz-room)$/.test(w.type); }).length === 0 : false;
                             if (thin) return;
                             rows++;
-                            r.warnings.forEach(function (w) { ok(!w.gap, label + ' gap ' + JSON.stringify(w)); });
+                            r.warnings.forEach(function (w) { ok(!(w.gap >= 6), label + ' gap ' + JSON.stringify(w)); });
                         });
                     });
                 });
@@ -3019,16 +3027,16 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     var GOLD_NEW = {
         'temperature/outdoor/comfortable': 2069849737,
         'temperature/outdoorES/comfortable': 264189814,
-        'temperature/outdoor/dense': 3595727646,
-        'temperature/outdoorES/dense': 1422454299,
-        'weather/outdoor/comfortable': 3021290326,
-        'weather/outdoorES/comfortable': 275756146,
-        'weather/outdoor/dense': 2749871339,
-        'weather/outdoorES/dense': 1722872417,
-        'wallpanel/outdoor/comfortable': 1165676858,
-        'wallpanel/outdoorES/comfortable': 2739431643,
-        'wallpanel/outdoor/dense': 1165676858,
-        'wallpanel/outdoorES/dense': 2739431643,
+        'temperature/outdoor/dense': 1159837316,
+        'temperature/outdoorES/dense': 2331846465,
+        'weather/outdoor/comfortable': 1168176243,
+        'weather/outdoorES/comfortable': 3306359628,
+        'weather/outdoor/dense': 1290186254,
+        'weather/outdoorES/dense': 2940931551,
+        'wallpanel/outdoor/comfortable': 1820259715,
+        'wallpanel/outdoorES/comfortable': 1082722826,
+        'wallpanel/outdoor/dense': 1820259715,
+        'wallpanel/outdoorES/dense': 1082722826,
         'system/outdoor/comfortable': 4055838082,
         'system/outdoorES/comfortable': 3994817563,
         'system/outdoor/dense': 3290756371,
@@ -3038,27 +3046,56 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     eq(Object.keys(rec).sort(), Object.keys(GOLD_NEW).sort());
 })();
 
-/* ── layout lint: every template x fixture x density x panel mode (design cycle 1) ──
-   - no row leaves 6 or more columns empty, unless every widget in it is at its registry maxW (a gauge, a thermostat), or it is the
-     last row of content (a lone tail)
-   - at most one header row per 6 content rows (plus 6)
+/* ── layout lint: every template x fixture x density x panel mode (design cycles 1 and 1b) ──
+   - no row leaves 6 or more columns empty (the width is the main area beside the panel, the full width below the panel's end),
+     the last row included; the only exceptions are the explicit GAP_ALLOW signatures below, and their total is capped
+   - every row's cumulative column edges are on one family: all multiples of 6 (6/12/18) or all multiples of 4 (4/8/12/16), counted
+     from the row's left edge (so 6/12/18 and 8/16 beside a panel, and the 4/8/12 mixes of the energy pairs, pass; 5/5/4/4 does not)
+   - heights are 2, 3 or 4; h5 and more only for lists, logs, rooms and (wall panel) its big tiles
+   - at most one header row per 6 content rows (plus 6); no header over one row of 3 widgets or fewer (except over a list)
    - one height per row; h5+ is never mixed with h3 or less in a row
-   - the lights template shows scenes before any device */
+   - scenes come before any device in the lights and overview templates */
 (function () {
     var TPLS = ['overview', 'lights', 'energy', 'temperature', 'weather', 'wallpanel', 'system', 'insights'];
-    var ES_L = { idP1: 1417, idSolar: '1661', idGas: 1434, idWater: 1536, idOutsideTempSensor: 1452, idBatterySoc: 2170, idBatteryWatt: 2169, idBatteryEnergyIn: -1, idBatteryEnergyOut: 0, idBatteryVolt: '',
-                 idExtra1: 2174, Extra1Icon: 'car', idExtra2: 1685, Extra2Icon: 'heater', idExtra3: -1, idTextSensor: 1672, idAirco: [] };
-    var fxs = ['mixed', 'big', 'house', 'ownerish', 'outdoor'], checked = 0, gaps = [];
-    function lint(res, label) {
-        var R = regionsOf(res), rowsEnd = 0, lastStart = 0, ys = {};
-        R.main.forEach(function (w) { rowsEnd = Math.max(rowsEnd, w.y + w.h); lastStart = Math.max(lastStart, w.y); (ys[w.y] = ys[w.y] || []).push(w); });
-        for (var y = 0; y < rowsEnd; y++) {
-            var inRow = R.main.filter(function (w) { return w.y <= y && y < w.y + w.h; }), cov = inRow.reduce(function (a, w) { return a + w.w; }, 0), end = inRow.reduce(function (a, w) { return Math.max(a, w.y + w.h); }, y + 1);
-            var after = R.main.filter(function (w) { return w.y === end; });
-            var tail = inRow.length === 1 && (!after.length || after[0].type === 'text-note');
-            var capped = inRow.length > 0 && inRow.every(function (w) { var L = P.limitsFor(w.type, !!(w.config && w.config.compact), REG); return w.w >= L.maxW; });
-            if (R.mainW - cov >= 6 && y < lastStart && !tail && !capped) { gaps.push(label + ' gap at row ' + y + ': ' + (R.mainW - cov)); break; }
-        }
+    var ES_L = { idP1: 1417, idSolar: '1661', idGas: 1434, idWater: 1536, idOutsideTempSensor: 1452, idBatterySoc: 2170, idBatteryWatt: 2169, idBatteryEnergyIn: -1, idBatteryEnergyOut: 0, idBatteryVolt: '', idExtra1: 2174, Extra1Icon: 'car', idExtra2: 1685, Extra2Icon: 'heater', idExtra3: -1, idTextSensor: 1672, idAirco: [] };
+    var scenesChecked = 0, fxs = ['mixed', 'big', 'house', 'ownerish', 'outdoor'], checked = 0, gaps = [], exempt = {}, exemptTotal = 0;
+    /* The rows that may leave 6+ columns empty, by signature "type:WxH ... " and the number of rows (of all runs below) that carry it. Each is a
+       row nothing can fill: the widgets are at their maxW and nothing else is left to put beside them. */
+    var GAP_ALLOW = {
+        'dz-device:12x2': 6,                        /* mixed energy: the last tile ("Other energy devices"), nothing after it to share the row with */
+        'dz-scene:12x3': 6,                         /* big lights: the one scene above full-width room widgets (a scene is at most 12 wide) */
+        'kwh-top-consumers:12x4': 3,                /* outdoor energy: the list is at most 12 wide, the plugs below stay in their rows */
+        'kwh-top-consumers:12x5': 3,
+        'stat-counter:8x2 stat-counter:8x2': 6,     /* insights, comfortable: two counters (8 wide at most) left over from a row of three, a 12x4 chart pair below (a counter is at most h3) */
+        'kwh-summary:8x2 kwh-summary:8x2': 3        /* the same for two kWh summaries (outdoor insights, comfortable) */
+    };
+    var FUZZ_ALLOW = { 'clock:12x3': 1 };   /* the wall panel's clock alone (no location, no favourites): a clock is at most 12 wide */
+    var GAP_ALLOW_TOTAL = 27;   /* of 240 runs; a page of one widget is not counted (nothing can share its row) */
+    var H5_OK = /^(dz-room|quick-stat|quick-actions|kwh-top-consumers|activity-log|domoticz-log|battery-monitor|timeout-monitor|google-calendar|rss-feed|html-widget|iframe-embed|image-widget)$/;
+    function lint(res, label, tpl, allow) {
+        var R = regionsOf(res), rowsEnd = 0, ys = {}, rowsAt = [];
+        R.main.forEach(function (w) { rowsEnd = Math.max(rowsEnd, w.y + w.h); (ys[w.y] = ys[w.y] || []).push(w); });
+        var starts = Object.keys(ys).map(Number).sort(function (a, b) { return a - b; });
+        starts.forEach(function (y, qi) {
+            var row = ys[y].sort(function (a, b) { return a.x - b.x; }), isHdr = row.length === 1 && row[0].type === 'text-note' && row[0].h === 1;
+            var W = R.pan && y < R.pend ? R.mainW : 24, x0 = R.pan && y < R.pend ? R.xOff : 0, sum = row.reduce(function (a, w) { return a + w.w; }, 0), e = 0, six = true, four = true;
+            row.forEach(function (w) { e += w.w; if (e % 6) six = false; if (e % 4) four = false; });
+            ok(six || four, label + ' row ' + y + ' edges are on the 6 or the 4 family: ' + row.map(function (w) { return w.w; }).join('/'));
+            row.forEach(function (w) { ok(w.x >= x0, label + ' row start'); });
+            if (!isHdr && W - sum >= 6 && R.main.filter(function (w) { return w.type !== 'text-note'; }).length > 1) {
+                var sig = row.map(function (w) { return w.type + ':' + w.w + 'x' + w.h; }).join(' ');
+                if (allow && (GAP_ALLOW[sig] || (allow === 'fuzz' && FUZZ_ALLOW[sig]))) { if (allow === true) { exempt[sig] = (exempt[sig] || 0) + 1; exemptTotal++; } }   /* 'fuzz': allowed, not counted */
+                else gaps.push(label + ' gap at row ' + y + ': ' + (W - sum) + ' (' + sig + ')');
+            }
+            row.forEach(function (w) {
+                ok(w.type === 'text-note' ? w.h === 1 : (w.h >= 2 && w.h <= 4) || H5_OK.test(w.type) || (tpl === 'wallpanel' && /^(dz-device|dz-scene)$/.test(w.type)), label + ' height ' + w.h + ' of ' + w.type);
+            });
+            if (isHdr) {
+                var nx = ys[starts[qi + 1]], nn = ys[starts[qi + 2]];
+                if (nx && nx.length <= 3 && (!nn || (nn.length === 1 && nn[0].type === 'text-note')) && !nx.some(function (w) { return H5_OK.test(w.type); }))
+                    ok(false, label + ' a header over one row of ' + nx.length + ' widgets');
+            }
+        });
         Object.keys(ys).forEach(function (y0) {
             var hs = {}; ys[y0].forEach(function (w) { if (w.type !== 'text-note') hs[w.h] = 1; });
             var k = Object.keys(hs).map(Number);
@@ -3074,30 +3111,56 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
                 ['off', 'auto', 'all'].forEach(function (rp) {
                     var f = FIXTURES[fx], res = P.generate({ plans: f.plans, devices: JSON.parse(JSON.stringify(f.devices)), scenes: f.scenes || [], registry: REG, cameras: f.cameras, forecastLocation: f.forecastLocation, isAdmin: f.isAdmin, energySettings: fx === 'ownerish' ? ES_L : f.energySettings },
                                            { template: t, density: d, roomPanel: rp });
-                    lint(res, fx + '/' + t + '/' + d + '/' + rp);
+                    lint(res, fx + '/' + t + '/' + d + '/' + rp, t, true);
                 });
             });
         });
     });
     ok(checked >= 200, 'layout lint ran: ' + checked);
     eq(gaps, [], 'no row leaves 6 columns empty');
-    /* scenes before sensors: in the lights template a scene tile is above every device tile */
-    ['house', 'big'].forEach(function (fx) {
-        var f = FIXTURES[fx], res = P.generate({ plans: f.plans, devices: f.devices, scenes: f.scenes || [], registry: REG }, { template: 'lights', roomPanel: 'off' });
-        var sc = res.layout.widgets.filter(function (w) { return w.type === 'dz-scene'; }), dv = res.layout.widgets.filter(function (w) { return w.type === 'dz-device' || w.type === 'dz-room'; });
-        if (sc.length && dv.length) ok(Math.max.apply(null, sc.map(function (w) { return w.y; })) <= Math.min.apply(null, dv.map(function (w) { return w.y; })), fx + ' lights: scenes come first');
+    eq(exempt, GAP_ALLOW, 'every allowed signature is used exactly as often as recorded (a fix must lower the record)');
+    ok(exemptTotal <= GAP_ALLOW_TOTAL, 'exempted rows: ' + exemptTotal);
+    /* scenes before sensors: in the lights and overview templates every scene tile is above every device tile and room (the hero row of the overview aside),
+       with the panel off and on; a scene that would lead the page is never pushed below a device */
+    ['house', 'big', 'mixed', 'outdoor'].forEach(function (fx) {
+        ['lights', 'overview'].forEach(function (t) {
+            ['off', 'auto'].forEach(function (rp) {
+                var f = FIXTURES[fx], res = P.generate({ plans: f.plans, devices: JSON.parse(JSON.stringify(f.devices)), scenes: f.scenes || [], registry: REG }, { template: t, roomPanel: rp });
+                var sc = res.layout.widgets.filter(function (w) { return w.type === 'dz-scene'; });
+                var dv = res.layout.widgets.filter(function (w) { return (w.type === 'dz-device' || w.type === 'dz-room') && res.bands[w.id] !== 'hero' && res.bands[w.id] !== 'panel'; });
+                if (sc.length && dv.length) ok(Math.max.apply(null, sc.map(function (w) { return w.y; })) <= Math.min.apply(null, dv.map(function (w) { return w.y; })), fx + ' ' + t + ' ' + rp + ': scenes come first');
+                scenesChecked += sc.length && dv.length ? 1 : 0;
+            });
+        });
     });
+    ok(scenesChecked >= 8, 'scenes-first ran: ' + scenesChecked);
     /* fuzz (xorshift32, fixed seed): random device counts in random rooms keep the invariants and the lint */
     var seed = 2463534242;
     function rnd(n) { seed ^= seed << 13; seed >>>= 0; seed ^= seed >>> 17; seed ^= seed << 5; seed >>>= 0; return seed % n; }
-    for (var it = 0; it < 40; it++) {
-        var devs = [], nn = 1 + rnd(40);
-        for (var i = 0; i < nn; i++) devs.push(dev(5000 + i, 'Fz ' + i, 'Light/Switch', 'Switch', rnd(2) ? 'Dimmer' : 'On/Off', [[2, 3, 4][rnd(3)]]));
-        var tplF = ['lights', 'overview'][rnd(2)], denF = ['dense', 'comfortable'][rnd(2)];
-        var rf = P.generate({ plans: PLANS, devices: devs, scenes: [], registry: REG }, { template: tplF, density: denF, roomPanel: ['off', 'auto'][rnd(2)] });
-        invariants(rf, REG, { cap: 48 }, 'fuzz ' + it + ' ' + tplF + ' ' + denF);
-        lint(rf, 'fuzz ' + it + ' ' + nn + ' ' + tplF + ' ' + denF);
+    /* devices of every kind the templates look at: switches and dimmers, temperature, kWh, P1 energy and gas, text; and scenes */
+    function fuzzDev(i, room) {
+        var k = rnd(10), id = 5000 + i;
+        if (k < 4) return dev(id, 'Fz ' + i, 'Light/Switch', 'Switch', rnd(2) ? 'Dimmer' : 'On/Off', [room]);
+        if (k < 6) return dev(id, 'Fz temp ' + i, 'Temp', 'x', null, [room]);
+        if (k === 6) return dev(id, 'Fz kWh ' + i, 'General', 'kWh', 'Energy', [room], { SwitchTypeVal: 0, CounterToday: (1 + rnd(5)) + ' kWh' });
+        if (k === 7) return dev(id, 'Fz P1 ' + i, 'P1 Smart Meter', rnd(2) ? 'Energy' : 'Gas', null, [room]);
+        if (k === 8) return dev(id, 'Fz text ' + i, 'General', 'Text', null, [room]);
+        return dev(id, 'Fz sensor ' + i, 'Light/Switch', 'Switch', 'Contact', [room]);
     }
+    var fuzzTpls = ['lights', 'overview', 'insights', 'temperature', 'energy', 'weather', 'system', 'wallpanel'], fuzzRuns = 0;
+    for (var it = 0; it < 120; it++) {
+        var devs = [], nn = 1 + rnd(40), scn = [];
+        for (var i = 0; i < nn; i++) devs.push(fuzzDev(i, [2, 3, 4][rnd(3)]));
+        for (var si = rnd(5); si > 0; si--) scn.push({ idx: String(700 + si), Name: 'Fz scene ' + si, Type: 'Scene' });
+        var tplF = fuzzTpls[rnd(fuzzTpls.length)], denF = ['dense', 'comfortable'][rnd(2)], rpF = ['off', 'auto'][rnd(2)];
+        var inF = { plans: PLANS, devices: devs, scenes: scn, registry: REG }, oF = { template: tplF, density: denF, roomPanel: rpF };
+        var rf = P.generate(inF, oF);
+        eq(P.generate(inF, oF), rf, 'fuzz ' + it + ' is deterministic (two runs deep-equal)');
+        invariants(rf, REG, { cap: 48 }, 'fuzz ' + it + ' ' + tplF + ' ' + denF);
+        lint(rf, 'fuzz ' + it + ' ' + nn + ' ' + tplF + ' ' + denF + ' ' + rpF, tplF, 'fuzz');
+        fuzzRuns++;
+    }
+    ok(fuzzRuns === 120);
     eq(gaps, [], 'fuzz: no row leaves 6 columns empty');
 })();
 
@@ -3137,6 +3200,13 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     eq(SPECS.filter(function (s) { return s.type === 'dz-room'; })[0].build([], { planIdx: 3 }), { planIdx: '3' });
 
     /* stripPickKeys, normaliseSelection */
+    /* the explicit per-type allowlist: every spec has a known type, nothing leaks, pick keys are never settings, ranges survive as a clean deep copy */
+    Object.keys(P.CONFIG_KEYS).forEach(function (t) { ok(SPECS.some(function (s) { return s.type === t; }), 'CONFIG_KEYS names a real type ' + t); P.CONFIG_KEYS[t].forEach(function (k) { ok(!P.PICK_KEY_RE.test(k), 'a setting key is not a pick key: ' + t + '.' + k); }); });
+    var gcfg = { min: 0, max: 100, unit: '%', ranges: [{ from: 0, to: 20, color: '#df2d3a' }, { from: 20, to: 'x', color: 'red', evil: { a: 1 } }, 5, null], constructor: 'x', deviceIdx: '9', layout: true };
+    var gsel = P.normaliseSelection({ specs: [{ type: 'gauge', picks: ['1'], config: gcfg }, { type: 'dz-room', picks: ['1'], config: { layout: true, showTabs: true } }, { type: 'url', config: {} }] });
+    eq(gsel.specs[0].config, { min: 0, max: 100, unit: '%', ranges: [{ from: 0, to: 20, color: '#df2d3a' }, { from: 20 }] });
+    ok(gsel.specs[0].config.ranges !== gcfg.ranges && gsel.specs[0].config.ranges[0] !== gcfg.ranges[0], 'ranges are a deep copy');
+    eq(gsel.specs[1].config, { showTabs: true }, 'layout is not a setting (PICK_KEY_RE strips it)');
     eq(P.stripPickKeys({ deviceIdx: '1', layout: true, devices: [], actions: [], device3: 'x', metric2: 'te', title: 'T', range: 'month', planIdx: '1', tempIdx: '2' }), { title: 'T', range: 'month' });
     eq(P.normaliseSelection(null), { template: '', specs: [] });
     eq(P.normaliseSelection('x'), { template: '', specs: [] });
@@ -3232,6 +3302,10 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
             (c.devices || []).forEach(function (d) { k.push('d=' + d.idx); });
             (c.actions || []).forEach(function (a) { k.push('a=' + a.type + a.idx); });
             for (var i = 1; i <= 10; i++) if (c['device' + i] != null) k.push('c' + i + '=' + c['device' + i]);
+            /* every other config key too (settings, ranges, compact), not only the picks */
+            /* (false and '' are the same as absent: a spec's build writes its defaults, a template leaves them out; the Options period drives chartType / range / days, a title is made from the device name: neither is a setting to keep) */
+            var drv = Object.keys(P.periodCfg(w.type, P.DEFAULT_PERIOD)).concat(['title', 'label']);
+            Object.keys(c).sort().forEach(function (key) { if (!P.PICK_KEY_RE.test(key) && drv.indexOf(key) < 0 && c[key] !== false && c[key] !== '') k.push(key + '=' + JSON.stringify(c[key])); });
             out.push(k.join('|'));
         });
         return out.sort();

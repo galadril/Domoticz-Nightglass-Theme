@@ -649,24 +649,23 @@
     var HERO_TALL = /^(combo-thermostat|setpoint|gauge|p1-electricity)$/;
     /* bands are stacked in this order; restrictBands rebuilds a section's bands in it too */
     var BAND_ORDER = ['now', 'health', 'cams', 'flow', 'feature', 'kpi', 'tile', 'compact', 'list', 'text', 'pair', 'chart', 'room'];   /* list before text: a text sensor fills the gap beside a narrow list */
-    /* Column edges land on the 6/12/18 family or the 8/16 family: 4 is [6,6,6,6], 3 is [8,8,8], 2 is [12,12]. A row of 5 would
-       need edges off both families (5/5/5/5/4), so rows are planned from SPLIT_SIZES (no 5) and 5 is two rows (3 + 2); SPLITS[5]
-       stays for a caller that forces five into one row. 6 in a dense row is the regular 4-grid. */
-    var SPLITS = { 1: [[24]], 2: [[12, 12], [8, 16], [16, 8]], 3: [[8, 8, 8]], 4: [[6, 6, 6, 6]], 5: [[6, 6, 4, 4, 4]], 6: [[4, 4, 4, 4, 4, 4]] };
+    /* Column edges land on the 6/12/18 family or the 4 grid (8/16 and the 4/8/12 mixes): 4 is [6,6,6,6], 3 is [8,8,8], 2 is [12,12],
+       6 is the regular 4-grid and 5 is five 4-wide tiles with 4 columns left at the end (5/5/5/5/4 would sit on neither family). */
+    var SPLITS = { 1: [[24]], 2: [[12, 12], [8, 16], [16, 8]], 3: [[8, 8, 8]], 4: [[6, 6, 6, 6]], 5: [[4, 4, 4, 4, 4]], 6: [[4, 4, 4, 4, 4, 4]] };
     var ROW_SIZES = [6, 5, 4, 3, 2, 1];
-    var SPLIT_SIZES = [6, 4, 3, 2, 1];
+    var SPLIT_SIZES = [6, 5, 4, 3, 2, 1];
     var SHORT_CELLS = 3, SHORT_ROWS = 6;   /* a short section: one row of at most 3 widgets; a shared header covers at most 6 rows */
     var GAP_MAX = 6;   /* a row never leaves this many empty columns or more when a re-pack can avoid it */
     /* the main area beside a side panel (24 - panel width): hand written tables, the scaled 24 splits give 5/5/4/4 and 9/9 */
     var NARROW = {
-        18: { sizes: [3, 2, 1], splits: { 1: [[18]], 2: [[12, 6], [6, 12]], 3: [[6, 6, 6]] }, pair: [[6, 12], [12, 6]], feature: { 1: [[18]], 2: [[12, 6], [6, 12]], 3: [[6, 6, 6]], 4: [[6, 4, 4, 4]] } },
+        18: { sizes: [4, 3, 2, 1], splits: { 1: [[18]], 2: [[12, 6], [6, 12], [8, 8]], 3: [[6, 6, 6]], 4: [[4, 4, 4, 4]] }, pair: [[6, 12], [12, 6]], feature: { 1: [[18]], 2: [[12, 6], [6, 12]], 3: [[6, 6, 6]], 4: [[6, 4, 4, 4]] } },
         16: { sizes: [4, 3, 2, 1], splits: { 1: [[16]], 2: [[8, 8]], 3: [[8, 4, 4], [4, 4, 8]], 4: [[4, 4, 4, 4]] }, pair: [[4, 12], [12, 4], [8, 8]], feature: { 1: [[16]], 2: [[8, 8]], 3: [[8, 4, 4]], 4: [[4, 4, 4, 4]] } }
     };
     function sizesFor(cols) { return (cols && NARROW[cols] && NARROW[cols].sizes) || SPLIT_SIZES; }
     function splitTable(cols) { return cols && NARROW[cols] ? NARROW[cols].splits : splitsFor(SPLITS, cols || COLS); }
     var PAIR_SPLITS = [[8, 16], [16, 8], [12, 12]];
     var PAIR2_SPLIT = [[4, 8, 4, 8]];                               /* two pairs on one row (dense) */
-    var FEATURE_SPLITS = { 1: [[24]], 2: [[12, 12]], 3: [[12, 6, 6]], 4: [[10, 6, 4, 4]] };   /* energy-dashboard + companions */
+    var FEATURE_SPLITS = { 1: [[24]], 2: [[12, 12]], 3: [[12, 6, 6]], 4: [[8, 8, 4, 4]] };   /* energy-dashboard + companions */
     /* A split written for 24 columns on a narrower area (the main area beside a side panel): every width scaled by
        cols / 24 with largest-remainder rounding so the widths sum to cols (at least 1 each); at 24 it is the input.
        It knows nothing of a widget's minW: fitRow rejects a split that gives a widget less than its minW. */
@@ -742,6 +741,32 @@
         }
         if (n === 1) return [1];
         return search(false) || search(true);
+    }
+
+    /* The cumulative column edges of a row all sit on the 6 family (0/6/12/18/24) or all on the 4 family (0/4/8/.../24: the 8/16
+       rows and the 4/8/12 mixes). A row of 5/5/4/4 lands on neither. */
+    function aligned(widths) {
+        var e = 0, six = true, four = true;
+        widths.forEach(function (w) { e += w; if (e % 6) six = false; if (e % 4) four = false; });
+        return six || four;
+    }
+    /* The widths of a full row (they sum to cols) that are aligned and closest to w0 (sum of differences; the 6 family wins a tie),
+       within each item's limits; null when none exist (cols is not a multiple of 6 or 4, or the limits forbid it). */
+    function alignFit(items, cols, w0) {
+        var best = null;
+        [6, 4].forEach(function (m) {
+            if (cols % m) return;
+            (function rec(i, left, acc, dist) {
+                if (best && dist >= best.dist) return;
+                if (i === items.length) { if (!left) best = { w: acc.slice(), dist: dist }; return; }
+                var L = itemLimits(items[i]), hi = Math.min(L.maxW, left);
+                for (var w = Math.max(L.minW, 1); w <= hi; w++) {
+                    if ((cols - left + w) % m) continue;
+                    acc.push(w); rec(i + 1, left - w, acc, dist + Math.abs(w - w0[i])); acc.pop();
+                }
+            })(0, cols, [], 0);
+        });
+        return best && best.w;
     }
 
     function itemLimits(it) { return it.limits || { minW: 1, maxW: COLS, minH: 1, maxH: 99 }; }
@@ -874,7 +899,9 @@
             moved = false;
             for (i = items.length - 1; i >= 0 && sum > cols; i--) if (w[i] > itemLimits(items[i]).minW) { w[i]--; sum--; moved = true; }
         }
-        return sum > cols || !items.length ? null : { widths: w, gap: cols - sum };
+        if (sum > cols || !items.length) return null;
+        if (sum === cols && !aligned(w)) { var al = alignFit(items, cols, w); if (al) w = al; }
+        return { widths: w, gap: cols - sum };
     }
 
     /* bands: [{ band, items }] in the order to stack. Returns { rows: [{ band, h, cells: [{ item, x, w }] }], warnings }.
@@ -890,7 +917,7 @@
             if (it.widget === 'quick-actions') L = Object.assign({}, L, { maxW: Math.max(L.minW, Math.min(L.maxW, scaleCap())) });
             it.limits = L;
         }
-        function scaleCap() { return Math.max(1, Math.round(ACTIONS_MAX_W * cols / COLS)); }
+        function scaleCap() { return cols % ACTIONS_MAX_W === 0 ? ACTIONS_MAX_W : Math.max(1, Math.round(ACTIONS_MAX_W * cols / COLS)); }   /* 6 on the 6 family (24, 18) */
         function push(band, h, items, fit) {
             var x = 0, cells = items.map(function (it, i) { var c = { item: it, x: x, w: fit.widths[i] }; x += fit.widths[i]; return c; });
             var row = { band: band, h: h, cells: cells };
@@ -904,14 +931,15 @@
             push(band, hh, [it], fit);
             if (hh !== h) warnings.push({ row: rows.length - 1, band: band, degraded: true, items: [it.idx] });
         }
-        /* A row may leave at most GAP_MAX - 1 columns empty. When the even split of a band leaves a wider gap (the widgets
-           reach their maxW), the items are re-packed: the partition into rows (sizes of SZ, in order) with the fewest wide
-           gaps, then the fewest rows, then the least gap, so a neighbour is pulled in from the next row. */
-        function repack(items, h, per) {
+        /* Rows of a band: the partition of the items (in order) into rows of SZ sizes that costs least. Every row is laid out by
+           fitRow from the aligned split tables (6/12/18 and 8/16 edges, or the 4 grid with a gap of 2 or 4 at the end). The cost,
+           most important first: a row of 6 or more empty columns, a row off the column families (only a widget's maxW makes that
+           unavoidable), the number of rows (so a gap under 6 never costs a row), a lone item, the total gap, an uneven split. */
+        function planRows(items, h, per) {
             var n = items.length, memo = {}, sizes = SZ.filter(function (s) { return s <= per; });
             function best(at) {
                 if (at === n) return { cost: 0, parts: [] };
-                if (memo[at]) return memo[at];
+                if (memo[at] !== undefined) return memo[at];
                 var res = null;
                 sizes.forEach(function (s) {
                     if (at + s > n) return;
@@ -919,7 +947,7 @@
                     if (!f) return;
                     var rest = best(at + s);
                     if (!rest) return;
-                    var cost = rest.cost + (f.gap >= GAP_MAX ? 1000000 : 0) + 1000 + f.gap;
+                    var cost = rest.cost + (f.gap >= GAP_MAX ? 1e7 : 0) + (aligned(f.widths) ? 0 : 1e5) + 1000 + (s === 1 && n > 1 ? 300 : 0) + f.gap * 10 + s * s;
                     if (!res || cost < res.cost) res = { cost: cost, parts: [{ n: s, fit: f }].concat(rest.parts) };
                 });
                 memo[at] = res;
@@ -928,33 +956,11 @@
             return best(0);
         }
         function chunked(band, items, h) {
-            var n = items.length, per = bandPerRow(band, o);
-            if (!n) return;
-            function planWith(sizes, scaled) {
-                var tries = sizes.filter(function (s) { return s <= per; });
-                for (var t = 0; t < tries.length; t++) {
-                    var counts = n === 1 ? [1] : rowCounts(n, tries[t], sizes), at = 0, fits = [];
-                    var good = counts.every(function (c) {
-                        var f = fitRow(items.slice(at, at + c), h, scaled ? splitsFor(SPLITS[c], cols) : null, cols); at += c; fits.push(f); return !!f;
-                    });
-                    if (good) return counts.map(function (c, i) { return { n: c, fit: fits[i] }; });
-                }
-                return null;
-            }
-            var plan = planWith(SZ, false);
-            /* beside a side panel the aligned splits (6/12 of 18) can need more rows than the scaled 24 splits: the page stays
-               compact, so the scaled plan is taken when it saves a row and leaves no wide gap */
-            if (NR && n > 1) {
-                var legacy = planWith(ROW_SIZES, true);
-                if (legacy && (!plan || (legacy.length < plan.length && !legacy.some(function (p) { return p.fit.gap >= GAP_MAX; })))) plan = legacy;
-            }
-            if (plan && n > 1 && plan.some(function (p) { return p.fit.gap >= GAP_MAX; })) {
-                var alt = repack(items, h, per), wide = function (ps) { return ps.filter(function (p) { return p.fit.gap >= GAP_MAX; }).length; };
-                if (alt && wide(alt.parts) < wide(plan)) plan = alt.parts;
-            }
-            if (!plan) { items.forEach(function (it) { single(band, it, h); }); return; }
+            if (!items.length) return;
+            var res = planRows(items, h, bandPerRow(band, o));
+            if (!res) { items.forEach(function (it) { single(band, it, h); }); return; }
             var pos = 0;
-            plan.forEach(function (p) { push(band, h, items.slice(pos, pos + p.n), p.fit); pos += p.n; });
+            res.parts.forEach(function (p) { push(band, h, items.slice(pos, pos + p.n), p.fit); pos += p.n; });
         }
         function heroH(items) {
             var s = BAND_SPEC.hero;
@@ -1041,13 +1047,24 @@
                 if (r >= rows.length) { pass++; r = -1; continue; }
                 var row = rows[r], k = row.cells.length;
                 if (!(pass ? /^cams$/ : /^(tile|compact|kpi|list)$/).test(row.band) || k > 5 || !acceptsH(it, row.h) || row.h < (it.sideH || 0)) continue;
-                var aw = clamp(k + 1 <= 3 ? scaleCap() : scaleSplit(SPLITS[k + 1][0], cols)[k], L.minW, L.maxW);
-                var items = row.cells.map(function (c) { return c.item; });
-                var fit = fitRow(items, row.h, splitTable(cols - aw)[k], cols - aw);
-                if (!fit || fit.gap !== 0) continue;
+                var items = row.cells.map(function (c) { return c.item; }), best = null;
+                /* the block takes its width (6, or 4 beside a row of 4 or 5), the row's own items the columns that are left in a split
+                   that keeps every edge on a column family; the fewest columns left over (always under GAP_MAX) wins */
+                [scaleCap(), 4, 6].forEach(function (a0, ai, all) {
+                    var aw = clamp(a0, L.minW, L.maxW);
+                    if (all.indexOf(a0) !== ai) return;
+                    for (var left = cols - aw; left > cols - aw - GAP_MAX && left > 0; left--) {
+                        (splitTable(left)[k] || []).forEach(function (sp) {
+                            var f = fitRow(items, row.h, [sp], left), gap = cols - aw - left;
+                            if (f && f.gap === 0 && aligned(f.widths.concat([aw])) && (!best || gap < best.gap)) best = { fit: f, aw: aw, gap: gap };
+                        });
+                    }
+                });
+                if (!best) continue;
                 var x = 0;
-                row.cells = items.concat([it]).map(function (m, j) { var c = { item: m, x: x, w: j < k ? fit.widths[j] : aw }; x += c.w; return c; });
+                row.cells = items.concat([it]).map(function (m, j) { var c = { item: m, x: x, w: j < k ? best.fit.widths[j] : best.aw }; x += c.w; return c; });
                 warnings = warnings.filter(function (w) { return w.row !== r || w.degraded; });
+                if (best.gap > 0) warnings.push({ row: r, band: row.band, gap: best.gap, items: row.cells.map(function (c) { return c.item.idx; }) });
                 return true;
             }
             return false;
@@ -1087,14 +1104,15 @@
         }
         /* A row that leaves GAP_MAX columns or more empty (every widget at its maxW: a gauge, a thermostat) takes widgets from the
            rows after it, when they accept the row's height and the two rows still fit without a wide gap; the row they leave is
-           re-grown, or removed when it is empty. Only rows of the plain bands take part (fill bands, lists and pairs are
-           left alone). */
+           re-grown, or removed when it is empty. A row of a short band (kpi, text) may grow to the height of a chart row to
+           take one of its charts; a list row (the top consumers) may take tiles at its own height. Only rows of the plain
+           bands take part as donors (fill bands and pairs are left alone). */
         function healGaps() {
-            var ok = /^(tile|compact|kpi|text|chart)$/;
+            var ok = /^(tile|compact|kpi|text|chart)$/, host = /^(tile|compact|kpi|text|chart|list)$/;
             function gapOf(row) { return cols - row.cells.reduce(function (a, c) { return a + c.w; }, 0); }
             function layout(row, items) {
                 var f = items.length && items.every(function (it) { return acceptsH(it, row.h); }) ? growFit(items, cols) : null;
-                if (!f) return null;
+                if (!f || !aligned(f.widths)) return null;   /* a merged row stays on the 6 or the 4 column family */
                 return { f: f, cells: (function () { var x = 0; return items.map(function (m, j) { var c = { item: m, x: x, w: f.widths[j] }; x += c.w; return c; }); })() };
             }
             function rewarn() {
@@ -1107,7 +1125,7 @@
             var changed = false;
             for (var r = 0; r < rows.length; r++) {
                 var row = rows[r];
-                if (!ok.test(row.band) || gapOf(row) < GAP_MAX || row.cells.length > 4) continue;
+                if (!host.test(row.band) || gapOf(row) < GAP_MAX || row.cells.length > 4) continue;
                 /* the row before it, when it takes the whole row without a wide gap (the last row of a band alone) */
                 var before = rows[r - 1];
                 if (before && ok.test(before.band) && before.cells.length + row.cells.length <= 4) {
@@ -1117,25 +1135,33 @@
                 for (var j = r + 1; j < rows.length && gapOf(row) >= GAP_MAX; j++) {
                     var other = rows[j];
                     if (!ok.test(other.band) || other.h === undefined) continue;
-                    if (other.band === 'chart' && row.h < 3) continue;   /* a chart keeps its own row height (h3+), never a kpi row's h2 */
-                    if (other.h < row.h - 1 || other.h > row.h + 1 && other.band !== row.band) { /* far heights: still allowed when accepted */ }
-                    var pulled = false;
-                    /* the whole row after it, when both fit together (a row of two compact tiles beside a lone gauge) */
+                    /* a chart keeps its own row height (h3+): the host row grows to it when all of its items accept that height */
+                    var hh = other.band === 'chart' ? Math.max(row.h, other.h) : row.h;
+                    if (hh !== row.h && !row.cells.every(function (c) { return acceptsH(c.item, hh); })) continue;
+                    var pulled = false, rowH = row.h;
+                    row.h = hh;   /* tried at hh; put back below when nothing moves */
+                    /* the whole row after it, when both fit together (a row of two compact tiles beside a lone gauge); j = r restarts the
+                       scan at the row after the host (the loop's j++), as the rows after it have changed */
                     if (row.cells.length + other.cells.length <= 4) {
                         var all = row.cells.map(function (c) { return c.item; }).concat(other.cells.map(function (c) { return c.item; })), na = layout(row, all);
-                        if (na && na.f.gap < GAP_MAX) { row.cells = na.cells; rows.splice(j, 1); pulled = true; changed = true; j = r; continue; }
+                        if (na && na.f.gap < GAP_MAX) { row.cells = na.cells; rows.splice(j, 1); changed = true; j = r; continue; }
                     }
                     for (var k = 0; k < other.cells.length && !pulled; k++) {
                         var cand = other.cells[k].item;
-                        if (!acceptsH(cand, row.h)) continue;
+                        /* a list row (the top consumers) may be shorter, to the height its neighbour accepts */
+                        var ch = hh;
+                        if (row.band === 'list') while (ch > 3 && !acceptsH(cand, ch)) ch--;
+                        row.h = ch;
+                        if (!acceptsH(cand, row.h) || !row.cells.every(function (c) { return acceptsH(c.item, row.h); })) { row.h = hh; continue; }
                         var mine = row.cells.map(function (c) { return c.item; }).concat([cand]);
                         var left = other.cells.filter(function (c, q) { return q !== k; }).map(function (c) { return c.item; });
                         var nr = layout(row, mine), no = left.length ? layout(other, left) : { f: { gap: 0 }, cells: [] };
-                        if (!nr || !no || nr.f.gap >= gapOf(row) || (left.length && no.f.gap >= GAP_MAX && gapOf(other) < GAP_MAX)) continue;
+                        if (!nr || !no || nr.f.gap >= gapOf(row) || (left.length && no.f.gap >= GAP_MAX && gapOf(other) < GAP_MAX)) { row.h = hh; continue; }
                         row.cells = nr.cells; other.cells = no.cells; pulled = true; changed = true;
                         if (!left.length) { rows.splice(j, 1); j--; }
                     }
-                    if (pulled) j = r;   /* look again from the next row */
+                    if (pulled) j = r;   /* look again from the row after the host (the loop's j++) */
+                    else row.h = rowH;
                 }
             }
             if (changed) rewarn();
@@ -1972,6 +1998,14 @@
         }
         /* the sections a merged one was made of (the result lists them one by one) */
         function partsOf(list) { return [].concat.apply([], list.map(function (sec) { return sec.parts || [sec]; })); }
+        /* only sibling sections share a header: rooms (and Unassigned), and the scenes block that leads the page; never "Today" and "Energy history" */
+        function sibling(sec) { return !!(sec.plan || sec.key === 'unassigned' || sec.key === 'scenes'); }
+        /* the header of a merged run: the titles joined for siblings; otherwise the first title alone (unrelated sections never get a "A · B" header) */
+        function mergedTitle(secs) {
+            var names = secs.map(function (r) { return r.title; });
+            if (!secs.every(sibling)) return headerText(names[0], names[0]);
+            return headerText(names.length > 3 ? names.slice(0, 3).join(' \u00b7 ') + ' +' + (names.length - 3) : names.join(' \u00b7 '), names[0]);
+        }
         function groupShort(list) {
             var out = [], run = [];
             function heightOf(secs) { return packedOf(mergeBandsOf(secs)).reduce(function (a, r) { return a + r.h; }, 0); }
@@ -1980,9 +2014,8 @@
                 if (!run.length) return;
                 var m = run[0];
                 if (run.length > 1) {
-                    var names = run.map(function (r) { return r.title; });
                     m = Object.assign({}, run[0], { items: [].concat.apply([], run.map(function (r) { return r.items; })), bands: mergeBandsOf(run), parts: partsOf(run),
-                        title: headerText(names.length > 3 ? names.slice(0, 3).join(' \u00b7 ') + ' +' + (names.length - 3) : names.join(' \u00b7 '), run[0].title) });
+                        title: mergedTitle(run) });
                 }
                 var pk = packedOf(bandsOf(m));
                 m = pk.length === 1 && pk[0].cells.length <= SHORT_CELLS ? Object.assign({}, m, { tiny: true }) : m;
@@ -2002,8 +2035,8 @@
             flush();
             /* a lone short section whose row leaves a wide gap joins the section after it (else the one before) under a shared
                header; the neighbour must be an ordinary section of the same kind of bands */
-            function joinable(sec) {
-                return sec && !sec.side && !sec.custom && !roomOnly(sec) && !(sec.tiny && !sec.lone) &&
+            function joinable(sec, tinyOk) {
+                return sec && !sec.side && !sec.custom && !roomOnly(sec) && (tinyOk || !(sec.tiny && !sec.lone)) &&
                        (sec.bands && sec.bands.length ? sec.bands : assignBands(sec.items, template, o, false)).every(function (b) { return /^(tile|compact|kpi|chart|text|pair)$/.test(b.band); });
             }
             for (var q = 0; q < out.length; q++) {
@@ -2012,7 +2045,7 @@
                 if (at < 0) continue;
                 var pair = at > q ? [out[q], out[at]] : [out[at], out[q]];
                 var mm = Object.assign({}, pair[0], { items: pair[0].items.concat(pair[1].items), bands: mergeBandsOf(pair), parts: partsOf(pair), lone: false, tiny: false,
-                    title: headerText(pair[0].title + ' \u00b7 ' + pair[1].title, pair[0].title) });
+                    title: mergedTitle(pair) });
                 var mp = packedOf(mm.bands);
                 if (mp.length === 1 && mp[0].cells.length <= SHORT_CELLS) mm.tiny = true;
                 out.splice(Math.min(q, at), 2, mm);
@@ -2021,11 +2054,11 @@
             /* a section that ends in a row with a wide gap takes the short section after it, when that closes the gap */
             for (q = 0; q + 1 < out.length; q++) {
                 var A = out[q], B = out[q + 1];
-                if (!joinable(A) || !joinable(B) || B.headerless || A.lone || B.lone) continue;
+                if (!joinable(A) || !joinable(B, true) || B.headerless || A.lone || B.lone) continue;
                 var pa = packedOf(bandsOf(A)), pb = packedOf(bandsOf(B)), hb = pb.reduce(function (a, r) { return a + r.h; }, 0);
                 if (!wideGaps(pa) || hb > SHORT_ROWS) continue;
                 var m2 = Object.assign({}, A, { items: A.items.concat(B.items), bands: mergeBandsOf([A, B]), parts: partsOf([A, B]), tiny: false,
-                    title: headerText(A.title + ' \u00b7 ' + B.title, A.title) });
+                    title: mergedTitle([A, B]) });
                 var pm = packedOf(m2.bands);
                 if (wideGaps(pm) >= wideGaps(pa) + wideGaps(pb) || pm.length > pa.length + pb.length) continue;
                 if (pm.length === 1 && pm[0].cells.length <= SHORT_CELLS) m2.tiny = true;
@@ -2085,6 +2118,15 @@
             });
         }
 
+        /* The panel is as tall as its rooms can be (their maxH), and no taller: a main section that would end below that goes the full
+           width (the panel's columns are empty from there). The switch is made at a section boundary, once the panel has its rooms'
+           natural heights; narrowEnd is the row where the main area went wide (-1: it never did). */
+        var narrowEnd = -1, panelCap = 0, panelNat = 0;
+        if (panel && panelRooms.length && template !== 'wallpanel') {
+            var RLw = limitsFor('dz-room', false, registry);
+            panelCap = panelRooms.length * RLw.maxH;
+            panelRooms.forEach(function (rs) { panelNat += clamp(roomNaturalH(rs.items[0].count), RLw.minH, RLw.maxH); });
+        }
         for (var si = 0; si < sections.length; si++) {
             var s = sections[si];
             if (panel && panelRooms.indexOf(s) >= 0) continue;
@@ -2104,7 +2146,19 @@
             if (s.side && !(s.bands && s.bands.length)) { pending = s; continue; }
             var bands = s.bands ? s.bands : assignBands(s.items, template, o, false);
             /* a headerless section follows the one before it only when that one emitted (else it keeps its header) */
-            var showHeader = headerOk && !(s.headerless && prevEmitted) && !s.tiny, fixed = showHeader ? 1 : 0;
+            var showHeader = headerOk && !(s.headerless && prevEmitted) && !s.tiny;
+            /* a header shared by merged sections never costs a widget: when the budget cannot hold what is left, the merged section goes without it */
+            if (showHeader && s.parts && s.parts.length > 1) {
+                var leftNeed = 0;
+                sections.slice(si).forEach(function (rest) { if (panelRooms.indexOf(rest) < 0) leftNeed += rest.items.length + (rest.side ? 1 : 0); });
+                if (budget - 1 < leftNeed) showHeader = false;
+            }
+            /* no header over one short row (3 widgets or fewer, no list): the widgets carry their own labels */
+            if (showHeader && !s.side && !s.custom && !s.tiny && bands.length && bands.every(function (b) { return /^(tile|compact|kpi|chart|text|pair|hero|now|flow)$/.test(b.band); })) {
+                var pr = packedOf(bands);
+                if (pr.length === 1 && pr[0].cells.length <= SHORT_CELLS) showHeader = false;
+            }
+            var fixed = showHeader ? 1 : 0;
             if (budget < fixed + 1) {
                 s.items.forEach(function (it) { dropped.push({ item: it, section: s.key }); });
                 prevEmitted = false;
@@ -2126,6 +2180,10 @@
             var sideItem = s.side || (pending && pending.side) || null, sideSec = s.side ? s : pending;
             if (sideItem) {
                 if (budget >= 1) budget--; else { dropped.push({ item: sideItem, section: sideSec.key }); sideItem = null; }
+            }
+            if (panelCap && narrowEnd < 0 && y >= panelNat) {
+                var secH = (showHeader ? BAND_SPEC.header.h : 0) + packBands(restrictBands(bands, keep), registry, mainO, sideItem).rows.reduce(function (a, r2) { return a + r2.h; }, 0);
+                if (y + secH > panelCap) { narrowEnd = y; xOff = 0; mainW = COLS; mainO = o; }
             }
             if (showHeader) note(s.key, s.title);
             emitBands(restrictBands(bands, keep), s.key, sideItem);
@@ -2160,7 +2218,7 @@
                     need -= add; mainH += add; y += add;
                 });
             }
-            var ph = panelHeights(panelRooms.map(function (rs) { return roomNaturalH(rs.items[0].count); }), mainH, RL.minH, RL.maxH), ids = [], at = widgets.length, pat = placed.length;
+            var ph = panelHeights(panelRooms.map(function (rs) { return roomNaturalH(rs.items[0].count); }), narrowEnd >= 0 ? narrowEnd : mainH, RL.minH, RL.maxH), ids = [], at = widgets.length, pat = placed.length;
             y = 0;
             panelRooms.forEach(function (rs, i) {
                 var it = rs.items[0], cfg = { planIdx: String(it.config && it.config.planIdx != null ? it.config.planIdx : rs.key), layout: true, showTabs: false };
@@ -3234,35 +3292,49 @@
         if (typeof s === 'number') s = String(s);
         return typeof s === 'string' && /^\d{1,12}$/.test(s) ? s : '';
     }
-    /* The config keys a widget type keeps from a selection: what its spec's build() can write (read off a build with every option
-       set) and the display keys the Dynamic Dashboard schema has beyond that. A url or content widget is placed empty, so it has none. */
-    var CONFIG_EXTRA = {
-        'dz-device': ['compact'], 'dz-room': ['layout', 'showTabs'], 'quick-actions': ['layout'], 'custom-chart': ['range', 'showLegend', 'title'],
-        'gauge': ['min', 'max', 'unit', 'title'], 'energy-dashboard': ['refreshInterval', 'showBalance', 'showBattery', 'showGas', 'showHouse', 'showSolar', 'showWater', 'showWeather']
+    /* The config keys a widget type keeps from a selection, explicitly per type (the pick keys, PICK_KEY_RE, are never kept: the picks
+       carry them). A url or content widget is placed empty, so it has none. A type not listed here has no settings to keep. */
+    var CHART_KEYS = ['chartType', 'title'];
+    var CONFIG_KEYS = {
+        'dz-device': ['compact'], 'dz-room': ['showTabs'], 'dz-favorites': ['filter', 'showTabs', 'title'],
+        'gauge': ['min', 'max', 'unit', 'title', 'ranges'], 'stat-counter': ['label', 'showGraph'], 'text-sensor': ['showTitle'],
+        'p1-electricity': ['showPrice'], 'kwh-summary': ['colorToken'], 'kwh-top-consumers': ['maxDevices'],
+        'energy-dashboard': ['refreshInterval', 'showBalance', 'showBattery', 'showGas', 'showHouse', 'showSolar', 'showWater', 'showWeather'],
+        'self-sufficiency': ['showGauge'], 'battery-status': ['useEnergyDashboard'], 'energy-weather': ['mode'], 'energy-chart': CHART_KEYS,
+        'baro': ['showGraph'], 'temperature-graph': CHART_KEYS, 'rain-chart': CHART_KEYS, 'wind-chart': CHART_KEYS,
+        'custom-chart': ['range', 'showLegend', 'title'], 'weather': ['displayStyle'], 'weather-forecast': ['days'],
+        'camera-feed': ['refreshInterval', 'showName'], 'activity-log': ['maxItems'], 'domoticz-log': ['maxEntries'],
+        'battery-monitor': ['sortBy', 'threshold'], 'timeout-monitor': ['sortBy']
     };
-    var CONFIG_OPTS = { name: 'x', title: 'x', min: 0, max: 1, unit: 'x', label: 'x', showGraph: true, chartType: 'day', range: 'day', colorToken: 'x', maxDevices: 5, days: 7,
-                        maxItems: 5, maxEntries: 5, threshold: 5, sortBy: 'name', displayStyle: 'forecast', layout: true, config: {} };
-    var configKeyMemo = {};
-    function configKeysOf(type) {
-        if (configKeyMemo[type]) return configKeyMemo[type];
-        var spec = SPEC_BY_TYPE[type], keys = Object.create(null);
-        if (spec && !/^(url|content)$/.test(spec.needs)) {
-            var sample = spec.needs === 'actions' ? [{ kind: 'scene', idx: '1', label: 'x' }] : ['1', '2', '3'];
-            try { Object.keys(spec.build(sample, CONFIG_OPTS) || {}).forEach(function (k) { keys[k] = 1; }); } catch (_) { /* a build that needs more: the extras still apply */ }
-            (CONFIG_EXTRA[type] || []).forEach(function (k) { keys[k] = 1; });
-        }
-        return (configKeyMemo[type] = keys);
+    /* the keys that hold a list: kept as a deep copy of plain objects (numbers and strict #rrggbb colours only), at most 12 entries */
+    var ARRAY_KEYS = { ranges: 12 };
+    var DEFAULT_ON = { 'p1-electricity': ['showPrice'], 'baro': ['showGraph'] };   /* switches the spec's build writes as true */
+    function cleanArray(list, max) {
+        var out = [];
+        list.slice(0, max).forEach(function (r) {
+            if (!r || typeof r !== 'object' || Array.isArray(r)) return;
+            var c = {};
+            Object.keys(r).forEach(function (k) {
+                var v = r[k];
+                if (!/^[A-Za-z][A-Za-z0-9_]{0,19}$/.test(k)) return;
+                if (typeof v === 'number' && isFinite(v)) c[k] = v;
+                else if (typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v)) c[k] = v;
+            });
+            if (Object.keys(c).length) out.push(c);
+        });
+        return out;
     }
     function cleanConfig(cfg, type) {
-        var out = {}, known = type ? configKeysOf(type) : null;
+        var out = {}, known = type && !/^(url|content)$/.test((SPEC_BY_TYPE[type] || {}).needs) ? (CONFIG_KEYS[type] || []) : [];
         if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) return out;
         Object.keys(cfg).forEach(function (k) {
-            if (!/^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(k) || (known && known[k] !== 1)) return;   /* an unknown key (also constructor, prototype) is dropped */
+            if (known.indexOf(k) < 0 || PICK_KEY_RE.test(k)) return;   /* an unknown key (also constructor, prototype) is dropped */
             var v = cfg[k];
             if (typeof v === 'string') out[k] = v.slice(0, 200);
             else if ((typeof v === 'number' && isFinite(v)) || typeof v === 'boolean') out[k] = v;
+            else if (Array.isArray(v) && ARRAY_KEYS[k]) out[k] = cleanArray(v, ARRAY_KEYS[k]);
         });
-        return stripPickKeys(out);
+        return out;
     }
     function cleanPicks(spec, picks) {
         var list = Array.isArray(picks) ? picks : [], out = [], seen = {}, i, a, k, p;
@@ -3463,10 +3535,26 @@
                 if (v == null || v === '') return;
                 v = String(v);
                 /* one entry per type; a device that is placed again (the same chart over another period) is an entry of its own, with its settings */
-                e = (byType[w.type] = byType[w.type] || []).filter(function (x) { return x.picks.indexOf(v) < 0; })[0];
-                if (!e) { e = { type: w.type, picks: [], config: byType[w.type].length ? stripPeriodKeys(stripPickKeys(cfg), w.type) : {} }; byType[w.type].push(e); specs.push(e); }
+                /* widgets with the same settings share an entry; a tile and a compact pill are entries of their own (compact is kept
+                   explicitly, true or false). A label or title is made from the device name, so it is not a setting to keep. */
+                var kept = stripPeriodKeys(stripPickKeys(cfg), w.type), ck;
+                delete kept.label; delete kept.title;
+                (DEFAULT_ON[w.type] || []).forEach(function (k) { if (kept[k] === undefined) kept[k] = false; });
+                if (w.type === 'dz-device') kept.compact = !!cfg.compact;
+                ck = JSON.stringify(Object.keys(kept).sort().map(function (k) { return [k, kept[k]]; }));
+                e = (byType[w.type] = byType[w.type] || []).filter(function (x) { return x.picks.indexOf(v) < 0 && x.key === ck; })[0];
+                if (!e) {
+                    e = { type: w.type, picks: [], config: kept };
+                    Object.defineProperty(e, 'key', { value: ck, enumerable: false });
+                    byType[w.type].push(e); specs.push(e);
+                }
                 e.picks.push(v);
-            } else specs.push({ type: w.type, picks: configPicks(spec, cfg), config: stripPeriodKeys(stripPickKeys(cfg), w.type) });
+            } else {
+                var one = stripPeriodKeys(stripPickKeys(cfg), w.type);
+                /* a switch a spec's build turns on that the template left off stays off */
+                (DEFAULT_ON[w.type] || []).forEach(function (k) { if (one[k] === undefined) one[k] = false; });
+                specs.push({ type: w.type, picks: configPicks(spec, cfg), config: one });
+            }
         });
         return normaliseSelection({ template: template, specs: specs });
     }
@@ -3525,7 +3613,10 @@
                         if (!base) { skip(idx, '#' + idx, 'Device not available (hidden, unused or removed)'); return; }
                         if (spec.filter && !DD_FILTER[spec.filter](base.dev)) { skip(idx, base.name, 'Not a ' + label + ' device'); return; }
                         it = K.mk(spec.type, base.role, { idx: idx }, cfgOf(spec, [idx], e, base.name), { name: base.name });
-                        if (spec.type === 'dz-device') { it.compact = !!base.compact; it.wide = !!base.wide; }
+                        if (spec.type === 'dz-device') {
+                            it.compact = typeof e.config.compact === 'boolean' ? e.config.compact : !!base.compact; it.wide = !!base.wide;
+                            if (!it.compact) delete it.config.compact;   /* the emitted config carries compact only when true */
+                        }
                         add(spec, it);
                     }
                 });
@@ -3797,7 +3888,7 @@
         WIDGET_SPECS: WIDGET_SPECS, TYPE_LABEL: TYPE_LABEL, summaryOptionApplies: summaryOptionApplies,
         outdoorOf: outdoorOf, forecastLocationFrom: forecastLocationFrom, isAdmin: isAdmin, camerasUsable: camerasUsable, goalAvailable: goalAvailable, actionsRows: actionsRows, actionsFit: actionsFit, availComputes: function () { return availComputes; },
         goalCardsMarkup: goalCardsMarkup, TEMPLATE_DEF: TEMPLATE_DEF, resultEmpty: resultEmpty, defOf: defOf,
-        STEP_DEF: STEP_DEF, stepsFor: stepsFor, instanceMode: instanceMode, normaliseSelection: normaliseSelection, stripPickKeys: stripPickKeys,
+        STEP_DEF: STEP_DEF, stepsFor: stepsFor, instanceMode: instanceMode, normaliseSelection: normaliseSelection, stripPickKeys: stripPickKeys, PICK_KEY_RE: PICK_KEY_RE, CONFIG_KEYS: CONFIG_KEYS,
         customAvailable: customAvailable, customCandidates: customCandidates, filterCandidates: filterCandidates, customWidgetCount: customWidgetCount,
         selectionFromResult: selectionFromResult, customSections: customSections, periodCfg: periodCfg, buildCustom: buildCustom, customNoteText: customNoteText,
         widgetsStepMarkup: widgetsStepMarkup, pickHeadHint: pickHeadHint, devicesStepMarkup: devicesStepMarkup, pickParts: pickParts, genKeyOf: genKeyOf,
