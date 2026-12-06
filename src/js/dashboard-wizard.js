@@ -658,7 +658,7 @@
     var GAP_MAX = 6;   /* a row never leaves this many empty columns or more when a re-pack can avoid it */
     /* the main area beside a side panel (24 - panel width): hand written tables, the scaled 24 splits give 5/5/4/4 and 9/9 */
     var NARROW = {
-        18: { sizes: [4, 3, 2, 1], splits: { 1: [[18]], 2: [[12, 6], [6, 12], [8, 8]], 3: [[6, 6, 6]], 4: [[4, 4, 4, 4]] }, pair: [[6, 12], [12, 6]], feature: { 1: [[18]], 2: [[12, 6], [6, 12]], 3: [[6, 6, 6]], 4: [[6, 4, 4, 4]] } },
+        18: { sizes: [4, 3, 2, 1], splits: { 1: [[18]], 2: [[12, 6], [6, 12], [8, 8]], 3: [[6, 6, 6]], 4: [[4, 4, 4, 6], [4, 4, 4, 4]] }, pair: [[6, 12], [12, 6]], feature: { 1: [[18]], 2: [[12, 6], [6, 12]], 3: [[6, 6, 6]], 4: [[6, 4, 4, 4]] } },
         16: { sizes: [4, 3, 2, 1], splits: { 1: [[16]], 2: [[8, 8]], 3: [[8, 4, 4], [4, 4, 8]], 4: [[4, 4, 4, 4]] }, pair: [[4, 12], [12, 4], [8, 8]], feature: { 1: [[16]], 2: [[8, 8]], 3: [[8, 4, 4]], 4: [[4, 4, 4, 4]] } }
     };
     function sizesFor(cols) { return (cols && NARROW[cols] && NARROW[cols].sizes) || SPLIT_SIZES; }
@@ -748,7 +748,16 @@
     function aligned(widths) {
         var e = 0, six = true, four = true;
         widths.forEach(function (w) { e += w; if (e % 6) six = false; if (e % 4) four = false; });
-        return six || four;
+        if (six || four) return true;
+        /* beside a 6 wide panel (18 columns) two more shapes are valid: a symmetric 9/9, and edges on the 4 grid that close on the
+           panel's own edge (4/4/4/6, 4/8/6): the closing edge 18 is on the 6 family */
+        if (e === 18 && widths.length >= 2) {
+            if (widths.length === 2 && widths[0] === widths[1]) return true;
+            var c = 0, head = true;
+            widths.forEach(function (w, i) { c += w; if (i < widths.length - 1 && c % 4) head = false; });
+            return head;
+        }
+        return false;
     }
     /* The widths of a full row (they sum to cols) that are aligned and closest to w0 (sum of differences; the 6 family wins a tie),
        within each item's limits; null when none exist (cols is not a multiple of 6 or 4, or the limits forbid it). */
@@ -778,6 +787,8 @@
     function fitRow(items, h, splits, cols) {
         cols = cols || COLS;
         var n = items.length, list = splits || splitTable(cols)[n], best = null, i, s;
+        /* two items of one widget type are equal weight: beside a panel (18 columns) they take 9/9 rather than 6/12 */
+        if (!splits && n === 2 && cols === 18 && items[0].widget === items[1].widget && list) list = [[9, 9]].concat(list);
         if (!list || !n) return null;
         for (i = 0; i < n; i++) if (!acceptsH(items[i], h)) return null;
         for (s = 0; s < list.length; s++) {
@@ -840,8 +851,11 @@
                 delete by.compact;
             } else if (by.tile && by.tile.length) {
                 var nT = by.tile.length, nC = by.compact.length;
-                var apart = rowsFor(nT, bandPerRow('tile', o)) * bandH('tile', o) + rowsFor(nC, bandPerRow('compact', o)) * bandH('compact', o);
-                var merged = rowsFor(nT + nC, bandPerRow('tile', o)) * bandH('tile', o);
+                /* a main area beside a side panel holds fewer 4-wide tiles per row: the estimate counts the rows that can really be packed */
+                var fit = o && o.cols && o.cols < COLS ? Math.max(1, Math.floor(o.cols / 4)) : 99;
+                var perT = Math.min(bandPerRow('tile', o), fit), perC = bandPerRow('compact', o);
+                var apart = rowsFor(nT, perT) * bandH('tile', o) + rowsFor(nC, perC) * bandH('compact', o);
+                var merged = rowsFor(nT + nC, perT) * bandH('tile', o);
                 if (merged < apart) { by.tile = by.tile.concat(by.compact); delete by.compact; }
             }
         }
@@ -1971,12 +1985,27 @@
         function emitBands(bands, secKey, side) {
             var res = packBands(bands, registry, mainO, side), base = y, hs = [];
             if (side && !res.sideDone) sideFailed = true;
-            res.rows.forEach(function (row) {
+            var cut = -1;
+            res.rows.forEach(function (row, ri) {
+                if (cut >= 0) return;
+                /* a tall section beside the panel: from the first row that would run past the panel's cap (its rooms' maxH) the rest of
+                   the section goes the full width, so no empty block is left under the panel (not before the panel's minimum height) */
+                if (panelCap && narrowEnd < 0 && !side && ri > 0 && y >= panelMinH && y + row.h > panelCap) { cut = ri; return; }
                 hs.push(y);
                 row.cells.forEach(function (c) { emit(c.item, c.x, c.w, row.h, secKey, row.band); });
                 y += row.h;
             });
-            res.warnings.forEach(function (w) { warnings.push({ y: hs[w.row], band: w.band, gap: w.gap || 0, section: secKey, degraded: !!w.degraded }); });
+            res.warnings.forEach(function (w) { if (cut < 0 || w.row < cut) warnings.push({ y: hs[w.row], band: w.band, gap: w.gap || 0, section: secKey, degraded: !!w.degraded }); });
+            if (cut >= 0) {
+                var rest = [];
+                res.rows.slice(cut).forEach(function (row) {
+                    var items = row.cells.map(function (c) { return c.item; }), last = rest[rest.length - 1];
+                    if (row.band === 'pair' || !last || last.band !== row.band || last.band === 'pair') rest.push({ band: row.band, items: items });
+                    else last.items = last.items.concat(items);
+                });
+                narrowEnd = y; xOff = 0; mainW = COLS; mainO = o;
+                emitBands(rest, secKey, null);
+            }
             return y - base;
         }
         function roomOnly(s) { return s.items.length === 1 && s.items[0].widget === 'dz-room'; }
@@ -1988,7 +2017,7 @@
         function mergeBandsOf(list) {
             var by = {}, pairs = [], out = [];
             list.forEach(function (sec) {
-                (sec.bands && sec.bands.length ? sec.bands : assignBands(sec.items, template, o, false)).forEach(function (b) {
+                (sec.bands && sec.bands.length ? sec.bands : assignBands(sec.items, template, mainO, false)).forEach(function (b) {
                     if (b.band === 'pair') pairs.push({ band: 'pair', items: b.items.slice() });
                     else (by[b.band] = by[b.band] || []).push.apply(by[b.band], b.items);
                 });
@@ -1998,18 +2027,18 @@
         }
         /* the sections a merged one was made of (the result lists them one by one) */
         function partsOf(list) { return [].concat.apply([], list.map(function (sec) { return sec.parts || [sec]; })); }
-        /* only sibling sections share a header: rooms (and Unassigned), and the scenes block that leads the page; never "Today" and "Energy history" */
+        /* sibling sections (rooms, Unassigned, the scenes block) merge freely; a run that holds any other section ("Today", "Graphs") is at most two sections, so the joined header names all of them */
         function sibling(sec) { return !!(sec.plan || sec.key === 'unassigned' || sec.key === 'scenes'); }
-        /* the header of a merged run: the titles joined for siblings; otherwise the first title alone (unrelated sections never get a "A · B" header) */
+        function mergeOk(secs) { return secs.every(sibling) || partsOf(secs).length <= 2; }
+        /* the header of a merged run: every title joined ("Living \u00b7 Graphs"), so merged content is never labelled by the first title alone */
         function mergedTitle(secs) {
             var names = secs.map(function (r) { return r.title; });
-            if (!secs.every(sibling)) return headerText(names[0], names[0]);
             return headerText(names.length > 3 ? names.slice(0, 3).join(' \u00b7 ') + ' +' + (names.length - 3) : names.join(' \u00b7 '), names[0]);
         }
         function groupShort(list) {
             var out = [], run = [];
             function heightOf(secs) { return packedOf(mergeBandsOf(secs)).reduce(function (a, r) { return a + r.h; }, 0); }
-            function bandsOf(sec) { return sec.bands && sec.bands.length ? sec.bands : assignBands(sec.items, template, o, false); }
+            function bandsOf(sec) { return sec.bands && sec.bands.length ? sec.bands : assignBands(sec.items, template, mainO, false); }
             function flush() {
                 if (!run.length) return;
                 var m = run[0];
@@ -2025,11 +2054,11 @@
             }
             list.forEach(function (sec) {
                 var ok = !sec.side && !sec.custom && !sec.headerless && !(panel && roomOnly(sec)) && !roomOnly(sec) && sec.items.length &&
-                         (sec.bands && sec.bands.length ? sec.bands : assignBands(sec.items, template, o, false)).every(function (b) { return /^(tile|compact|kpi|chart|text|pair)$/.test(b.band); });
+                         (sec.bands && sec.bands.length ? sec.bands : assignBands(sec.items, template, mainO, false)).every(function (b) { return /^(tile|compact|kpi|chart|text|pair)$/.test(b.band); });
                 var rows = ok ? packedOf(bandsOf(sec)) : null;
                 var short = ok && rows.length === 1 && rows[0].cells.length <= SHORT_CELLS;
                 if (!short) { flush(); out.push(sec); return; }
-                if (run.length && heightOf(run.concat([sec])) > SHORT_ROWS) flush();
+                if (run.length && (heightOf(run.concat([sec])) > SHORT_ROWS || !mergeOk(run.concat([sec])))) flush();
                 run.push(sec);
             });
             flush();
@@ -2037,13 +2066,14 @@
                header; the neighbour must be an ordinary section of the same kind of bands */
             function joinable(sec, tinyOk) {
                 return sec && !sec.side && !sec.custom && !roomOnly(sec) && (tinyOk || !(sec.tiny && !sec.lone)) &&
-                       (sec.bands && sec.bands.length ? sec.bands : assignBands(sec.items, template, o, false)).every(function (b) { return /^(tile|compact|kpi|chart|text|pair)$/.test(b.band); });
+                       (sec.bands && sec.bands.length ? sec.bands : assignBands(sec.items, template, mainO, false)).every(function (b) { return /^(tile|compact|kpi|chart|text|pair)$/.test(b.band); });
             }
             for (var q = 0; q < out.length; q++) {
                 if (!out[q].lone) continue;
                 var at = joinable(out[q + 1]) && !out[q + 1].headerless ? q + 1 : (q > 0 && joinable(out[q - 1]) ? q - 1 : -1);
                 if (at < 0) continue;
                 var pair = at > q ? [out[q], out[at]] : [out[at], out[q]];
+                if (!mergeOk(pair)) continue;
                 var mm = Object.assign({}, pair[0], { items: pair[0].items.concat(pair[1].items), bands: mergeBandsOf(pair), parts: partsOf(pair), lone: false, tiny: false,
                     title: mergedTitle(pair) });
                 var mp = packedOf(mm.bands);
@@ -2057,6 +2087,7 @@
                 if (!joinable(A) || !joinable(B, true) || B.headerless || A.lone || B.lone) continue;
                 var pa = packedOf(bandsOf(A)), pb = packedOf(bandsOf(B)), hb = pb.reduce(function (a, r) { return a + r.h; }, 0);
                 if (!wideGaps(pa) || hb > SHORT_ROWS) continue;
+                if (!mergeOk([A, B])) continue;
                 var m2 = Object.assign({}, A, { items: A.items.concat(B.items), bands: mergeBandsOf([A, B]), parts: partsOf([A, B]), tiny: false,
                     title: mergedTitle([A, B]) });
                 var pm = packedOf(m2.bands);
@@ -2121,11 +2152,12 @@
         /* The panel is as tall as its rooms can be (their maxH), and no taller: a main section that would end below that goes the full
            width (the panel's columns are empty from there). The switch is made at a section boundary, once the panel has its rooms'
            natural heights; narrowEnd is the row where the main area went wide (-1: it never did). */
-        var narrowEnd = -1, panelCap = 0, panelNat = 0;
+        var narrowEnd = -1, panelCap = 0, panelNat = 0, panelMinH = 0;
         if (panel && panelRooms.length && template !== 'wallpanel') {
             var RLw = limitsFor('dz-room', false, registry);
             panelCap = panelRooms.length * RLw.maxH;
             panelRooms.forEach(function (rs) { panelNat += clamp(roomNaturalH(rs.items[0].count), RLw.minH, RLw.maxH); });
+            panelMinH = panelRooms.length * RLw.minH;
         }
         for (var si = 0; si < sections.length; si++) {
             var s = sections[si];
@@ -2144,7 +2176,7 @@
             }
             /* a side item with no bands of its own waits for the next section and joins its first suitable row */
             if (s.side && !(s.bands && s.bands.length)) { pending = s; continue; }
-            var bands = s.bands ? s.bands : assignBands(s.items, template, o, false);
+            var bands = s.bands ? s.bands : assignBands(s.items, template, mainO, false);
             /* a headerless section follows the one before it only when that one emitted (else it keeps its header) */
             var showHeader = headerOk && !(s.headerless && prevEmitted) && !s.tiny;
             /* a header shared by merged sections never costs a widget: when the budget cannot hold what is left, the merged section goes without it */
@@ -2181,7 +2213,9 @@
             if (sideItem) {
                 if (budget >= 1) budget--; else { dropped.push({ item: sideItem, section: sideSec.key }); sideItem = null; }
             }
-            if (panelCap && narrowEnd < 0 && y >= panelNat) {
+            /* from the panel's natural height on, or earlier (from its minimum) when the section is so tall that the panel could never reach its end:
+               a narrow section that runs past the panel's cap would leave an empty block under the panel */
+            if (panelCap && narrowEnd < 0 && y >= panelMinH) {
                 var secH = (showHeader ? BAND_SPEC.header.h : 0) + packBands(restrictBands(bands, keep), registry, mainO, sideItem).rows.reduce(function (a, r2) { return a + r2.h; }, 0);
                 if (y + secH > panelCap) { narrowEnd = y; xOff = 0; mainW = COLS; mainO = o; }
             }
@@ -3319,6 +3353,10 @@
                 if (!/^[A-Za-z][A-Za-z0-9_]{0,19}$/.test(k)) return;
                 if (typeof v === 'number' && isFinite(v)) c[k] = v;
                 else if (typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v)) c[k] = v;
+                else if (typeof v === 'string' && /^(label|name|text|title)$/.test(k)) {   /* a short label (a gauge range's name): plain text, markup characters removed, escaped where it is rendered */
+                    var t = v.replace(/[<>\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
+                    if (t) c[k] = t;
+                }
             });
             if (Object.keys(c).length) out.push(c);
         });
@@ -3538,7 +3576,9 @@
                 /* widgets with the same settings share an entry; a tile and a compact pill are entries of their own (compact is kept
                    explicitly, true or false). A label or title is made from the device name, so it is not a setting to keep. */
                 var kept = stripPeriodKeys(stripPickKeys(cfg), w.type), ck;
-                delete kept.label; delete kept.title;
+                /* the types whose title is the user's own (a gauge, a favourites list) keep it; any other label or title is the device's or room's name */
+                delete kept.label;
+                if (!/^(gauge|custom-chart|dz-favorites)$/.test(w.type)) delete kept.title;
                 (DEFAULT_ON[w.type] || []).forEach(function (k) { if (kept[k] === undefined) kept[k] = false; });
                 if (w.type === 'dz-device') kept.compact = !!cfg.compact;
                 ck = JSON.stringify(Object.keys(kept).sort().map(function (k) { return [k, kept[k]]; }));
