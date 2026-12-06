@@ -178,8 +178,33 @@
         return a < b ? -1 : (a > b ? 1 : 0);
     }
     function cmpItems(a, b) {
-        return (a.rank - b.rank) || String(a.name).localeCompare(String(b.name)) ||
+        return (a.rank - b.rank) || ((b.tier || 0) - (a.tier || 0)) || String(a.name).localeCompare(String(b.name)) ||
                cmpIdx(a.idx, b.idx) || (a.kind < b.kind ? -1 : (a.kind > b.kind ? 1 : 0));
+    }
+    /* Use tier (order: 'usage'): favourite +2; an actuator or scene switched within 24 h of the newest LastUpdate in the data +1,
+       within 7 days +0.5 (sensors report readings, not switching, so they never count); a timed-out device -3. Pure: no Date.now. */
+    var RE_STAMP = /^(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)$/;
+    var ACTUATOR_ROLES = { dimmer: 1, color: 1, selector: 1, blinds: 1, scene: 1, light: 1, trigger: 1 };
+    var RE_SENSOR_SWITCH = /motion|contact|doorbell|door|dusk|smoke|x10secu/i;
+    function stampMs(v) {
+        var m = typeof v === 'string' ? RE_STAMP.exec(v) : null;
+        if (!m) return null;
+        var t = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
+        return isFinite(t) ? t : null;
+    }
+    function useTier(it, newest) {
+        var d = it.dev, t = 0;
+        if (!d) return 0;
+        if (it.fav) t += 2;
+        if (d.HaveTimeout === true) t -= 3;
+        if (newest != null && ACTUATOR_ROLES[it.role] && !RE_SENSOR_SWITCH.test(String(d.SwitchType || '') + ' ' + String(d.SubType || ''))) {
+            var ms = stampMs(d.LastUpdate);
+            if (ms != null) {
+                var age = newest - ms;
+                if (age <= 864e5) t += 1; else if (age <= 6048e5) t += 0.5;
+            }
+        }
+        return t;
     }
     function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
 
@@ -509,6 +534,7 @@
             plans: template !== 'custom' && Array.isArray(opts.plans) ? opts.plans.map(String) : null,
             unassigned: opts.unassigned !== false,
             favoritesOnly: template !== 'custom' && !!opts.favoritesOnly,
+            order: opts.order === 'name' ? 'name' : 'usage',
             selection: template === 'custom' ? normaliseSelection(opts.selection) : null,
             energyExclude: Array.isArray(opts.energyExclude) ? opts.energyExclude.map(String) : []
         };
@@ -580,6 +606,9 @@
                          compact: o.compact !== false && c.compact,   /* the one place the compact option applies */
                          wide: c.wide, config: c.config });
         });
+        var newest = null;
+        items.forEach(function (it) { var ms = stampMs(it.dev && it.dev.LastUpdate); if (ms != null && (newest == null || ms > newest)) newest = ms; });
+        items.forEach(function (it) { it.tier = o.order === 'name' || o.template === 'custom' ? 0 : useTier(it, newest); });
         return { plans: plans, planById: planById, items: items, skipped: skipped };
     }
 
@@ -1429,7 +1458,7 @@
         function mk(widget, role, r, config, extra) {
             var base = r ? itemOf[r.idx] : null;
             var it = { kind: base ? 'device' : 'synthetic', idx: base ? base.idx : '', name: base ? base.name : (extra && extra.name) || widget,
-                       dev: base ? base.dev : null, plans: [], fav: base ? base.fav : false, widget: widget, role: role,
+                       dev: base ? base.dev : null, plans: [], fav: base ? base.fav : false, tier: base ? base.tier : 0, widget: widget, role: role,
                        compact: false, wide: false, config: config, rank: rank++, section: 'energy', guessed: !!(r && r.source === 'guessed') };
             it.limits = limitsFor(widget, false, registry);
             return it;
@@ -1773,6 +1802,7 @@
         var outTemps = sorted.filter(function (it) { return outdoor[it.idx] && DD_FILTER.temp(it.dev) && DD_FILTER.numeric(it.dev); });
         var res = resolveEnergyRoles(devItems.map(function (it) { return it.dev; }), esettings, []);
         var es = res.by.outside && res.by.outside.source === 'settings' ? res.by.outside : null;
+        outTemps = outTemps.filter(function (it) { return it.dev.HaveTimeout !== true; }).concat(outTemps.filter(function (it) { return it.dev.HaveTimeout === true; }));
         var temp = es ? sorted.filter(function (it) { return it.idx === es.idx && DD_FILTER.temp(it.dev) && DD_FILTER.numeric(it.dev); })[0] || null : null;
         if (!temp) temp = outTemps[0] || null;
         return { temp: temp, wind: first(DD_FILTER.wind), baro: first(DD_FILTER.baro, function (it) { return outdoor[it.idx]; }) || first(DD_FILTER.baro), outTemps: outTemps };
@@ -2526,16 +2556,19 @@
         if (o.template === 'overview' && def.hero && o.hero) {
             var OUT = RE_OUT;
             var sorted = pool.slice().sort(cmpItems);
-            var outItem = sorted.filter(function (it) {
+            var outAll = sorted.filter(function (it) {
                 return (it.role === 'temp' || it.role === 'weather') && it.widget === 'dz-device' &&
                     (OUT.test(it.name) || it.plans.some(function (p) { return OUT.test(planById[p].name); }));
-            })[0];
-            var p1 = sorted.filter(function (it) { return it.role === 'p1'; })[0];
-            var combo = sorted.filter(function (it) { return it.role === 'combo'; })
+            });
+            function alive(it) { return !(it.dev && it.dev.HaveTimeout === true); }
+            function firstAlive(list) { return list.filter(alive)[0] || list[0]; }   /* a timed-out candidate only when there is no other */
+            var outItem = firstAlive(outAll);
+            var p1 = firstAlive(sorted.filter(function (it) { return it.role === 'p1'; }));
+            var combo = firstAlive(sorted.filter(function (it) { return it.role === 'combo'; })
                 .sort(function (a, b) {
                     var pa = a.plans.length ? planById[a.plans[0]].rank : 1e9, pb = b.plans.length ? planById[b.plans[0]].rank : 1e9;
                     return (pa - pb) || cmpItems(a, b);
-                })[0];
+                }));
             var clockOk = hasType('clock', registry);
             var found = (clockOk ? 1 : 0) + (outItem ? 1 : 0) + (p1 ? 1 : 0) + (combo ? 1 : 0);
             if (found >= 2) {
@@ -2550,6 +2583,8 @@
         var tempHero = false, heroNote = '';
         if (o.template === 'temperature' && def.hero && o.hero && hasType('custom-chart', registry)) {
             var tcombos = pool.filter(function (it) { return it.role === 'combo' && it.widget === 'combo-thermostat'; });
+            var tlive = tcombos.filter(function (it) { return !(it.dev && it.dev.HaveTimeout === true); });
+            if (tlive.length) tcombos = tlive;   /* a timed-out thermostat is the hero only when it is the only one */
             /* exactly one: a second thermostat would sit 8 wide beside a 12 wide tile and leave a gap of 4 */
             var tcombo = tcombos.length === 1 ? tcombos[0] : null;
             if (!tcombo) heroNote = HERO_NEEDS_ONE;
@@ -4576,7 +4611,7 @@
 
     function freshState() {
         return { step: 0, reached: 0, genKey: '', railKey: '', custom: { selection: { template: '', specs: [] }, prev: null, ui: { q: {}, more: {}, base: {} }, removed: {} }, load: 'loading', data: null, registry: null, summary: null,
-                 goal: 'overview', plans: null, unassigned: true, favoritesOnly: false,
+                 goal: 'overview', plans: null, unassigned: true, favoritesOnly: false, order: 'usage',
                  period: DEFAULT_PERIOD, density: 'dense', compact: true, headers: true, heroByGoal: {}, summaryLists: true, roomPanel: 'auto', panelSide: 'right', panelW: 6, cap: 48, energySettings: null, exclude: [],
                  result: null, genRev: -1, dataRev: 0, edit: null, editStash: null, name: '', nameTouched: false, existing: [], busy: false, msg: null,
                  target: null, saveMode: 'new', after: 'show', baseline: null, baseState: 'loading', baseErr: '', confirm: false, done: null };
@@ -4591,7 +4626,7 @@
     }
     function genOpts() {
         return { template: S.goal, period: S.period, density: S.density, compact: S.compact, headers: S.headers, hero: heroOn(S.goal), summaryLists: S.summaryLists,
-                 roomPanel: S.roomPanel, panelSide: S.panelSide, panelW: S.panelW, cap: S.cap, plans: S.plans, unassigned: S.unassigned, favoritesOnly: S.favoritesOnly,
+                 roomPanel: S.roomPanel, panelSide: S.panelSide, panelW: S.panelW, cap: S.cap, plans: S.plans, unassigned: S.unassigned, favoritesOnly: S.favoritesOnly, order: S.order,
                  energyExclude: S.exclude, selection: S.custom.selection };
     }
     function summaryOpts() { return { favoritesOnly: S.favoritesOnly }; }
@@ -4740,6 +4775,10 @@
         var h = '<div class="dzw-field"><span class="dzw-label" id="dzw-dens">Density</span><div class="dzw-chips" role="group" aria-labelledby="dzw-dens">' +
             chip('data-act="density" data-v="comfortable" data-k="dens-c"', S.density === 'comfortable' || wall, 'Comfortable', wall) +
             chip('data-act="density" data-v="dense" data-k="dens-d"', S.density === 'dense' && !wall, 'Dense', wall) + '</div></div>' +
+            (S.goal === 'custom' ? '' : '<div class="dzw-field"><span class="dzw-label" id="dzw-order">Order in rooms</span><div class="dzw-chips" role="group" aria-labelledby="dzw-order">' +
+                chip('data-act="order" data-v="usage" data-k="order-u"', S.order !== 'name', 'Most used first') +
+                chip('data-act="order" data-v="name" data-k="order-n"', S.order === 'name', 'Name') + '</div>' +
+                '<span class="dzw-hint">Most used first puts favourites and recently switched devices first and devices that timed out last.</span></div>') +
             '<div class="dzw-field">' +
             check('compact', 'Compact tiles for plain on/off switches, push buttons, contacts, motion sensors and sensors (temperature, weather, meters)', S.compact) +
             check('headers', 'Section headers (room names)', S.headers && !wall, wall) +
@@ -5540,6 +5579,7 @@
         else if (act === 'unassigned') { S.unassigned = !S.unassigned; render(); }
         else if (act === 'fav') { S.favoritesOnly = !S.favoritesOnly; refreshSummary(); render(); }
         else if (act === 'period') { S.period = PERIODS.indexOf(v) >= 0 ? v : DEFAULT_PERIOD; render(); }
+        else if (act === 'order') { S.order = v === 'name' ? 'name' : 'usage'; render(); }
         else if (act === 'density') { S.density = v === 'dense' ? 'dense' : 'comfortable'; render(); }
         else if (act === 'rpanel') { S.roomPanel = v === 'off' || v === 'all' ? v : 'auto'; S.rpanTouched = true; render(); }
         else if (act === 'pside') { S.panelSide = v === 'left' ? 'left' : 'right'; render(); }

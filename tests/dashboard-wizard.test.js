@@ -3149,7 +3149,7 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     ['temperature', 'weather', 'wallpanel', 'system'].forEach(function (t) {
         ['comfortable', 'dense'].forEach(function (d) {
             [['outdoor', OX], ['outdoorES', OES]].forEach(function (p) {
-                var r = gen(p[1], { template: t, density: d });
+                var r = gen(p[1], { template: t, density: d, order: 'name' });
                 rec[t + '/' + p[0] + '/' + d] = P.fnv1a(JSON.stringify(r));
             });
         });
@@ -3249,6 +3249,27 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
         });
     });
     ok(checked >= 200, 'layout lint ran: ' + checked);
+    /* usage order: favourites, recent switching and timeouts spread over the fixtures; the same lints hold */
+    var usageRuns = 0;
+    fxs.forEach(function (fx) {
+        TPLS.forEach(function (t) {
+            ['dense', 'comfortable'].forEach(function (d) {
+                var f = FIXTURES[fx], n = 0;
+                var devs = JSON.parse(JSON.stringify(f.devices)).map(function (x) {
+                    n++;
+                    if (n % 3 === 0) x.Favorite = 1;
+                    if (n % 7 === 0) x.HaveTimeout = true;
+                    x.LastUpdate = '2026-12-0' + (1 + n % 6) + ' 1' + (n % 10) + ':00:00';
+                    return x;
+                });
+                var res = P.generate({ plans: f.plans, devices: devs, scenes: f.scenes || [], registry: REG, cameras: f.cameras, forecastLocation: f.forecastLocation, isAdmin: f.isAdmin, energySettings: fx === 'ownerish' ? ES_L : f.energySettings },
+                                     { template: t, density: d, order: 'usage' });
+                lint(res, 'usage ' + fx + '/' + t + '/' + d, t, 'fuzz');
+                usageRuns++;
+            });
+        });
+    });
+    ok(usageRuns === 80, 'usage-mode lint ran: ' + usageRuns);
     /* dense is never taller than comfortable for the same input (template x fixture x panel mode) */
     /* a header names every section under it: its " \u00b7 " parts include the title of each of the (up to three) sections it covers; a part may name a section that kept no
        widget (all of its devices went to the panel or were skipped), but never fewer titles than the sections it covers */
@@ -4322,6 +4343,60 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     ok(!/prefers-reduced-motion[^}]*dzw-pv--drag/.test(cssW), 'no dead reduced-motion rule for a drag that has no transition');
     ok(!/compactUp\(/.test(src2.slice(src2.indexOf('function editSettle('), src2.indexOf('function resizeTo('))) && !/compactUp\(/.test(src2.slice(src2.indexOf('function removeWidget('), src2.indexOf('function tidyUp('))), 'the edit ops do not compact');
     ok(/function heroOn\(goal\)/.test(src2) && !/S\.hero\b/.test(src2) && /S\.heroByGoal\[S\.goal\] = !!t\.checked/.test(src2), 'the hero choice is per goal');
+})();
+
+/* ── order: 'usage' (favourites, recently switched, timed-out last) ── */
+(function () {
+    var PL = [{ idx: '2', Name: 'Living', Order: '1' }, { idx: '4', Name: 'Buiten', Order: '2' }];
+    function run(devs, o, scenes) { return P.generate({ plans: PL, devices: JSON.parse(JSON.stringify(devs)), scenes: scenes || [], registry: REG }, o); }
+    function idxs(res) {
+        return res.layout.widgets.slice().sort(function (a, b) { return (a.y - b.y) || (a.x - b.x); })
+            .map(function (w) { return w.config && w.config.deviceIdx; }).filter(Boolean);
+    }
+    function dim(i, n, ex) { return dev(i, n, 'Light/Switch', 'Switch', 'Dimmer', [2], ex); }
+    /* no usage data: name mode equals usage mode, and name mode ignores the usage data */
+    var plainD = [dim(1, 'A'), dim(2, 'B'), dim(3, 'C'), dim(4, 'D')];
+    var useD = [dim(1, 'A', { LastUpdate: '2026-10-01 08:00:00' }), dim(2, 'B', { LastUpdate: '2026-12-01 08:00:00' }), dim(3, 'C', { Favorite: 1, LastUpdate: '2026-09-01 08:00:00' }),
+                dim(4, 'D', { LastUpdate: '2026-12-06 07:00:00' })];
+    eq(idxs(run(useD, { template: 'lights', order: 'name' })), ['1', '2', '3', '4'], 'name order ignores usage');
+    eq(run(useD, { template: 'lights', order: 'name' }), run(plainD, { template: 'lights', order: 'usage' }), 'name mode = a data set without usage');
+    eq(idxs(run(useD, { template: 'lights', order: 'usage' })), ['3', '4', '2', '1'], 'favourite, then switched within a day, then within a week, then the rest');
+    eq(idxs(run(useD, { template: 'lights' })), ['3', '4', '2', '1'], 'usage is the default');
+    eq(idxs(run(useD, { template: 'lights', order: 'bogus' })), ['3', '4', '2', '1'], 'an unknown value is usage');
+    ok(P.genKeyOf({ order: 'name' }, null) !== P.genKeyOf({ order: 'usage' }, null), 'the option is part of the generation key');
+    /* name order is unchanged for every template over the fixtures when the usage fields are absent */
+    ['mixed', 'big', 'house', 'outdoor'].forEach(function (fx) {
+        ['overview', 'lights', 'temperature', 'weather'].forEach(function (t) {
+            var f = FIXTURES[fx], bare = f.devices.map(function (d) { var c = Object.assign({}, d); delete c.Favorite; delete c.HaveTimeout; delete c.LastUpdate; return c; });
+            var a = P.generate(Object.assign({ plans: f.plans, devices: JSON.parse(JSON.stringify(f.devices)), scenes: f.scenes || [], registry: REG }, extraOf(f)), { template: t, order: 'name' });
+            var b = P.generate(Object.assign({ plans: f.plans, devices: bare, scenes: f.scenes || [], registry: REG }, extraOf(f)), { template: t, order: 'usage' });
+            eq(a, b, 'name mode = no usage data: ' + fx + '/' + t);
+        });
+    });
+    /* garbage stamps count as nothing and never throw */
+    var junk = ['', 'yesterday', 5, null, {}, [], '2026-12-06', '2026-12-06T07:00:00', ' 2026-12-06 07:00:00', '12-06-2026 07:00:00'];
+    junk.forEach(function (j) {
+        var d2 = plainD.map(function (d) { return Object.assign({}, d, { LastUpdate: j }); });
+        eq(run(d2, { template: 'lights', order: 'usage' }), run(plainD, { template: 'lights', order: 'usage' }), 'garbage LastUpdate ' + JSON.stringify(j));
+    });
+    /* a scene counts as an actuator */
+    var sc = [{ idx: '70', Name: 'Z scene', Type: 'Scene', PlanIDs: ['2'], Favorite: 0, LastUpdate: '2026-12-06 06:00:00' }, { idx: '71', Name: 'A scene', Type: 'Scene', PlanIDs: ['2'], Favorite: 0, LastUpdate: '2026-01-01 06:00:00' }];
+    var sres = run([dim(1, 'A', { LastUpdate: '2026-12-06 05:00:00' })], { template: 'lights', order: 'usage' }, sc);
+    ok(JSON.stringify(sres.layout.widgets).indexOf('"70"') < JSON.stringify(sres.layout.widgets).indexOf('"71"'), 'a recently switched scene comes first');
+    /* a sensor's LastUpdate (a reading) does not reorder it */
+    var temps = [dev(11, 'A temp', 'Temp', 'LaCrosse', null, [2], { LastUpdate: '2026-01-01 00:00:00' }), dev(12, 'B temp', 'Temp', 'LaCrosse', null, [2], { LastUpdate: '2026-12-06 00:00:00' }),
+                 dev(13, 'C temp', 'Temp', 'LaCrosse', null, [2], { LastUpdate: '2026-06-06 00:00:00' })];
+    eq(idxs(run(temps, { template: 'overview', order: 'usage', hero: false })), idxs(run(temps, { template: 'overview', order: 'name', hero: false })), 'sensor readings do not reorder');
+    /* a timed-out outdoor sensor is not the hero while another exists */
+    var outs = [dev(21, 'A outdoor', 'Temp', 'LaCrosse', null, [4], { HaveTimeout: true }), dev(22, 'B outdoor', 'Temp', 'LaCrosse', null, [4])];
+    function heroOf(devs) { var r = run(devs, { template: 'overview', order: 'usage' }); return r.layout.widgets.filter(function (w) { return w.y === 0 && w.config && w.config.deviceIdx; }).map(function (w) { return w.config.deviceIdx; }); }
+    ok(heroOf(outs).indexOf('22') >= 0 && heroOf(outs).indexOf('21') < 0, 'hero skips the timed-out sensor: ' + heroOf(outs));
+    ok(heroOf([outs[0]]).indexOf('21') >= 0, 'a lone timed-out sensor is still the hero');
+    /* the STAT_CAP cut keeps favourites */
+    var many = []; for (var i = 0; i < 20; i++) many.push(dev(100 + i, 'Room ' + (i < 10 ? '0' : '') + i, 'Temp', 'LaCrosse', null, [2], i === 19 ? { Favorite: 1 } : {}));
+    var cut = function (o) { return JSON.stringify(run(many, Object.assign({ template: 'temperature', hero: false }, o)).layout.widgets).indexOf('"119"') >= 0; };
+    ok(cut({ order: 'usage' }), 'the favourite is kept by the cap in usage order');
+    ok(!cut({ order: 'name' }), 'name order drops it (the last by name)');
 })();
 
 console.log('dashboard-wizard tests passed: ' + checks + ' checks');
