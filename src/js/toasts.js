@@ -134,10 +134,30 @@
             (body ? '<div class="ng-toast-body">' + body + '</div>' : '') +
             '</div>' +
             (opts.onClick ? '<i class="fa-solid fa-arrow-right ng-toast-nav-arrow"></i>' : '') +
-            '<button class="ng-toast-close" aria-label="Dismiss"><i class="fa-solid fa-xmark"></i></button>' +
+            '<button type="button" class="ng-toast-close" aria-label="Dismiss"><i class="fa-solid fa-xmark"></i></button>' +
             '<div class="ng-toast-progress"></div>';
 
-        el.querySelector('.ng-toast-close').addEventListener('click', function () { removeToast(el); });
+        el.querySelector('.ng-toast-close').addEventListener('click', function () {
+            removeToast(el);
+            if (typeof opts.onClose === 'function') { try { opts.onClose(); } catch (e) { /* caller bug */ } }
+        });
+
+        /* opts.actions = [{ label, onClick(event, button) }]: buttons built
+           from text (never HTML), after the body; the toast stays open. */
+        if (opts.actions && opts.actions.length) {
+            var row = document.createElement('div');
+            row.className = 'ng-toast-actions';
+            opts.actions.forEach(function (a) {
+                if (!a || typeof a.onClick !== 'function') return;
+                var b = document.createElement('button');
+                b.type = 'button';
+                b.className = 'ng-toast-action';
+                b.textContent = String(a.label || '');
+                b.addEventListener('click', function (e) { e.stopPropagation(); a.onClick(e, b); });
+                row.appendChild(b);
+            });
+            el.querySelector('.ng-toast-content').appendChild(row);
+        }
 
         if (opts.onClick) {
             el.classList.add('ng-toast--clickable');

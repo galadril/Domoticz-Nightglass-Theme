@@ -1,7 +1,8 @@
-/* ── Connection-lost banner ──────────────────────────────────────────
+/* ── Connection-lost notification ────────────────────────────────────
    Domoticz pushes live updates over its own WebSocket.  When that
-   connection drops, cards silently stop updating; this shows a slim
-   banner so the user knows the data on screen may be stale.
+   connection drops, cards silently stop updating; this shows a theme
+   toast (with a Retry action) so the user knows the data on screen may
+   be stale.  Only while signed in, never on the login screen.
 
    The socket belongs to Domoticz, not to the theme, so the module
    wraps window.WebSocket (it must load early: right after core.js) and
@@ -14,7 +15,7 @@
 (function () {
     'use strict';
 
-    var SHOW_DELAY_MS = 3000;   /* brief reconnects never flash the banner */
+    var SHOW_DELAY_MS = 3000;   /* brief reconnects never flash the toast */
     var DONE_MS       = 2500;   /* how long "Reconnected" stays */
 
     /* ── Pure state machine ────────────────────────────────────────
@@ -86,93 +87,66 @@
 
     if (typeof document === 'undefined' || !document.documentElement || !window.addEventListener) return;
 
-    /* ── Banner DOM ────────────────────────────────────────────── */
-    var _el = null, _msg = null, _btn = null;
+    /* ── Toast ─────────────────────────────────────────────────────
+       The notice is one persistent theme toast (toasts.js, which loads
+       after this module, so window.ngShowToast is resolved at render
+       time and the last view is replayed once it exists).             */
+    var _toast = null;         /* the one connection toast element */
+    var _toastKind = '';
+    var _dismissed = false;    /* user closed the lost toast: stay quiet until the next episode */
+    var _last = { visible: false, kind: 'lost' };
+    var _retryBtn = null, _retryTries = 0, _retryTimer = 0;
+    var _settingOn = true;
 
     function settingOn() {
         var st = window.dzNightglassSettings;
         return !st || st.get('connectionBanner') !== false;
     }
 
-    function navEl() {
-        return document.querySelector('.navbar-fixed-top, #appnavbar, .navbar');
+    function inSession() {
+        /* without core.js (unit tests) there is nothing to gate on */
+        return typeof window.ngIsAppSession === 'function' ? !!window.ngIsAppSession() : true;
     }
 
-    /* The banner sits in the page flow right after the navbar (so it pushes
-       the content down instead of covering it) and sticks below a fixed
-       navbar while scrolling. */
-    function placeBanner() {
-        if (!_el) return;
-        var nav = navEl();
-        var top = 0;
-        if (nav) {
-            try {
-                if (window.getComputedStyle(nav).position === 'fixed') top = Math.round(nav.getBoundingClientRect().height);
-            } catch (e) { /* keep 0 */ }
-            if (_el.previousElementSibling !== nav && nav.parentNode) nav.parentNode.insertBefore(_el, nav.nextSibling);
-        } else if (_el.parentNode !== document.body && document.body) {
-            document.body.insertBefore(_el, document.body.firstChild);
-        }
-        _el.style.setProperty('--ng-cb-top', top + 'px');
-    }
-
-    /* While the banner is visible, keep --ng-cb-top in step with the fixed
-       navbar (it can wrap or change height without a window resize). */
-    var _ro = null, _roNav = null, _poll = 0;
-    function watchNav(on) {
-        try {
-            if (_ro) { _ro.disconnect(); _ro = null; _roNav = null; }
-            if (_poll) { clearInterval(_poll); _poll = 0; }
-            if (!on) return;
-            var nav = navEl();
-            if (nav && typeof ResizeObserver === 'function') {
-                _ro = new ResizeObserver(function () { placeBanner(); });
-                _ro.observe(nav);
-                _roNav = nav;
-            } else {
-                _poll = setInterval(placeBanner, 500);
-            }
-        } catch (e) { /* the banner just keeps its last position */ }
-    }
-
-    function build() {
-        if (_el || !document.body) return;
-        _el = document.createElement('div');
-        _el.id = 'ng-conn-banner';
-        _el.setAttribute('role', 'status');
-        _el.setAttribute('aria-live', 'polite');
-        _el.hidden = true;
-        _el.innerHTML =
-            '<i class="fa-solid fa-triangle-exclamation ng-cb-icon" aria-hidden="true"></i>' +
-            '<span class="ng-cb-msg"></span>' +
-            '<button type="button" class="ng-cb-btn">Retry now</button>';
-        _msg = _el.querySelector('.ng-cb-msg');
-        _btn = _el.querySelector('.ng-cb-btn');
-        _btn.addEventListener('click', retryNow);
-        document.body.appendChild(_el);
-        placeBanner();
+    function dropToast() {
+        var el = _toast;
+        _toast = null; _toastKind = ''; _retryBtn = null;
+        if (el && typeof window.ngRemoveToast === 'function') window.ngRemoveToast(el);
     }
 
     function render(view) {
-        if (!view.visible) {
-            if (_el) _el.hidden = true;
-            watchNav(false);
-            return;
-        }
-        build();
-        if (!_el) return;
-        placeBanner();
+        _last = view;
+        if (!view.visible) { _dismissed = false; dropToast(); return; }
+        if (typeof window.ngShowToast !== 'function') { retryRenderSoon(); return; }
         var lostKind = view.kind === 'lost';
-        _el.classList.toggle('ng-cb--ok', !lostKind);
-        _el.querySelector('.ng-cb-icon').className =
-            'fa-solid ' + (lostKind ? 'fa-triangle-exclamation' : 'fa-circle-check') + ' ng-cb-icon';
-        _msg.textContent = lostKind
-            ? 'Connection to Domoticz lost. Live updates paused, reconnecting…'
-            : 'Reconnected. Live updates resumed.';
-        _btn.hidden = !lostKind;
-        _el.hidden = false;
-        if (!_ro && !_poll) watchNav(true);
-        else if (_ro && _roNav !== navEl()) watchNav(true);
+        if (lostKind && _dismissed) return;
+        if (_toast && _toast.parentNode && _toastKind === view.kind) return;   /* exactly one, no duplicates */
+        dropToast();
+        if (!lostKind) _dismissed = false;
+        var opts = lostKind ? {
+            type: 'system', icon: 'fa-triangle-exclamation', color: 'var(--dz-warning)',
+            title: 'Connection to Domoticz lost',
+            body: 'Live updates paused, reconnecting\u2026',
+            duration: 0,
+            actions: [{ label: 'Retry now', onClick: retryNow }],
+            onClose: function () { _dismissed = true; _toast = null; _toastKind = ''; _retryBtn = null; }
+        } : {
+            type: 'success', icon: 'fa-circle-check', color: 'var(--dz-success)',
+            title: 'Reconnected',
+            body: 'Live updates resumed.',
+            duration: DONE_MS
+        };
+        _toast = window.ngShowToast(opts) || null;
+        _toastKind = _toast ? view.kind : '';
+        _retryBtn = (_toast && lostKind && _toast.querySelector) ? _toast.querySelector('.ng-toast-action') : null;
+    }
+
+    /* ngShowToast not there yet: replay the latest view shortly (and on
+       every later state change, which calls render again anyway). */
+    function retryRenderSoon() {
+        if (_retryTimer || _retryTries > 40) return;
+        _retryTries++;
+        _retryTimer = setTimeout(function () { _retryTimer = 0; render(_last); }, 500);
     }
 
     var monitor = createMonitor({
@@ -184,19 +158,20 @@
     /* Retry now: Domoticz owns the socket and reconnects it on its own, so
        the only safe "reconnect" is a fresh page load.  Probe the API first
        so a dead server does not turn into a browser error page. */
-    function retryNow() {
-        if (!_btn || _btn.disabled) return;
-        _btn.disabled = true;
+    function retryNow(e, btn) {
+        btn = btn || _retryBtn;
+        if (!btn || btn.disabled) return;
+        btn.disabled = true;
         var q = 'type=command&param=getversion';
         var url = window.ngApiUrl ? window.ngApiUrl(q) : 'json.htm?' + q;
         var done = function (ok) {
             if (ok) { window.location.reload(); return; }
-            _btn.disabled = false;
+            btn.disabled = false;
         };
         try {
             fetch(url, { cache: 'no-store', credentials: 'same-origin' })
                 .then(function (r) { done(!!(r && r.ok)); }, function () { done(false); });
-        } catch (e) { done(false); }
+        } catch (err) { done(false); }
     }
 
     /* ── Socket tracking ───────────────────────────────────────── */
@@ -233,25 +208,35 @@
     window.addEventListener('online', function () {
         monitor.setOffline(false);
         /* Domoticz's own reconnect backoff may be long; the socket owner is
-           not ours, so just let the banner offer "Retry now". */
+           not ours, so just let the toast offer "Retry now". */
     });
     document.addEventListener('visibilitychange', function () { monitor.setHidden(document.hidden); });
     window.addEventListener('pagehide', function () { monitor.unload(); });
     /* back/forward cache restore: the page is live again */
     window.addEventListener('pageshow', function (e) { if (e && e.persisted) monitor.unload(false); });
-    window.addEventListener('resize', placeBanner);
 
     if (navigator.onLine === false) monitor.setOffline(true);
     monitor.setHidden(!!document.hidden);
 
-    /* Setting gate: search.js (loaded later) calls this from applySettings,
-       first with the cached settings at first paint.  Plus liveness evidence. */
-    function applySetting(on) { monitor.setEnabled(typeof on === 'boolean' ? on : settingOn()); }
+    /* Gate: the monitor only runs for the setting AND a signed-in app
+       session (on the login page the socket fails or closes by design).
+       Re-evaluated on route changes and until my_config appears. */
+    function sync() { monitor.setEnabled(_settingOn && inSession()); }
+    function applySetting(on) { _settingOn = typeof on === 'boolean' ? on : settingOn(); sync(); }
     window._ngConnBannerApply = applySetting;
+    window.addEventListener('hashchange', sync);
+    _settingOn = settingOn();
+    sync();
+    var _sessPoll = typeof setInterval === 'function' ? setInterval(function () {
+        sync();
+        if (inSession() && window.ngIsAppSession) clearInterval(_sessPoll);
+    }, 1000) : 0;
     if (window.ngWhenAngular) {
         window.ngWhenAngular(function ($rootScope) {
             $rootScope.$on('device_update', function () { monitor.alive(); });
             $rootScope.$on('scene_update', function () { monitor.alive(); });
+            $rootScope.$on('$routeChangeSuccess', function () { sync(); });
         }, { name: 'connection-banner', delay: 500 });
     }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { render(_last); });
 })();

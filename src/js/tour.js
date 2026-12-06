@@ -1015,6 +1015,10 @@
         var c = window.my_config;
         return !!(c && typeof c.userrights !== 'undefined' && +c.userrights >= 0);
     }
+    /* shared gate (core.js); the local pair is the fallback when core.js is absent */
+    function appSession() {
+        return typeof window.ngIsAppSession === 'function' ? !!window.ngIsAppSession() : (authenticated() && onAppRoute());
+    }
 
     function onAppRoute() {
         var h = (window.location.hash || '').toLowerCase();
@@ -1022,7 +1026,7 @@
     }
 
     function ready() {
-        return authenticated() && onAppRoute() && !!document.querySelector('.navbar, #navbar');
+        return appSession() && !!document.querySelector('.navbar, #navbar');
     }
 
     function seen() {

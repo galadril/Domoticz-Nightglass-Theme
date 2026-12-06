@@ -1787,7 +1787,6 @@
         root.classList.toggle('ng-touch-compact', _settings.touchSize === 'compact');
 
         // Connection-lost banner
-        root.classList.toggle('ng-cb-off', !_settings.connectionBanner);
         if (window._ngConnBannerApply) window._ngConnBannerApply(!!_settings.connectionBanner);
 
         // Show last update
@@ -2044,7 +2043,7 @@
             '<div class="ng-settings-section">' +
             '<div class="ng-section-header"><i class="fa-solid fa-chart-simple"></i> Statusbar</div>' +
             toggle('statusBar', 'Status Bar', 'Slim bar at the bottom of the page showing lights on, temperature, power, battery and the Attention Center count (collapsed until you expand it)') +
-            toggle('connectionBanner', 'Connection Banner', 'Show a banner under the navbar when the live connection to Domoticz is lost (stays hidden for reconnects under 3 seconds)') +
+            toggle('connectionBanner', 'Connection lost notification', 'Show a notification with a Retry button when the live connection to Domoticz is lost (stays hidden for reconnects under 3 seconds)') +
             select('statusBarLightsMode', 'Status Bar Lights Count', [
                 { value: 'lights',   label: 'Lights (switches, dimmers, RGB)' },
                 { value: 'selected', label: 'Selected devices only' }
