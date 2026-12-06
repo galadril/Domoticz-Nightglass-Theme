@@ -125,8 +125,10 @@
     window.ngIsAppSession = function () {
         var c = window.my_config;
         if (!(c && typeof c.userrights !== 'undefined' && +c.userrights >= 0)) return false;
-        var h = String((window.location && window.location.hash) || '').toLowerCase();
-        return h.indexOf('login') < 0 && h.indexOf('wizard') < 0;
+        /* first path segment of the hash route (#/Login, #/Wizard/...) */
+        var seg = String((window.location && window.location.hash) || '').toLowerCase()
+            .replace(/^#!?\/?/, '').split(/[\/?#]/)[0];
+        return seg !== 'login' && seg !== 'wizard';
     };
     window.ngCleanValue = cleanValue;
     window.ngSanitizeHtml = sanitizeHtml;

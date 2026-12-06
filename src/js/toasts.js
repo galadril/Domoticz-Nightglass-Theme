@@ -99,9 +99,13 @@
     window.ngUpdateToastPosition = updateStackPosition;
 
     function removeToast(el) {
-        if (!el || !el.parentNode) return;
+        if (!el || !el.parentNode || el._ngRemoving) return;
+        el._ngRemoving = true;
         el.classList.remove('ng-toast--visible');
+        el.classList.add('ng-toast--leaving');
         setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 320);
+        /* opts.onRemoved(el): the toast is going away, whoever asked for it */
+        if (typeof el._ngOnRemoved === 'function') { try { el._ngOnRemoved(el); } catch (e) { /* caller bug */ } }
     }
 
     /* ── Core toast renderer ─────────────────────────────────────── */
@@ -110,9 +114,13 @@
         var duration = opts.duration !== undefined ? opts.duration
                      : ((window.dzNightglassSettings && +window.dzNightglassSettings.get('liveToastDuration')) || 4) * 1000;
 
-        // Trim to max stack size (remove oldest = first child)
+        // Trim to max stack size: evict the oldest toast that is not persistent
+        // (duration 0), so a standing notice such as the connection toast stays.
         var existing = stack.querySelectorAll('.ng-toast');
-        if (existing.length >= MAX_TOASTS) removeToast(existing[0]);
+        if (existing.length >= MAX_TOASTS) {
+            var evict = stack.querySelectorAll('.ng-toast:not(.ng-toast--persistent):not(.ng-toast--leaving)');
+            if (evict.length) removeToast(evict[0]);
+        }
 
         var id   = 'ng-toast-' + (++_count);
         var icon  = opts.icon  || 'fa-circle-dot';
@@ -126,6 +134,8 @@
         var el = document.createElement('div');
         el.id        = id;
         el.className = 'ng-toast ng-toast--' + window.ngSafeClass(opts.type || 'device', 'device');
+        if (!duration) el.className += ' ng-toast--persistent';
+        if (typeof opts.onRemoved === 'function') el._ngOnRemoved = opts.onRemoved;
         el.style.setProperty('--ng-toast-color', color);
         el.innerHTML =
             '<div class="ng-toast-icon"><i class="fa-solid ' + window.ngSafeClass(icon, 'fa-circle-dot') + '"></i></div>' +
@@ -138,8 +148,8 @@
             '<div class="ng-toast-progress"></div>';
 
         el.querySelector('.ng-toast-close').addEventListener('click', function () {
-            removeToast(el);
             if (typeof opts.onClose === 'function') { try { opts.onClose(); } catch (e) { /* caller bug */ } }
+            removeToast(el);
         });
 
         /* opts.actions = [{ label, onClick(event, button) }]: buttons built

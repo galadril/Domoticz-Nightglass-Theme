@@ -8,12 +8,30 @@ var path = require('path');
 var vm = require('vm');
 function src(f) { return fs.readFileSync(path.join(__dirname, '..', 'src', 'js', f), 'utf8'); }
 
-/* ── ngIsAppSession: core.js, extracted (the file needs a full DOM) ── */
-var m = /window\.ngIsAppSession = function \(\) \{[\s\S]*?\r?\n    \};/.exec(src('core.js'));
-assert(m, 'ngIsAppSession not found in core.js');
+/* ── ngIsAppSession: the real core.js in a vm ── */
+function loose() {
+    return new Proxy(function () {}, {
+        get: function (t, k) { return k === Symbol.toPrimitive ? function () { return ''; } : k === 'then' ? undefined : k === 'length' ? 0 : loose(); },
+        apply: function () { return loose(); }, construct: function () { return loose(); }, set: function () { return true; }
+    });
+}
 function session(cfg, hash) {
-    var w = { my_config: cfg, location: { hash: hash || '' } };
-    new Function('window', m[0])(w);
+    var w = { my_config: cfg, location: { hash: hash || '', href: 'http://h/', pathname: '/' } };
+    w.window = w;
+    w.document = { readyState: 'complete', currentScript: null, addEventListener: function () {}, querySelector: function () { return null; },
+        querySelectorAll: function () { return []; }, getElementById: function () { return null; }, createElement: loose,
+        head: { appendChild: function () {} }, body: loose(), documentElement: loose() };
+    w.localStorage = { getItem: function () { return null; }, setItem: function () {}, removeItem: function () {} };
+    w.sessionStorage = w.localStorage;
+    w.addEventListener = function () {};
+    w.matchMedia = function () { return { matches: false, addListener: function () {}, addEventListener: function () {} }; };
+    w.setTimeout = function () { return 0; }; w.setInterval = function () { return 0; };
+    w.clearTimeout = function () {}; w.clearInterval = function () {};
+    w.requestAnimationFrame = function () {}; w.MutationObserver = function () { this.observe = function () {}; };
+    w.navigator = { userAgent: '' }; w.fetch = function () { return Promise.reject(new Error('offline')); };
+    var ctx = vm.createContext(w);
+    vm.runInContext(src('core.js'), ctx);
+    assert.strictEqual(typeof w.ngIsAppSession, 'function', 'core.js defines ngIsAppSession');
     return w.ngIsAppSession();
 }
 assert.strictEqual(session(undefined, '#/Dashboard'), false, 'no my_config');
@@ -24,6 +42,10 @@ assert.strictEqual(session({ userrights: '2' }, '#/Dashboard'), true, 'userright
 assert.strictEqual(session({ userrights: 2 }, ''), true, 'empty hash');
 assert.strictEqual(session({ userrights: 2 }, '#/Login'), false, 'login route');
 assert.strictEqual(session({ userrights: 2 }, '#/Wizard'), false, 'wizard route');
+assert.strictEqual(session({ userrights: 2 }, '#/login'), false, 'case-insensitive');
+assert.strictEqual(session({ userrights: 2 }, '#/Wizard/step2'), false, 'wizard sub-route');
+assert.strictEqual(session({ userrights: 2 }, '#/LightEdit/12?name=login'), true, 'login deeper in the hash is not the login route');
+assert.strictEqual(session({ userrights: 2 }, '#/Devices/wizard'), true, 'wizard as a later segment');
 
 /* ── status bar gate ── */
 (function () {
@@ -132,6 +154,107 @@ assert.strictEqual(session({ userrights: 2 }, '#/Wizard'), false, 'wizard route'
     close(s4); allowed = false; w._ngConnBannerApply(true);
     advance(10000);
     assert.strictEqual(live().filter(function (x) { return x.opts.type !== 'success'; }).length, 0, 'no lost toast after logout');
+})();
+
+/* ── polls stop ── */
+(function () {
+    function run(file, appSession, extra) {
+        var cleared = [], ticks = [], id = 0;
+        var w = { addEventListener: function () {}, location: { hash: '' }, ngWhenAngular: function () {} };
+        if (appSession) w.ngIsAppSession = appSession;
+        var ctx = vm.createContext({ window: w, document: { readyState: 'complete', hidden: false, addEventListener: function () {}, getElementById: function () { return null; },
+                querySelector: function () { return null; }, createElement: function () { return { style: {}, classList: { add: function () {}, remove: function () {}, toggle: function () {} }, setAttribute: function () {}, appendChild: function () {}, addEventListener: function () {}, querySelector: function () { return { style: {} }; } }; },
+                body: { classList: { add: function () {}, remove: function () {} }, appendChild: function () {} }, documentElement: {} },
+            navigator: { onLine: true }, localStorage: { getItem: function () { return '1'; }, setItem: function () {} },
+            setTimeout: function () { return 0; }, clearTimeout: function () {}, fetch: function () { return new Promise(function () {}); },
+            setInterval: function (fn) { ticks.push(fn); return ++id; }, clearInterval: function (i) { cleared.push(i); } });
+        vm.runInContext(src(file), ctx);
+        return { ticks: ticks, cleared: cleared, w: w };
+    }
+    /* connection toast: capped while signed out */
+    var r = run('connection-banner.js', function () { return false; });
+    assert.strictEqual(r.ticks.length, 1, 'one session poll');
+    for (var i = 0; i < 119; i++) r.ticks[0]();
+    assert.strictEqual(r.cleared.length, 0, 'still polling before the cap');
+    r.ticks[0]();
+    assert.deepStrictEqual(r.cleared, [1], 'poll stops at the cap');
+    /* stops as soon as the session exists */
+    var live = false;
+    r = run('connection-banner.js', function () { return live; });
+    r.ticks[0](); assert.strictEqual(r.cleared.length, 0);
+    live = true; r.ticks[0]();
+    assert.strictEqual(r.cleared.length, 1, 'poll stops once signed in');
+    /* without core.js there is nothing to wait for */
+    r = run('connection-banner.js', null);
+    r.ticks[0]();
+    assert.strictEqual(r.cleared.length, 1, 'poll stops without ngIsAppSession');
+    /* status bar: capped as well */
+    r = run('statusbar.js', function () { return false; });
+    assert.ok(r.ticks.length >= 1, 'status bar polls');
+    for (i = 0; i < 700; i++) r.ticks[r.ticks.length - 1]();
+    assert.ok(r.cleared.length >= 1, 'status bar poll stops at its cap');
+})();
+
+/* ── toasts.js: a persistent toast survives the stack limit ── */
+(function () {
+    function mk(tag) {
+        var n = { tag: tag, children: [], cls: '', parentNode: null, listeners: {}, style: { setProperty: function () {} }, offsetHeight: 0, id: '' };
+        n.classList = { add: function (c) { if (!n.has(c)) n.cls += ' ' + c; }, remove: function (c) { n.cls = (' ' + n.cls + ' ').replace(' ' + c + ' ', ' ').trim(); } };
+        n.has = function (c) { return (' ' + n.cls + ' ').indexOf(' ' + c + ' ') >= 0; };
+        n.appendChild = function (c) { c.parentNode = n; n.children.push(c); return c; };
+        n.removeChild = function (c) { n.children.splice(n.children.indexOf(c), 1); c.parentNode = null; };
+        n.addEventListener = function (t, f) { n.listeners[t] = f; };
+        n.setAttribute = function () {};
+        n.querySelector = function () { return mk('x'); };
+        n.querySelectorAll = function (sel) {
+            var not = (sel.match(/:not\(\.([\w-]+)\)/g) || []).map(function (x) { return x.slice(6, -1); });
+            return n.children.filter(function (c) { return c.has('ng-toast') && not.every(function (k) { return !c.has(k); }); });
+        };
+        var html = '';
+        Object.defineProperty(n, 'className', { get: function () { return n.cls; }, set: function (v) { n.cls = v; } });
+        Object.defineProperty(n, 'innerHTML', { get: function () { return html; }, set: function (v) { html = v; } });
+        return n;
+    }
+    var timers = [], body = mk('body');
+    var doc = { body: body, readyState: 'complete', addEventListener: function () {}, getElementById: function () { return null; }, createElement: mk, querySelector: function () { return null; } };
+    var w = { ngEsc: function (s) { return s; }, ngSafeClass: function (s) { return s; }, ngLog: function () {}, addEventListener: function () {} };
+    var ctx = vm.createContext({ window: w, document: doc, setTimeout: function (fn, ms) { timers.push(fn); return timers.length; }, clearTimeout: function () {}, Date: Date });
+    try { vm.runInContext(src('toasts.js'), ctx); } catch (e) { /* later parts need a full DOM */ }
+    function flush() { var t = timers.splice(0); t.forEach(function (f) { f(); }); }
+    var stack = null;
+    var persistent = w.ngShowToast({ title: 'lost', duration: 0 });
+    for (var i = 0; i < 7; i++) { w.ngShowToast({ title: 'n' + i, duration: 4000 }); flush(); }
+    stack = persistent.parentNode;
+    assert.ok(stack, 'persistent toast still in the stack after 7 more toasts');
+    assert.ok(persistent.has('ng-toast--persistent'));
+    assert.ok(stack.children.length <= 4, 'stack stays within the limit: ' + stack.children.length);
+
+    /* the real connection toast, lost while other toasts churn the stack */
+    var ft = [], now = 0;
+    function adv(ms) { now += ms; var d; while ((d = ft.filter(function (t) { return t.at <= now; })[0])) { ft.splice(ft.indexOf(d), 1); d.fn(); } }
+    var shown = [];
+    var w2 = { addEventListener: function () {}, location: { reload: function () {} }, ngIsAppSession: function () { return true; } };
+    w2.ngShowToast = function (o) { var t = w.ngShowToast(o); shown.push(t); return t; };
+    w2.ngRemoveToast = function (t) { return w.ngRemoveToast(t); };
+    var ctx2 = vm.createContext({ window: w2, document: { documentElement: {}, body: null, hidden: false, readyState: 'complete', addEventListener: function () {} },
+        navigator: { onLine: false }, setTimeout: function (fn, ms) { ft.push({ fn: fn, at: now + ms }); return ft.length; }, clearTimeout: function () {},
+        setInterval: function () { return 0; }, clearInterval: function () {}, fetch: function () {} });
+    /* a clean stack for this part */
+    stack.children.slice().forEach(function (c) { stack.removeChild(c); });
+    vm.runInContext(src('connection-banner.js'), ctx2);
+    w2._ngConnBannerApply(true);
+    adv(3000);
+    var lostToast = shown[0];
+    assert.ok(lostToast && lostToast.parentNode === stack, 'lost toast shown');
+    for (i = 0; i < 6; i++) { w.ngShowToast({ title: 'burst' + i, duration: 4000 }); flush(); }
+    assert.strictEqual(lostToast.parentNode, stack, 'lost toast survives 6 more toasts');
+    assert.strictEqual(shown.length, 1, 'no duplicate lost toast');
+
+    /* removed by someone else: it comes back (and is not "dismissed") */
+    w.ngRemoveToast(lostToast); flush();
+    adv(0);
+    assert.strictEqual(shown.length, 2, 'toast re-rendered after an outside removal');
+    assert.strictEqual(shown[1].parentNode, stack, 'new lost toast is in the stack');
 })();
 
 /* ── toasts.js: generic, escaped action buttons ── */

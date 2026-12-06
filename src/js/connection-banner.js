@@ -116,6 +116,7 @@
 
     function render(view) {
         _last = view;
+        if (view.visible) _retryTries = 0;
         if (!view.visible) { _dismissed = false; dropToast(); return; }
         if (typeof window.ngShowToast !== 'function') { retryRenderSoon(); return; }
         var lostKind = view.kind === 'lost';
@@ -129,7 +130,13 @@
             body: 'Live updates paused, reconnecting\u2026',
             duration: 0,
             actions: [{ label: 'Retry now', onClick: retryNow }],
-            onClose: function () { _dismissed = true; _toast = null; _toastKind = ''; _retryBtn = null; }
+            onClose: function () { _dismissed = true; _toast = null; _toastKind = ''; _retryBtn = null; },
+            /* removed by something else (stack trim, page code): show it again */
+            onRemoved: function (el) {
+                if (el !== _toast) return;
+                _toast = null; _toastKind = ''; _retryBtn = null;
+                render(_last);
+            }
         } : {
             type: 'success', icon: 'fa-circle-check', color: 'var(--dz-success)',
             title: 'Reconnected',
@@ -227,10 +234,16 @@
     window.addEventListener('hashchange', sync);
     _settingOn = settingOn();
     sync();
+    /* my_config arrives after a permissions request, which is no event we
+       can hear: a short, capped poll covers it (hashchange and
+       $routeChangeSuccess handle everything later).  Stops once the
+       session exists, with or without core.js, or after 120 tries. */
+    var _sessTries = 0;
     var _sessPoll = typeof setInterval === 'function' ? setInterval(function () {
         sync();
-        if (inSession() && window.ngIsAppSession) clearInterval(_sessPoll);
+        if (inSession() || ++_sessTries >= 120) clearInterval(_sessPoll);
     }, 1000) : 0;
+    window._ngConnBannerPollActive = function () { return _sessTries < 120 && !inSession(); };
     if (window.ngWhenAngular) {
         window.ngWhenAngular(function ($rootScope) {
             $rootScope.$on('device_update', function () { monitor.alive(); });
