@@ -3144,6 +3144,11 @@
                 throw { error: e && e.error === 'dirty' ? 'dirty' : (e && e.error === 'no_scope' ? 'no_scope' : 'stuck') };
             }).then(function () {
                 if (!getScope()) throw { error: 'no_scope' };
+                /* A same-id replace: the old activeLayout already matches, so a failed read would look like success. DD replaces both
+                   activeLayout and activeData on a good read and sets sc.error on a bad one, so the editor opens only after one of
+                   those objects changed (and no new error); a new error is 'stale'. */
+                var b0 = getScope(), beforeLayout = b0.activeLayout, beforeData = b0.activeData, beforeError = b0.error;
+                var sameId = !!(beforeLayout && String(beforeLayout.id) === String(id));
                 if (show(id) === false) throw { error: 'not_switched' };
                 return new Promise(function (resolve, reject) {
                     var ticks = 0;
@@ -3152,7 +3157,11 @@
                         if (!to) { reject({ error: 'stuck' }); return; }
                         to(next, OPEN_MS);
                     }
-                    function ready(sc) { return !!(sc.activeLayout && String(sc.activeLayout.id) === String(id)) && !sc.loading; }
+                    function ready(sc) {
+                        if (!(sc.activeLayout && String(sc.activeLayout.id) === String(id)) || sc.loading) return false;
+                        if (!sameId) return true;
+                        return !sc.error && (sc.activeLayout !== beforeLayout || sc.activeData !== beforeData);
+                    }
                     function confirmOn() {
                         var sc = getScope();
                         if (!sc) { reject({ error: 'no_scope' }); return; }
@@ -3161,8 +3170,9 @@
                     function poll() {
                         var sc = getScope();
                         if (!sc) { reject({ error: 'no_scope' }); return; }
+                        if (sameId && !sc.loading && sc.error && sc.error !== beforeError) { reject({ error: 'stale' }); return; }
                         if (!ready(sc)) {
-                            if (++ticks >= OPEN_TICKS) { reject({ error: 'not_switched' }); return; }
+                            if (++ticks >= OPEN_TICKS) { reject({ error: sameId ? 'stale' : 'not_switched' }); return; }
                             tick(poll); return;
                         }
                         if (sc.editMode) { resolve(true); return; }
@@ -4197,7 +4207,7 @@
         return r;
     }
     /* One step by key or button. Sideways: trade places with the widget next to it (same row, same height) or move a
-       column. Up and down: past a neighbour in one go, else the first row offset that changes the layout. */
+       column. Up and down: trade places with the adjacent widget (down undoes up), else the first row offset that changes the layout. */
     function nudge(widgets, id, dx, dy, limits) {
         var w = findW(widgets, id);
         if (!w) return { widgets: widgets, changed: false, reason: 'invalid' };
@@ -4213,14 +4223,23 @@
             return moveWidget(widgets, id, w.x + dx, w.y, limits);
         }
         if (!dy) return { widgets: widgets, changed: false, reason: 'invalid' };
-        /* one row onto a neighbour: go past it in one step (up: take its row and push it down; down: land just below it) */
-        if (w.y + dy >= 0) {
-            var cs = collides(widgets, { x: w.x, y: w.y + dy, w: w.w, h: w.h }, id);
-            if (cs.length) {
-                var py = dy < 0 ? Math.max(0, Math.min.apply(null, cs.map(function (c) { return c.y; }))) : Math.max.apply(null, cs.map(function (c) { return c.y + c.h; }));
-                var pr = moveWidget(widgets, id, w.x, py, limits);
-                if (pr.changed) return pr;
-            }
+        /* Up and down are a swap with the ADJACENT widget: the one and only widget that touches this edge and shares columns with
+           it. The swap is only taken when it overlaps nothing and the opposite nudge would find the same partner, so down is the
+           exact inverse of up and no third widget moves. Otherwise the widget moves by whole rows to the first offset that
+           changes the layout (anything in the way is pushed down). */
+        function touching(list, me, dir) {
+            return list.filter(function (o) {
+                return o.id !== me.id && o.x < me.x + me.w && me.x < o.x + o.w && (dir < 0 ? o.y + o.h === me.y : o.y === me.y + me.h);
+            });
+        }
+        var adjs = touching(widgets, w, dy);
+        if (adjs.length === 1) {
+            var sws = cloneWs(widgets), sa = findW(sws, id), sb = findW(sws, adjs[0].id);
+            var top = dy < 0 ? sb : sa, low = dy < 0 ? sa : sb, y0 = top.y;
+            low.y = y0; top.y = y0 + low.h;
+            var clash = sws.some(function (p, i) { return sws.some(function (q, j) { return j > i && hits(p, q); }); });
+            var back = touching(sws, sa, -dy);
+            if (!clash && back.length === 1 && back[0].id === sb.id && layoutValid(sws, limits)) return { widgets: sws, changed: true };
         }
         for (var k = 1; k <= 60; k++) {
             var ny = w.y + dy * k;
@@ -5361,6 +5380,7 @@
         no_scope: 'The dashboard page is not open, so the editor was not opened.',
         not_switched: 'The dashboard did not open in time. Open it and press Edit.',
         no_toggle: 'This Domoticz version has no edit toggle. Open it and press Edit.',
+        stale: 'The dashboard could not be read again, so the editor was not opened. Open it and press Edit.',
         stuck: 'The editor did not open. Open the dashboard and press Edit.'
     };
     function startEditing(r, ok) {
@@ -5663,7 +5683,7 @@
 
     /* closing with layout edits takes a second press; true when the wizard closed */
     function askClose() {
-        if (!S || editedCount() === 0 || S.discardArmed) { close(); return true; }
+        if (!S || editedCount() === 0 || S.discardArmed || S.done || S.saved) { close(); return true; }
         S.discardArmed = true;
         S.msg = { kind: 'info', text: 'Press Escape or Close again to discard your layout edits.' };
         renderStatus(); announce(S.msg.text);

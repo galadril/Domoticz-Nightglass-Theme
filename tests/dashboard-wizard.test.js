@@ -1249,6 +1249,29 @@ later('makeLeaveEdit drives a fake DD scope', function () {
         ok(r.ok); return res(mk(scope({})).run());
     }).then(function (r) { eq(r.e.error, 'no_leave'); eq(log, []); });
 });
+later('makeOpenEditor: a same-id replace needs a fresh read', function () {
+    function flush() { return new Promise(function (r) { setImmediate(r); }); }
+    function res(p) { return p.then(function (v) { return { ok: true, v: v }; }, function (e) { return { ok: false, e: e }; }); }
+    function run(onShow, steps) {
+        var queue = [], sc = { editMode: false, isDirty: false, activeLayout: { id: 'L1' }, activeData: { v: 1 }, loading: false, error: null };
+        sc.toggleEditMode = function () { sc.editMode = !sc.editMode; };
+        var leave = function () { return Promise.resolve(true); };
+        var fn = P.makeOpenEditor(function () { return sc; }, function () { return function (f) { queue.push(f); }; }, function (f) { f(); }, leave, function (id) { onShow(sc, id); });
+        var p = res(fn('L1')), done = false; p.then(function () { done = true; });
+        function step(i) { return flush().then(function () { if (done) return p; if (steps && steps[i]) steps[i](sc); var f = queue.shift(); if (f) f(); return step(i + 1); }); }
+        return step(0).then(function (r) { r.sc = sc; return r; });
+    }
+    /* the read fails: loading goes true then false with sc.error set and the old layout left in place */
+    return run(function (sc) { sc.loading = true; sc.error = null; }, [function (sc) { sc.loading = false; sc.error = { status: 500 }; }]).then(function (r) {
+        eq([r.ok, r.e && r.e.error], [false, 'stale'], 'failed read rejects stale'); eq(r.sc.editMode, false, 'editor not opened');
+        /* nothing ever happens (the $location route did not change anything): times out as stale, not opened */
+        return run(function () { /* no-op show */ }, null);
+    }).then(function (r) {
+        eq([r.ok, r.e && r.e.error], [false, 'stale'], 'no fresh read at all is stale'); eq(r.sc.editMode, false);
+        /* a good read replaces activeLayout and activeData */
+        return run(function (sc) { sc.loading = true; }, [function (sc) { sc.activeLayout = { id: 'L1' }; sc.activeData = { v: 2 }; sc.loading = false; }]);
+    }).then(function (r) { ok(r.ok && r.v === true && r.sc.editMode === true, 'a fresh read opens the editor'); });
+});
 later('makeOpenEditor drives a fake DD scope', function () {
     /* a fake scope and a fake $timeout queue: tick() runs the oldest queued callback */
     function mk(o) {
@@ -4042,7 +4065,25 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     eq(P.nudge(row, 'd', 0, -1, Lr).widgets.filter(function (w) { return w.id === 'd'; })[0].y, 0, 'up trades places with the one above');
     eq(P.nudge(row, 'd', 0, -1, Lr).widgets.filter(function (w) { return w.id === 'a'; })[0].y, 2, 'the one above went down');
     var dn = P.nudge(tall, 'a', 0, 1, lim(tall));
-    ok(dn.changed && dn.widgets.filter(function (w) { return w.id === 'a'; })[0].y === 5 && dn.widgets.filter(function (w) { return w.id === 'b'; })[0].y === 2, 'down past a taller neighbour lands below it; it stays');
+    eq(pos(dn.widgets), ['a@0,3 6x2', 'b@0,0 6x3'], 'down swaps with the adjacent neighbour: it takes the top, the taller one rises');
+    /* vertical nudge is a swap with the adjacent widget only, and down undoes up */
+    var stk = [W('a', 0, 0, 6, 2), W('b', 0, 2, 6, 2), W('c', 0, 4, 6, 2)], Ls = lim(stk);
+    eq(pos(P.nudge(stk, 'b', 0, 1, Ls).widgets), ['a@0,0 6x2', 'b@0,4 6x2', 'c@0,2 6x2'], 'b down trades with c only');
+    eq(pos(P.nudge(stk, 'a', 0, 1, Ls).widgets), ['a@0,2 6x2', 'b@0,0 6x2', 'c@0,4 6x2'], 'a down trades with b only, c stays');
+    eq(pos(P.nudge(stk, 'b', 0, -1, Ls).widgets), ['a@0,2 6x2', 'b@0,0 6x2', 'c@0,4 6x2'], 'b up trades with a only');
+    var mix = [W('a', 0, 0, 6, 2), W('b', 0, 2, 6, 3), W('c', 0, 5, 6, 2), W('d', 0, 7, 6, 4)], Lm = lim(mix);
+    [stk, mix].forEach(function (st, si) {
+        var Lx = lim(st);
+        st.forEach(function (w) {
+            [[-1, 1], [1, -1]].forEach(function (d) {
+                var r1 = P.nudge(st, w.id, 0, d[0], Lx);
+                if (!r1.changed) return;
+                var r2 = P.nudge(r1.widgets, w.id, 0, d[1], Lx);
+                eq(pos(r2.widgets), pos(st), 'stack ' + si + ' ' + w.id + ' nudge ' + d[0] + ' then ' + d[1] + ' round trip');
+            });
+        });
+    });
+    eq(pos(P.nudge(mix, 'c', 0, -1, Lm).widgets), ['a@0,0 6x2', 'b@0,4 6x3', 'c@0,2 6x2', 'd@0,7 6x4'], 'mixed heights: c up, b drops below it, d stays');
     var stuck = P.nudge([W('a', 0, 0, 6, 2)], 'a', 0, 1, lim([W('a', 0, 0, 6, 2)]));
     eq([stuck.changed, stuck.reason], [false, 'blocked']);
     eq(P.nudge([W('a', 0, 0, 6, 2)], 'a', 0, -1, lim([W('a', 0, 0, 6, 2)])).reason, 'edge');
@@ -4101,6 +4142,30 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
         }
     });
     ok(checkedProp === 210);
+
+    /* fuzz: a vertical nudge that was a pure swap (two widgets, same columns and sizes) is undone by the opposite nudge */
+    var rtChecked = 0;
+    ['house', 'big', 'mixed'].forEach(function (fx) {
+        var f = FIXTURES[fx], res = P.generate(Object.assign({ plans: f.plans, devices: JSON.parse(JSON.stringify(f.devices)), scenes: f.scenes || [], registry: REG }, extraOf(f)), { template: 'overview' });
+        var ws = res.layout.widgets, LM = P.editLimitsMap(ws, REG, false);
+        for (var s = 0; s < 120; s++) {
+            var id = ws[rnd(ws.length)].id, dy = rnd(2) ? 1 : -1, r = P.nudge(ws, id, 0, dy, LM);
+            if (!r.changed) continue;
+            var moved = r.widgets.filter(function (w) { var o = ws.filter(function (b) { return b.id === w.id; })[0]; return o.x !== w.x || o.y !== w.y; });
+            var same = moved.every(function (w) { var o = ws.filter(function (b) { return b.id === w.id; })[0]; return o.x === w.x && o.w === w.w && o.h === w.h; });
+            function at(list, i) { return list.filter(function (w) { return w.id === i; })[0]; }
+            var other = moved.filter(function (w) { return w.id !== id; })[0];
+            var swapped = moved.length === 2 && same && other && (dy < 0 ? at(r.widgets, id).y === at(ws, other.id).y && other.y === at(ws, other.id).y + at(ws, id).h
+                : other.y === at(ws, id).y && at(r.widgets, id).y === at(ws, id).y + at(ws, other.id).h);
+            if (swapped) {
+                var back = P.nudge(r.widgets, id, 0, -dy, LM);
+                eq(pos(back.widgets), pos(ws), fx + ' step ' + s + ' swap nudge restored');
+                rtChecked++;
+            }
+            ws = r.widgets;
+        }
+    });
+    ok(rtChecked > 20, 'swap round trips were exercised: ' + rtChecked);
 
     /* gridCell */
     var g = { left: 100, top: 50, width: 580, padL: 8, padR: 8, padT: 8, gap: 4, rowH: 28, cols: 24, scale: 1 };
@@ -4249,6 +4314,7 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     ok(/E\.noClick = false/.test(pd) && !/NO_CLICK_MS/.test(src2) && /if \(E\.noClick\) return true/.test(src2) && !/E\.noClick = Date/.test(src2), 'the click after a cancelled drag is ignored until the next press (no timer)');
     ok(/target\.focus\(\{ preventScroll: true \}\)/.test(src2), 'renderPreview focuses without scrolling');
     ok(/function askClose\(\)/.test(src2) && /act === 'close'\) \{ if \(P\.mayClose\(S\)\) askClose\(\)/.test(src2) && /e\.target === root && P\.mayClose\(S\)\) askClose\(\)/.test(src2) && /editedCount\(\) === 0 \|\| S\.discardArmed/.test(src2) && /Press Escape or Close again to discard your layout edits/.test(src2), 'closing with edits takes a second press');
+    ok(/editedCount\(\) === 0 \|\| S\.discardArmed \|\| S\.done \|\| S\.saved\) \{ close\(\)/.test(src2), 'askClose does not arm the discard prompt after a save or replace');
     var ld = src2.slice(src2.indexOf('function loadData()'), src2.indexOf('function loadData()') + 2600);
     ok(/S\.editStash = null/.test(ld) && /The device data was reloaded; your preview edits were dropped/.test(ld), 'a data reload clears the stash and says so');
     ok(/function editRedo\(\)/.test(src2) && /E\.future = \[\]/.test(src2) && /act === 'ed-redo'/.test(src2) && /act === 'ed-tidy'/.test(src2), 'redo and tidy are wired');
