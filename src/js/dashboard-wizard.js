@@ -45,15 +45,15 @@
           desc: 'Pick the widgets and devices yourself, starting empty or from a template.' }
     ];
     /* What each template is: rooms (grouped by room, step 1 needs a room), panel (room side panel), summary (summary
-       lists), hero (hero row), built (sections come from a builder, not from rooms), post (sections after the rooms),
+       lists), hero (hero row: the Hero checkbox applies; heroFixed: the template always has one, so the box is checked and locked; heroLabel: its text), built (sections come from a builder, not from rooms), post (sections after the rooms),
        period (period chips), forceComfortable / noHeaders (the wall panel), panelOff (no room panel unless asked for: the wall panel). One table feeds the option rules below. */
     var TEMPLATE_DEF = {
-        overview:    { rooms: 1, panel: 1, summary: 1, hero: 1 },
+        overview:    { rooms: 1, panel: 1, summary: 1, hero: 1, heroLabel: 'Hero row: clock, outdoor temperature, power, thermostat' },
         lights:      { rooms: 1, panel: 1 },
         energy:      { built: 1 },
-        temperature: { rooms: 1, summary: 1, post: 'graphs', period: 1 },
+        temperature: { rooms: 1, summary: 1, post: 'graphs', period: 1, hero: 1, heroLabel: 'Hero row: thermostat and all-rooms chart' },
         weather:     { built: 1, period: 1 },
-        wallpanel:   { built: 1, panel: 1, panelOff: 1, forceComfortable: 1, noHeaders: 1 },
+        wallpanel:   { built: 1, panel: 1, panelOff: 1, forceComfortable: 1, noHeaders: 1, hero: 1, heroFixed: 1, heroLabel: 'Hero row: clock, weather, forecast, power (always shown)' },
         system:      { built: 1 },
         insights:    { built: 1, period: 1 },
         custom:      { built: 1, panel: 1, period: 1, custom: 1 }
@@ -952,7 +952,7 @@
            fitRow from the aligned split tables (6/12/18 and 8/16 edges, or the 4 grid with a gap of 2 or 4 at the end). The cost,
            most important first: a row of 6 or more empty columns, a row off the column families (only a widget's maxW makes that
            unavoidable), the number of rows (so a gap under 6 never costs a row), a lone item, the total gap, an uneven split. */
-        function planRows(items, h, per) {
+        function planRows(items, h, per, grow) {
             var n = items.length, memo = {}, sizes = SZ.filter(function (s) { return s <= per; });
             function best(at) {
                 if (at === n) return { cost: 0, parts: [] };
@@ -962,6 +962,8 @@
                     if (at + s > n) return;
                     var f = fitRow(items.slice(at, at + s), h, null, cols);
                     if (!f) return;
+                    /* the Temperature strip: a short last row (5 counters, 4 wide, 4 empty) takes the width on the column family instead */
+                    if (grow && f.gap > 0) { var g = growFit(items.slice(at, at + s), cols); if (g && g.gap === 0 && aligned(g.widths)) f = g; }
                     var rest = best(at + s);
                     if (!rest) return;
                     var cost = rest.cost + (f.gap >= GAP_MAX ? 1e7 : 0) + (aligned(f.widths) ? 0 : 1e5) + 1000 + (s === 1 && n > 1 ? 300 : 0) + f.gap * 10 + s * s;
@@ -974,7 +976,7 @@
         }
         function chunked(band, items, h) {
             if (!items.length) return;
-            var res = planRows(items, h, bandPerRow(band, o));
+            var res = planRows(items, h, bandPerRow(band, o), band === 'kpi' && !!o && o.template === 'temperature');
             if (!res) { items.forEach(function (it) { single(band, it, h); }); return; }
             var pos = 0;
             res.parts.forEach(function (p) { push(band, h, items.slice(pos, pos + p.n), p.fit); pos += p.n; });
@@ -1619,6 +1621,11 @@
         temps.slice(0, INSIGHTS_OVERLAY).forEach(function (it, i) { cc['device' + (i + 1)] = String(it.idx); cc['metric' + (i + 1)] = 'te'; });
         return cc;
     }
+    /* the sensors past the chart's limit are not in it: say so (they may still be shown elsewhere) */
+    function overlayCapNote(temps, skipped) {
+        if (!skipped) return;
+        temps.slice(INSIGHTS_OVERLAY).forEach(function (it) { skipped.push({ idx: it.idx, name: it.name, reason: 'Not in the all-rooms chart (' + INSIGHTS_OVERLAY + ' max)' }); });
+    }
     function tempOverlay(K, temps, title, period) {
         return K.mk('custom-chart', 'chart', null, overlayConfig(temps, title, period), { name: title });
     }
@@ -1644,12 +1651,13 @@
     /* Room temperature charts (Insights Climate, the Temperature goal's Graphs): one temperature-graph for each of the
        first INSIGHTS_ROOMS rooms that has a temperature sensor, then one chart over the sensors. devItems: sorted
        device items, accept(it) leaves sensors out (Temperature leaves the outdoor ones out). Entries may be null. */
-    function roomTempCharts(K, devItems, o, plans, accept, noOverlay, maxRooms) {
+    function roomTempCharts(K, devItems, o, plans, accept, noOverlay, maxRooms, skipped) {
         var period = o.period, ir = indoorTemps(devItems, o, plans, accept, maxRooms), rooms = ir.rooms, temps = ir.temps;
         var out = rooms.map(function (rm) {
             return devChart(K, rm.it, 'temperature-graph', DD_FILTER.temp,
                             { deviceIdx: rm.it.idx, chartType: PERIOD_MAP.temp[period], title: headerText(rm.plan.name, 'Room') });
         });
+        if (!noOverlay && temps.length >= 2 && K.has('custom-chart')) overlayCapNote(temps, skipped);
         temps = temps.slice(0, INSIGHTS_OVERLAY);
         if (!noOverlay && temps.length >= 2 && K.has('custom-chart')) out.push(tempOverlay(K, temps, 'Temperatures', period));
         return out;
@@ -1662,9 +1670,9 @@
     }
     /* Temperature template, post section "Graphs": a temperature-graph for the first rooms with an indoor sensor and one
        chart over the sensors. src is the device list before the combo pairing; returns sections (maybe none). */
-    function temperatureGraphs(src, o, registry, plans, outdoor, noOverlay) {
+    function temperatureGraphs(src, o, registry, plans, outdoor, noOverlay, skipped) {
         var K = baseKit(src, o, registry), devItems = K.devItems.slice().sort(cmpItems);
-        var items = roomTempCharts(K, devItems, o, plans, function (it) { return !outdoor[it.idx]; }, noOverlay).filter(Boolean);
+        var items = roomTempCharts(K, devItems, o, plans, function (it) { return !outdoor[it.idx]; }, noOverlay, undefined, skipped).filter(Boolean);
         if (items.length) K.section('temperature-graphs', 'Graphs', [{ band: 'chart', items: items }]);
         return K.secs.map(function (s) { s.energy = true; return s; });
     }
@@ -1707,10 +1715,10 @@
             if (!(has('energy-chart') && DD_FILTER.counter(r.dev))) skipped.push({ idx: r.idx, name: r.name, reason: 'No widget type available for this meter' });
             return null;
         });
-        var outside = K.live('outside');
+        var outside = K.live('outside'), overKpi = null;
         if (outside && DD_FILTER.temp(outside.dev) && DD_FILTER.numeric(outside.dev) && has('stat-counter')) {
             if (today.filter(Boolean).length < INSIGHTS_KPIS) today.push(mk('stat-counter', 'temp', outside, { deviceIdx: outside.idx, label: 'Outside', showGraph: true }));
-            else skipped.push({ idx: outside.idx, name: outside.name, reason: 'Over the KPI row limit (' + INSIGHTS_KPIS + ')' });
+            else overKpi = outside;   /* reported below, unless the Climate chart shows it */
         }
         var kpis = assignBands(today.filter(Boolean), 'insights', o, true);
 
@@ -1734,7 +1742,12 @@
         if (secs.length && secs[secs.length - 1].key === 'insights-energy') secs[secs.length - 1].cap = INSIGHTS_KPIS + INSIGHTS_METERS + 3;   /* the KPI row and the charts: what two sections held before */
 
         /* Climate: the temperature graph of the first room that has a sensor, then one chart over the sensors (12 | 12) */
-        var climate = roomTempCharts(K, devItems, o, plans, always, false, 1);
+        var climate = roomTempCharts(K, devItems, o, plans, always, false, 1, skipped);
+        if (overKpi) {
+            /* the Outside reading that found no KPI slot is still in the Climate chart when that chart lists it: then nothing is missing */
+            var graphed = climate.some(function (w) { return w && w.widget === 'custom-chart' && w.config && Object.keys(w.config).some(function (k) { return /^device\d+$/.test(k) && String(w.config[k]) === String(overKpi.idx); }); });
+            if (!graphed) skipped.push({ idx: overKpi.idx, name: overKpi.name, reason: 'Over the KPI row limit (' + INSIGHTS_KPIS + ')' });
+        }
 
         /* Weather: rain, wind (and its direction), barometer with its 24 hour graph */
         function first(filter) { return devItems.filter(function (it) { return filter(it.dev); })[0] || null; }
@@ -2408,12 +2421,12 @@
            stat-counters, at most 8 wide, is never left with a wide gap); it replaces the quick-stat list */
         var strip = [];
         if (tempTpl && eligible.length >= STAT_MIN_STRIP && hasType('stat-counter', registry)) {
-            strip = sensors.slice(0, ROOM_CAP).map(function (it) {
+            strip = sensors.slice(0, STAT_CAP).map(function (it) {
                 return Object.assign({}, it, { widget: 'stat-counter', compact: false, wide: false, limits: null, section: 'summary-temps',
                                                config: { deviceIdx: it.idx, label: it.name, showGraph: true } });
             });
-            var stripSec = { key: 'summary-temps', title: statTitle, items: strip, bands: [{ band: 'kpi', items: strip }], energy: true };
-            var kept = sensors.slice(0, ROOM_CAP);
+            var stripSec = { key: 'summary-temps', title: statTitle, items: strip, bands: [{ band: 'kpi', items: strip }], energy: true, keepOrder: true, cap: STAT_CAP };   /* room order, as indoorTemps and the all-rooms chart list them */
+            var kept = sensors.slice(0, STAT_CAP);
             out.push({ pool: without(kept), sections: [stripSec] });
         } else if (statCfg) out.push({ pool: without(sensors), sections: [sec('summary-stat', statTitle, mkStat('summary-stat'), 'list', true)] });
         if (actCfg) {
@@ -2510,7 +2523,7 @@
 
         /* hero row (overview only) */
         var hero = [];
-        if (o.template === 'overview' && o.hero) {
+        if (o.template === 'overview' && def.hero && o.hero) {
             var OUT = RE_OUT;
             var sorted = pool.slice().sort(cmpItems);
             var outItem = sorted.filter(function (it) {
@@ -2535,14 +2548,13 @@
         /* Temperature: the hero row is a combo thermostat beside one chart of every room's temperature (the room graphs below it
            are then three, side by side) */
         var tempHero = false;
-        if (o.template === 'temperature' && o.hero && hasType('custom-chart', registry)) {
-            var tcombo = pool.filter(function (it) { return it.role === 'combo' && it.widget === 'combo-thermostat'; })
-                .sort(function (a, b) {
-                    var pa = a.plans.length ? planById[a.plans[0]].rank : 1e9, pb = b.plans.length ? planById[b.plans[0]].rank : 1e9;
-                    return (pa - pb) || cmpItems(a, b);
-                })[0];
+        if (o.template === 'temperature' && def.hero && o.hero && hasType('custom-chart', registry)) {
+            var tcombos = pool.filter(function (it) { return it.role === 'combo' && it.widget === 'combo-thermostat'; });
+            /* exactly one: a second thermostat would sit 8 wide beside a 12 wide tile and leave a gap of 4 */
+            var tcombo = tcombos.length === 1 ? tcombos[0] : null;
             var tall = indoorTemps((graphSrc || []).slice().sort(cmpItems), o, prep.plans, function (it) { return !outdoor[it.idx]; }).temps;
             if (tcombo && tall.length >= 2) {
+                overlayCapNote(tall, skipped);
                 var tchart = synthItem('custom-chart', 'chart', 'Temperatures', overlayConfig(tall, 'Temperatures', o.period), 'hero');
                 tcombo.hero = 'item'; tcombo.compact = false; tchart.hero = 'item';
                 hero = [tcombo, tchart];
@@ -2622,7 +2634,7 @@
                section (Unassigned, Energy, or a room when dz-room is unknown) is trimmed and the
                rest is reported as not placed. */
             sections.forEach(function (s) {
-                s.items.sort(cmpItems);
+                if (!s.keepOrder) s.items.sort(cmpItems);
                 if (s.custom) return;   /* custom: the user chose these; only the widget cap applies */
                 var forced = allRooms && s.key !== 'unassigned' && !s.energy && s.plan && hasType('dz-room', registry);
                 var secCap = s.cap || ROOM_CAP;
@@ -2683,7 +2695,7 @@
            plain layout stays unless one is strictly shorter. */
         var chosen = null, post = null;
         if (def.post === 'graphs' && hasType('temperature-graph', registry)) {
-            post = temperatureGraphs(graphSrc, o, registry, prep.plans, outdoor, tempHero);
+            post = temperatureGraphs(graphSrc, o, registry, prep.plans, outdoor, tempHero, skipped);
         }
         if (!built && o.summaryLists && def.summary) {
             var cands = summaryCandidates(pool, o, registry, prep);
@@ -3257,7 +3269,11 @@
        only uses rooms for its Climate section, which is dropped when none is picked) */
     function roomsRequired(goal) { return !!defOf(goal).rooms; }
     /* the Summary lists option belongs to the Overview and Climate goals */
+    /* the room panel setting a goal starts with, until the user picks one: off for the wall panel, auto for the rest */
+    function defaultRoomPanel(goal) { return defOf(goal).panelOff ? 'off' : 'auto'; }
     function summaryOptionApplies(goal) { return !!defOf(goal).summary; }
+    /* the Hero checkbox of a goal: { applies, fixed, label }; a goal without a hero row has no box to use */
+    function heroOption(goal) { var d = defOf(goal); return { applies: !!d.hero && !d.heroFixed, fixed: !!d.heroFixed, label: d.heroLabel || 'Hero row (Overview and Temperature)' }; }
     var EMPTY_TEXT = {
         insights: 'There is nothing to chart yet. Insights needs energy meters, temperature sensors or weather sensors (rain, wind, barometer). Go back and pick more rooms or another goal.',
         temperature: 'No indoor temperature sensors or thermostats match these choices. Outdoor sensors are in Weather. Go back and pick more rooms or another goal.',
@@ -3976,7 +3992,7 @@
         saveChoicesMarkup: saveChoicesMarkup, replaceConfirmMarkup: replaceConfirmMarkup, undoBlockMarkup: undoBlockMarkup, widgetCount: widgetCount,
         PERIOD_MAP: PERIOD_MAP, PERIODS: PERIODS, DEFAULT_PERIOD: DEFAULT_PERIOD, TEMPLATES: TEMPLATES, energyKit: energyKit, buildInsights: buildInsights,
         PERIOD_NOTE: PERIOD_NOTE, emptyText: emptyText, periodChips: periodChips, periodChipsFor: periodChipsFor, roomsRequired: roomsRequired,
-        WIDGET_SPECS: WIDGET_SPECS, TYPE_LABEL: TYPE_LABEL, summaryOptionApplies: summaryOptionApplies,
+        WIDGET_SPECS: WIDGET_SPECS, TYPE_LABEL: TYPE_LABEL, summaryOptionApplies: summaryOptionApplies, heroOption: heroOption, defaultRoomPanel: defaultRoomPanel,
         outdoorOf: outdoorOf, forecastLocationFrom: forecastLocationFrom, isAdmin: isAdmin, camerasUsable: camerasUsable, goalAvailable: goalAvailable, actionsRows: actionsRows, actionsFit: actionsFit, availComputes: function () { return availComputes; },
         goalCardsMarkup: goalCardsMarkup, TEMPLATE_DEF: TEMPLATE_DEF, resultEmpty: resultEmpty, defOf: defOf,
         STEP_DEF: STEP_DEF, stepsFor: stepsFor, instanceMode: instanceMode, normaliseSelection: normaliseSelection, stripPickKeys: stripPickKeys, PICK_KEY_RE: PICK_KEY_RE, CONFIG_KEYS: CONFIG_KEYS,
@@ -4295,14 +4311,14 @@
             return '<label class="dzw-check"><input type="checkbox" data-opt="' + key + '" data-k="opt-' + key + '"' + (on ? ' checked' : '') +
                    (disabled ? ' disabled' : '') + '> <span>' + label + '</span></label>';
         }
-        var wall = S.goal === 'wallpanel';
+        var wall = S.goal === 'wallpanel', heroOpt = P.heroOption(S.goal);
         var h = '<div class="dzw-field"><span class="dzw-label" id="dzw-dens">Density</span><div class="dzw-chips" role="group" aria-labelledby="dzw-dens">' +
             chip('data-act="density" data-v="comfortable" data-k="dens-c"', S.density === 'comfortable' || wall, 'Comfortable', wall) +
             chip('data-act="density" data-v="dense" data-k="dens-d"', S.density === 'dense' && !wall, 'Dense', wall) + '</div></div>' +
             '<div class="dzw-field">' +
             check('compact', 'Compact tiles for plain on/off switches, push buttons, contacts, motion sensors and sensors (temperature, weather, meters)', S.compact) +
             check('headers', 'Section headers (room names)', S.headers && !wall, wall) +
-            check('hero', 'Hero row (clock, outdoor temperature, power, thermostat; Overview only)', S.hero, S.goal !== 'overview') +
+            check('hero', escUi(heroOpt.label), heroOpt.fixed || S.hero, !heroOpt.applies) +
             check('summaryLists', 'Summary lists (a list of sensors and a scenes block; Overview and Temperature only)', S.summaryLists, !P.summaryOptionApplies(S.goal)) +
             '</div>' + panelOptionsHtml(S) +
             '<div class="dzw-field"><label class="dzw-label" for="dzw-cap">Widget limit (24 to 48)</label>' +
@@ -4666,7 +4682,7 @@
         else if (act === 'back') go(S.step - 1);
         else if (act === 'next') go(S.step + 1);
         else if (act === 'retry') loadData();
-        else if (act === 'goal') { if (t.getAttribute('data-off') === '1' || P.goalAvailable(v, genData())) return; S.goal = v; S.nameTouched = false; if (!S.rpanTouched) S.roomPanel = v === 'wallpanel' ? 'off' : 'auto'; render(); }
+        else if (act === 'goal') { if (t.getAttribute('data-off') === '1' || P.goalAvailable(v, genData())) return; S.goal = v; S.nameTouched = false; if (!S.rpanTouched) S.roomPanel = P.defaultRoomPanel(v); render(); }
         else if (act === 'plan') {
             var all = allPlanIdx(), cur = S.plans ? S.plans.slice() : all.slice(), i = cur.indexOf(v);
             if (i >= 0) cur.splice(i, 1); else cur.push(v);

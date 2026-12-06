@@ -2302,7 +2302,7 @@ eq(P.pruneExclude(null, ['p1']), []);
     var bigIn = { plans: FIXTURES.big.plans, devices: FIXTURES.big.devices, scenes: FIXTURES.big.scenes, registry: REG };
     var bigOn = P.generate(bigIn, { template: 'temperature', density: 'dense' }), bigOff = P.generate(bigIn, { template: 'temperature', density: 'dense', summaryLists: false });
     ok(rowsMax(bigOn) <= rowsMax(bigOff), 'temperature big: ' + rowsMax(bigOn) + ' vs ' + rowsMax(bigOff));
-    eq([rowsMax(bigOn), rowsMax(bigOff)], [15, 18], 'temperature big: the strip is shorter, so it wins (the graphs add the same rows to both)');
+    eq([rowsMax(bigOn), rowsMax(bigOff)], [13, 18], 'temperature big: the strip is shorter (it holds up to 16 sensors), so it wins (the graphs add the same rows to both)');
     ok(bigOn.layout.widgets.some(function (w) { return w.type === 'stat-counter'; }), 'the stat-counter strip is taken when strictly shorter');
 
     /* sensors and scenes folded into a list are reported, with the list named; the invariant holds */
@@ -3727,6 +3727,120 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     eq(Object.keys(ne.specs[0].config), ['compact']);
     ok(({}).polluted === undefined && ({}).polluted2 === undefined && ne.specs[0].config.polluted === undefined, 'no pollution');
     ok(!Object.prototype.hasOwnProperty.call(ne.specs[0].config, 'constructor') && !Object.prototype.hasOwnProperty.call(ne.specs[0].config, 'prototype'), 'constructor/prototype dropped');
+})();
+
+/* ── review fixes after design cycle 2: the hero flag, one thermostat lifted, the chart cap note, strip order and fill, Insights KPIs ── */
+(function () {
+    function gen(fx, o, extra) { return P.generate(Object.assign({ plans: fx.plans, devices: JSON.parse(JSON.stringify(fx.devices)), scenes: fx.scenes || [], registry: REG }, extraOf(fx), extra || {}), o || {}); }
+    function boxes(r) { return r.layout.widgets.map(function (w) { return [w.type, w.x, w.y, w.w, w.h]; }); }
+    function of(r, t) { return r.layout.widgets.filter(function (w) { return w.type === t; }); }
+    function gaps(r) { return r.warnings.filter(function (w) { return w.gap; }); }
+    var TP = [{ idx: '2', Name: 'Living', Order: '1' }, { idx: '3', Name: 'Kitchen', Order: '2' }, { idx: '4', Name: 'Bedroom', Order: '3' }];
+    function tdev(idx, name, plan) { return dev(idx, name, 'Temp', 'LaCrosse', null, [plan]); }
+    function sp(idx, name, plan) { return dev(idx, name, 'Setpoint', 'SetPoint', null, [plan]); }
+    var T3 = [tdev(1, 'Living temp', 2), sp(2, 'Living setpoint', 2), tdev(3, 'Kitchen temp', 3), tdev(4, 'Bedroom temp', 4)];
+
+    /* the Hero option is a property of the template */
+    eq(['overview', 'temperature', 'wallpanel', 'lights', 'energy', 'custom'].map(function (g) { var h = P.heroOption(g); return [g, h.applies, h.fixed]; }),
+       [['overview', true, false], ['temperature', true, false], ['wallpanel', false, true], ['lights', false, false], ['energy', false, false], ['custom', false, false]], 'which goals own a Hero box');
+    ok(/thermostat and all-rooms chart/.test(P.heroOption('temperature').label) && /clock, outdoor temperature, power, thermostat/.test(P.heroOption('overview').label) && /clock, weather, forecast, power/.test(P.heroOption('wallpanel').label), 'the label names what the hero row holds');
+    ok(P.TEMPLATE_DEF.temperature.hero === 1 && P.TEMPLATE_DEF.overview.hero === 1 && !P.TEMPLATE_DEF.lights.hero, 'TEMPLATE_DEF carries the hero flag');
+
+    /* Temperature hero: the thermostat 8 beside the all-rooms chart 16, the three room graphs 8 / 8 / 8 below, and nothing else */
+    var th = gen({ plans: TP, devices: T3 }, { template: 'temperature', density: 'dense' });
+    eq(boxes(th), [["combo-thermostat",0,0,8,3],["custom-chart",8,0,16,3],["dz-device",0,3,12,3],["dz-device",12,3,12,3],["temperature-graph",0,6,8,3],["temperature-graph",8,6,8,3],["temperature-graph",16,6,8,3]], 'temperature hero and three graphs');
+    eq(gaps(th), [], 'temperature hero: no gap');
+    var thOff = gen({ plans: TP, devices: T3 }, { template: 'temperature', density: 'dense', hero: false });
+    ok(of(thOff, 'custom-chart')[0].y > 0, 'hero off: the chart is not in the top row');
+    eq(boxes(thOff), [["combo-thermostat",0,0,8,3],["dz-device",8,0,8,3],["dz-device",16,0,8,3],["text-note",0,3,24,1],["temperature-graph",0,4,12,3],["temperature-graph",12,4,12,3],["temperature-graph",0,7,12,3],["custom-chart",12,7,12,3]], 'temperature hero off');
+
+    /* two thermostats: none is lifted into the hero row (it would leave a gap of 4 beside a 12 wide tile) */
+    var T4 = T3.concat([sp(5, 'Bedroom setpoint', 4)]);
+    ['dense', 'comfortable'].forEach(function (d) {
+        var r2 = gen({ plans: TP, devices: T4 }, { template: 'temperature', density: d });
+        eq(gaps(r2), [], 'two thermostats, ' + d + ': no gap warning');
+        ok(of(r2, 'combo-thermostat').length === 2 && of(r2, 'custom-chart').every(function (w) { return w.y > 0; }), 'two thermostats, ' + d + ': both stay in their rooms, the chart is not lifted');
+    });
+    eq(boxes(gen({ plans: TP, devices: T4 }, { template: 'temperature', density: 'dense' })), [["combo-thermostat",0,0,8,3],["dz-device",8,0,8,3],["combo-thermostat",16,0,8,3],["text-note",0,3,24,1],["temperature-graph",0,4,12,3],["temperature-graph",12,4,12,3],["temperature-graph",0,7,12,3],["custom-chart",12,7,12,3]], 'two thermostats layout');
+
+    /* the all-rooms chart holds 10 sensors; the others are reported */
+    var many = []; for (var i = 0; i < 12; i++) many.push(tdev(20 + i, 'Probe ' + String.fromCharCode(65 + i), 2 + (i % 3)));
+    var cap = gen({ plans: TP, devices: many }, { template: 'temperature' });
+    eq(cap.skipped.filter(function (s) { return /all-rooms chart/.test(s.reason); }).map(function (s) { return [s.idx, s.reason]; }), [["28","Not in the all-rooms chart (10 max)"],["31","Not in the all-rooms chart (10 max)"]], 'sensors past the chart limit are listed');
+    eq(gen({ plans: TP, devices: many.slice(0, 10) }, { template: 'temperature' }).skipped.filter(function (s) { return /all-rooms chart/.test(s.reason); }), [], 'ten sensors: nothing to report');
+
+    /* the strip is in room order and fills its last row on the column family */
+    var strip = [];
+    for (i = 0; i < 14; i++) strip.push(tdev(40 + i, 'Sensor ' + String.fromCharCode(90 - i), 2 + (i % 3)));
+    ['dense', 'comfortable'].forEach(function (d) {
+        var r = gen({ plans: TP, devices: strip }, { template: 'temperature', density: d }), cs = of(r, 'stat-counter');
+        eq(cs.length, 14, '14 sensors, ' + d + ': all in the strip');
+        eq(cs.map(function (w) { return +w.config.deviceIdx; }), [52,49,46,43,40,53,50,47,44,41,51,48,45,42], '14 sensors, ' + d + ': room order (Living, Kitchen, Bedroom), then name');
+        eq(gaps(r), [], '14 sensors, ' + d + ': no gap warning');
+    });
+    for (var n = 3; n <= 16; n++) {
+        var ds = []; for (i = 0; i < n; i++) ds.push(tdev(60 + i, 'S' + (i < 10 ? '0' : '') + i, 2 + (i % 3)));
+        eq(gaps(gen({ plans: TP, devices: ds }, { template: 'temperature' })), [], n + ' sensors: the strip leaves no gap');
+    }
+
+    /* wall panel: hero of clock, weather, forecast and the P1 power, four 6 wide; the box is locked on */
+    var WX = FIXTURES.outdoorES;
+    var wpe = gen(Object.assign({}, WX, { devices: WX.devices.concat([dev(900, 'Power', 'P1 Smart Meter', 'Energy', null, [0])]), forecastLocation: true }), { template: 'wallpanel' });
+    eq(boxes(wpe).slice(0, 4), [["clock",0,0,6,3],["weather",6,0,6,3],["weather-forecast",12,0,6,3],["p1-electricity",18,0,6,3]], 'wall panel hero with P1 power');
+    eq(boxes(gen(Object.assign({}, WX, { forecastLocation: true }), { template: 'wallpanel', hero: false })).slice(0, 3), boxes(gen(Object.assign({}, WX, { forecastLocation: true }), { template: 'wallpanel' })).slice(0, 3), 'the wall panel hero does not depend on the option');
+
+    /* wall panel, default (panel off), 16 scenes: no row holds a 16 line block, so the block holds what the favourites row does and the rest are
+       tiles; every scene is placed or reported with the limit, none is lost silently */
+    var W16 = [
+        [["clock",0,0,8,3],["weather",8,0,8,3],["weather-forecast",16,0,8,3],["dz-device",0,3,4,3],["dz-scene",4,3,4,3],["dz-scene",8,3,4,3],["dz-scene",12,3,4,3],["quick-actions",16,3,4,3],["dz-scene",0,6,6,3],["dz-scene",6,6,6,3],["dz-scene",12,6,6,3],["dz-scene",18,6,6,3],["dz-scene",0,9,8,3],["dz-device",8,9,8,3],["dz-device",16,9,8,3]],
+        [["clock",0,0,8,3],["weather",8,0,8,3],["weather-forecast",16,0,8,3],["camera-feed",0,3,6,4],["camera-feed",6,3,6,4],["camera-feed",12,3,6,4],["quick-actions",18,3,6,4],["dz-device",0,7,6,3],["dz-scene",6,7,6,3],["dz-scene",12,7,6,3],["dz-scene",18,7,6,3],["dz-scene",0,10,8,3],["dz-scene",8,10,8,3],["dz-scene",16,10,8,3],["dz-device",0,13,12,2],["dz-device",12,13,12,2]]
+    ];
+    var sc16 = []; for (i = 0; i < 16; i++) sc16.push({ idx: String(300 + i), Name: 'Sc' + (i < 10 ? '0' : '') + i, Type: 'Scene' });
+    [[], null].forEach(function (cams, ci) {
+        var w16 = gen(Object.assign({}, FIXTURES.outdoor, cams ? { scenes: sc16, cameras: cams } : { scenes: sc16 }), { template: 'wallpanel' });
+        var lost = w16.skipped.filter(function (s) { return /^Sc\d/.test(s.name); }), placed = of(w16, 'quick-actions').reduce(function (a, w) { return a + w.config.actions.length; }, 0) + of(w16, 'dz-scene').length;
+        eq([placed, lost.length, placed + lost.length], [13,3,16], '16 scenes: placed, reported, total');
+        ok(lost.every(function (s) { return /^Over the scenes limit \(\d+\)$/.test(s.reason); }), '16 scenes: the reason is the limit');
+        eq(gaps(w16).filter(function (g) { return g.gap >= 6; }), [], '16 scenes: no wide gap');
+        eq(boxes(w16), W16[ci], '16 scenes boxes');
+    });
+
+    /* Insights: six KPIs at most; Outside is in the Climate chart, so it is not reported as missing */
+    var OWN = FIXTURES.ownerish, ES = { idP1: 1417, idSolar: '1661', idGas: 1434, idWater: 1536, idOutsideTempSensor: 1452 };
+    var ins = P.generate({ plans: OWN.plans, devices: JSON.parse(JSON.stringify(OWN.devices)), scenes: [], registry: REG, energySettings: ES }, { template: 'insights' });
+    eq(boxes(ins), [["text-note",0,0,24,1],["stat-counter",0,1,4,2],["kwh-summary",4,1,4,2],["gas-summary",8,1,4,2],["stat-counter",12,1,4,2],["stat-counter",16,1,4,2],["stat-counter",20,1,4,2],["energy-chart",0,3,12,3],["energy-chart",12,3,12,3],["energy-chart",0,6,12,3],["energy-chart",12,6,12,3],["energy-chart",0,9,12,3],["energy-chart",12,9,12,3],["temperature-graph",0,12,12,3],["baro",12,12,12,3]], 'insights boxes');
+    eq(of(ins, 'stat-counter').concat(of(ins, 'kwh-summary'), of(ins, 'gas-summary'), of(ins, 'p1-electricity'), of(ins, 'water-summary')).filter(function (w) { return w.y === of(ins, 'stat-counter')[0].y; }).length <= 6, true, 'at most 6 KPIs in the row');
+    eq(boxes(ins).filter(function (x) { return x[2] === 1 && x[0] !== 'text-note'; }).length, 6, 'the KPI row holds six (the cap), one of them the Outside counter');
+    eq(ins.skipped.filter(function (s) { return /KPI row/.test(s.reason); }), [{"idx":"1452","name":"Buiten","reason":"Over the KPI row limit (6)"}], 'Outside with no second sensor: it has no chart, so it is reported');
+    var insT = P.generate({ plans: OWN.plans, devices: JSON.parse(JSON.stringify(OWN.devices)).concat([tdev(3000, 'Living temp', 2)]), scenes: [], registry: REG, energySettings: ES }, { template: 'insights' });
+    eq(of(insT, 'custom-chart').length, 1, 'with a second sensor the Climate chart lists the sensors');
+    ok(of(insT, 'custom-chart')[0].config.device1 === '3000' || of(insT, 'custom-chart')[0].config.device2 === '3000', 'the chart lists the indoor sensor');
+    eq(insT.skipped.filter(function (s) { return /KPI row/.test(s.reason); }), [], 'Outside is in the Climate chart: not listed as left out');
+
+    /* Custom round trip of the new configs: the all-rooms chart and the stat-counter strip load into Custom and build back as they were */
+    var rtData = { plans: TP, devices: JSON.parse(JSON.stringify(T3.concat(strip))), scenes: [], registry: REG };
+    var rtO = { density: 'dense', headers: true, roomPanel: 'auto', cap: 48, period: 'month' };
+    var rtGen = P.generate(rtData, Object.assign({ template: 'temperature' }, rtO));
+    var rtSel = P.selectionFromResult(rtGen, 'temperature');
+    var rtBack = P.buildCustom(rtData, rtSel, rtO);
+    function cfgs(r, t) { return of(r, t).map(function (w) { return w.config; }).sort(function (a, b) { return JSON.stringify(a) < JSON.stringify(b) ? -1 : 1; }); }
+    ok(of(rtGen, 'custom-chart').length >= 1 && of(rtGen, 'stat-counter').length >= 3, 'the round trip has a chart and a strip to carry');
+    eq(cfgs(rtBack, 'custom-chart'), cfgs(rtGen, 'custom-chart'), 'custom-chart config round trip (device1..N, metric te, range, title, showLegend)');
+    /* the strip's label is the device name, which Custom does not keep as a setting: an empty label shows the name in DD */
+    eq(cfgs(rtBack, 'stat-counter'), cfgs(rtGen, 'stat-counter').map(function (c) { return Object.assign({}, c, { label: '' }); }), 'stat-counter config round trip (device, showGraph; the name label stays the device name)');
+    ok(cfgs(rtBack, 'stat-counter').every(function (c) { return c.showGraph === true && c.deviceIdx; }), 'stat-counters keep showGraph');
+    var rtChart = cfgs(rtBack, 'custom-chart')[0];
+    ok(rtChart.metric1 === 'te' && rtChart.range === 'month' && rtChart.showLegend === true && rtChart.device1, 'the chart keeps its metric, range and legend');
+    /* the hero chart too (a loaded hero chart is a plain chart in Custom) */
+    var rtH = P.generate({ plans: TP, devices: JSON.parse(JSON.stringify(T3)), scenes: [], registry: REG }, { template: 'temperature', density: 'dense' });
+    var rtHb = P.buildCustom({ plans: TP, devices: JSON.parse(JSON.stringify(T3)), scenes: [], registry: REG }, P.selectionFromResult(rtH, 'temperature'), rtO);
+    eq(cfgs(rtHb, 'custom-chart'), cfgs(rtH, 'custom-chart'), 'the hero chart round trips');
+
+    /* goal switch: the room panel default follows the goal until the user picks one */
+    eq(['overview', 'lights', 'temperature', 'wallpanel', 'custom'].map(P.defaultRoomPanel), ['auto', 'auto', 'auto', 'off', 'auto'], 'the default room panel per goal');
+    eq(gen(WX, { template: 'wallpanel' }).panel, null, 'wall panel: no room panel by default');
+    ok(gen(WX, { template: 'wallpanel', roomPanel: P.defaultRoomPanel('wallpanel') }).layout.widgets.every(function (w) { return w.type !== 'dz-room'; }), 'the default for the wall panel has no rooms');
+    ok(gen(FIXTURES.house, { template: 'overview', roomPanel: P.defaultRoomPanel('overview') }).panel !== null, 'overview default: the panel is on');
 })();
 
 console.log('dashboard-wizard tests passed: ' + checks + ' checks');
