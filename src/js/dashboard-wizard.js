@@ -649,8 +649,21 @@
     var HERO_TALL = /^(combo-thermostat|setpoint|gauge|p1-electricity)$/;
     /* bands are stacked in this order; restrictBands rebuilds a section's bands in it too */
     var BAND_ORDER = ['now', 'health', 'cams', 'flow', 'feature', 'kpi', 'tile', 'compact', 'list', 'text', 'pair', 'chart', 'room'];   /* list before text: a text sensor fills the gap beside a narrow list */
-    var SPLITS = { 1: [[24]], 2: [[12, 12], [8, 16], [16, 8]], 3: [[8, 8, 8]], 4: [[6, 6, 6, 6]], 5: [[5, 5, 5, 5, 4]], 6: [[4, 4, 4, 4, 4, 4]] };
+    /* Column edges land on the 6/12/18 family or the 8/16 family: 4 is [6,6,6,6], 3 is [8,8,8], 2 is [12,12]. A row of 5 would
+       need edges off both families (5/5/5/5/4), so rows are planned from SPLIT_SIZES (no 5) and 5 is two rows (3 + 2); SPLITS[5]
+       stays for a caller that forces five into one row. 6 in a dense row is the regular 4-grid. */
+    var SPLITS = { 1: [[24]], 2: [[12, 12], [8, 16], [16, 8]], 3: [[8, 8, 8]], 4: [[6, 6, 6, 6]], 5: [[6, 6, 4, 4, 4]], 6: [[4, 4, 4, 4, 4, 4]] };
     var ROW_SIZES = [6, 5, 4, 3, 2, 1];
+    var SPLIT_SIZES = [6, 4, 3, 2, 1];
+    var SHORT_CELLS = 3, SHORT_ROWS = 6;   /* a short section: one row of at most 3 widgets; a shared header covers at most 6 rows */
+    var GAP_MAX = 6;   /* a row never leaves this many empty columns or more when a re-pack can avoid it */
+    /* the main area beside a side panel (24 - panel width): hand written tables, the scaled 24 splits give 5/5/4/4 and 9/9 */
+    var NARROW = {
+        18: { sizes: [3, 2, 1], splits: { 1: [[18]], 2: [[12, 6], [6, 12]], 3: [[6, 6, 6]] }, pair: [[6, 12], [12, 6]], feature: { 1: [[18]], 2: [[12, 6], [6, 12]], 3: [[6, 6, 6]], 4: [[6, 4, 4, 4]] } },
+        16: { sizes: [4, 3, 2, 1], splits: { 1: [[16]], 2: [[8, 8]], 3: [[8, 4, 4], [4, 4, 8]], 4: [[4, 4, 4, 4]] }, pair: [[4, 12], [12, 4], [8, 8]], feature: { 1: [[16]], 2: [[8, 8]], 3: [[8, 4, 4]], 4: [[4, 4, 4, 4]] } }
+    };
+    function sizesFor(cols) { return (cols && NARROW[cols] && NARROW[cols].sizes) || SPLIT_SIZES; }
+    function splitTable(cols) { return cols && NARROW[cols] ? NARROW[cols].splits : splitsFor(SPLITS, cols || COLS); }
     var PAIR_SPLITS = [[8, 16], [16, 8], [12, 12]];
     var PAIR2_SPLIT = [[4, 8, 4, 8]];                               /* two pairs on one row (dense) */
     var FEATURE_SPLITS = { 1: [[24]], 2: [[12, 12]], 3: [[12, 6, 6]], 4: [[10, 6, 4, 4]] };   /* energy-dashboard + companions */
@@ -702,9 +715,9 @@
 
     /* n items into the fewest rows with sizes from {6,5,4,3,2,1} not above perRow: most even split, largest
        first, no row of 1 unless n is 1 (or no other split exists, e.g. 3 items at 2 per row). */
-    function rowCounts(n, perRow) {
+    function rowCounts(n, perRow, allowed) {
         if (n <= 0) return [];
-        var sizes = ROW_SIZES.filter(function (s) { return s <= perRow; });
+        var sizes = (allowed || ROW_SIZES).filter(function (s) { return s <= perRow; });
         if (!sizes.length) sizes = [1];
         function search(allowOne) {
             var sz = sizes.filter(function (s) { return allowOne || s > 1; });
@@ -739,7 +752,7 @@
        end. null when nothing fits (no split for this count, a clamp overflows 24, or an item rejects h). */
     function fitRow(items, h, splits, cols) {
         cols = cols || COLS;
-        var n = items.length, list = splits || splitsFor(SPLITS[n], cols), best = null, i, s;
+        var n = items.length, list = splits || splitTable(cols)[n], best = null, i, s;
         if (!list || !n) return null;
         for (i = 0; i < n; i++) if (!acceptsH(items[i], h)) return null;
         for (s = 0; s < list.length; s++) {
@@ -869,6 +882,9 @@
     function packBands(bands, registry, o, side) {
         var rows = [], warnings = [], cols = (o && o.cols) || COLS, sideDone = false;
         function SP(list) { return splitsFor(list, cols); }
+        var SZ = sizesFor(cols), NR = NARROW[cols] || null;
+        function pairSplits() { return NR ? NR.pair : SP(PAIR_SPLITS); }
+        function featureSplits(n) { return NR ? NR.feature[n] : SP(FEATURE_SPLITS[n]); }
         function limit(it) {
             var L = limitsFor(it.widget, !!it.compact, registry) || itemLimits({});
             if (it.widget === 'quick-actions') L = Object.assign({}, L, { maxW: Math.max(L.minW, Math.min(L.maxW, scaleCap())) });
@@ -888,21 +904,57 @@
             push(band, hh, [it], fit);
             if (hh !== h) warnings.push({ row: rows.length - 1, band: band, degraded: true, items: [it.idx] });
         }
+        /* A row may leave at most GAP_MAX - 1 columns empty. When the even split of a band leaves a wider gap (the widgets
+           reach their maxW), the items are re-packed: the partition into rows (sizes of SZ, in order) with the fewest wide
+           gaps, then the fewest rows, then the least gap, so a neighbour is pulled in from the next row. */
+        function repack(items, h, per) {
+            var n = items.length, memo = {}, sizes = SZ.filter(function (s) { return s <= per; });
+            function best(at) {
+                if (at === n) return { cost: 0, parts: [] };
+                if (memo[at]) return memo[at];
+                var res = null;
+                sizes.forEach(function (s) {
+                    if (at + s > n) return;
+                    var f = fitRow(items.slice(at, at + s), h, null, cols);
+                    if (!f) return;
+                    var rest = best(at + s);
+                    if (!rest) return;
+                    var cost = rest.cost + (f.gap >= GAP_MAX ? 1000000 : 0) + 1000 + f.gap;
+                    if (!res || cost < res.cost) res = { cost: cost, parts: [{ n: s, fit: f }].concat(rest.parts) };
+                });
+                memo[at] = res;
+                return res;
+            }
+            return best(0);
+        }
         function chunked(band, items, h) {
             var n = items.length, per = bandPerRow(band, o);
             if (!n) return;
-            var tries = ROW_SIZES.filter(function (s) { return s <= per; });
-            for (var t = 0; t < tries.length; t++) {
-                var counts = n === 1 ? [1] : rowCounts(n, tries[t]), at = 0, fits = [];
-                var good = counts.every(function (c) {
-                    var f = fitRow(items.slice(at, at + c), h, null, cols); at += c; fits.push(f); return !!f;
-                });
-                if (!good) continue;
-                at = 0;
-                counts.forEach(function (c, i) { push(band, h, items.slice(at, at + c), fits[i]); at += c; });
-                return;
+            function planWith(sizes, scaled) {
+                var tries = sizes.filter(function (s) { return s <= per; });
+                for (var t = 0; t < tries.length; t++) {
+                    var counts = n === 1 ? [1] : rowCounts(n, tries[t], sizes), at = 0, fits = [];
+                    var good = counts.every(function (c) {
+                        var f = fitRow(items.slice(at, at + c), h, scaled ? splitsFor(SPLITS[c], cols) : null, cols); at += c; fits.push(f); return !!f;
+                    });
+                    if (good) return counts.map(function (c, i) { return { n: c, fit: fits[i] }; });
+                }
+                return null;
             }
-            items.forEach(function (it) { single(band, it, h); });
+            var plan = planWith(SZ, false);
+            /* beside a side panel the aligned splits (6/12 of 18) can need more rows than the scaled 24 splits: the page stays
+               compact, so the scaled plan is taken when it saves a row and leaves no wide gap */
+            if (NR && n > 1) {
+                var legacy = planWith(ROW_SIZES, true);
+                if (legacy && (!plan || (legacy.length < plan.length && !legacy.some(function (p) { return p.fit.gap >= GAP_MAX; })))) plan = legacy;
+            }
+            if (plan && n > 1 && plan.some(function (p) { return p.fit.gap >= GAP_MAX; })) {
+                var alt = repack(items, h, per), wide = function (ps) { return ps.filter(function (p) { return p.fit.gap >= GAP_MAX; }).length; };
+                if (alt && wide(alt.parts) < wide(plan)) plan = alt.parts;
+            }
+            if (!plan) { items.forEach(function (it) { single(band, it, h); }); return; }
+            var pos = 0;
+            plan.forEach(function (p) { push(band, h, items.slice(pos, pos + p.n), p.fit); pos += p.n; });
         }
         function heroH(items) {
             var s = BAND_SPEC.hero;
@@ -948,7 +1000,7 @@
                 }
                 var b = group[k++];
                 b.items.forEach(limit);
-                var h = pairH(b.items, o), fit = fitRow(b.items, h, SP(PAIR_SPLITS), cols);
+                var h = pairH(b.items, o), fit = fitRow(b.items, h, pairSplits(), cols);
                 if (fit) { push('pair', h, b.items, fit); continue; }
                 plain(bandOf(b.items[0]), [b.items[0]]);
                 plain('chart', [b.items[1]]);
@@ -958,7 +1010,7 @@
         function packFeature(items) {
             items.forEach(limit);
             /* the energy-dashboard never goes below h4 (its floor in a feature row): no h3 fallback */
-            var hs = [bandH('feature', o), FEATURE_MIN_H].filter(function (h, i, a) { return a.indexOf(h) === i; }), splits = SP(FEATURE_SPLITS[items.length]);
+            var hs = [bandH('feature', o), FEATURE_MIN_H].filter(function (h, i, a) { return a.indexOf(h) === i; }), splits = featureSplits(items.length);
             for (var i = 0; splits && i < hs.length; i++) {
                 var fit = fitRow(items, hs[i], splits, cols);
                 if (fit) { push('feature', hs[i], items, fit); return; }
@@ -991,7 +1043,7 @@
                 if (!(pass ? /^cams$/ : /^(tile|compact|kpi|list)$/).test(row.band) || k > 5 || !acceptsH(it, row.h) || row.h < (it.sideH || 0)) continue;
                 var aw = clamp(k + 1 <= 3 ? scaleCap() : scaleSplit(SPLITS[k + 1][0], cols)[k], L.minW, L.maxW);
                 var items = row.cells.map(function (c) { return c.item; });
-                var fit = fitRow(items, row.h, splitsFor(SPLITS[k], cols - aw), cols - aw);
+                var fit = fitRow(items, row.h, splitTable(cols - aw)[k], cols - aw);
                 if (!fit || fit.gap !== 0) continue;
                 var x = 0;
                 row.cells = items.concat([it]).map(function (m, j) { var c = { item: m, x: x, w: j < k ? fit.widths[j] : aw }; x += c.w; return c; });
@@ -1033,6 +1085,61 @@
                 else row.forEach(function (it) { single(band, it, h); });
             });
         }
+        /* A row that leaves GAP_MAX columns or more empty (every widget at its maxW: a gauge, a thermostat) takes widgets from the
+           rows after it, when they accept the row's height and the two rows still fit without a wide gap; the row they leave is
+           re-grown, or removed when it is empty. Only rows of the plain bands take part (fill bands, lists and pairs are
+           left alone). */
+        function healGaps() {
+            var ok = /^(tile|compact|kpi|text|chart)$/;
+            function gapOf(row) { return cols - row.cells.reduce(function (a, c) { return a + c.w; }, 0); }
+            function layout(row, items) {
+                var f = items.length && items.every(function (it) { return acceptsH(it, row.h); }) ? growFit(items, cols) : null;
+                if (!f) return null;
+                return { f: f, cells: (function () { var x = 0; return items.map(function (m, j) { var c = { item: m, x: x, w: f.widths[j] }; x += c.w; return c; }); })() };
+            }
+            function rewarn() {
+                warnings = warnings.filter(function (w) { return w.degraded; });
+                rows.forEach(function (row, ri) {
+                    var g = gapOf(row);
+                    if (g > 0 && !row.degraded) warnings.push({ row: ri, band: row.band, gap: g, items: row.cells.map(function (c) { return c.item.idx; }) });
+                });
+            }
+            var changed = false;
+            for (var r = 0; r < rows.length; r++) {
+                var row = rows[r];
+                if (!ok.test(row.band) || gapOf(row) < GAP_MAX || row.cells.length > 4) continue;
+                /* the row before it, when it takes the whole row without a wide gap (the last row of a band alone) */
+                var before = rows[r - 1];
+                if (before && ok.test(before.band) && before.cells.length + row.cells.length <= 4) {
+                    var both = before.cells.map(function (c) { return c.item; }).concat(row.cells.map(function (c) { return c.item; })), nb = layout(before, both);
+                    if (nb && nb.f.gap < GAP_MAX) { before.cells = nb.cells; rows.splice(r, 1); r--; changed = true; continue; }
+                }
+                for (var j = r + 1; j < rows.length && gapOf(row) >= GAP_MAX; j++) {
+                    var other = rows[j];
+                    if (!ok.test(other.band) || other.h === undefined) continue;
+                    if (other.band === 'chart' && row.h < 3) continue;   /* a chart keeps its own row height (h3+), never a kpi row's h2 */
+                    if (other.h < row.h - 1 || other.h > row.h + 1 && other.band !== row.band) { /* far heights: still allowed when accepted */ }
+                    var pulled = false;
+                    /* the whole row after it, when both fit together (a row of two compact tiles beside a lone gauge) */
+                    if (row.cells.length + other.cells.length <= 4) {
+                        var all = row.cells.map(function (c) { return c.item; }).concat(other.cells.map(function (c) { return c.item; })), na = layout(row, all);
+                        if (na && na.f.gap < GAP_MAX) { row.cells = na.cells; rows.splice(j, 1); pulled = true; changed = true; j = r; continue; }
+                    }
+                    for (var k = 0; k < other.cells.length && !pulled; k++) {
+                        var cand = other.cells[k].item;
+                        if (!acceptsH(cand, row.h)) continue;
+                        var mine = row.cells.map(function (c) { return c.item; }).concat([cand]);
+                        var left = other.cells.filter(function (c, q) { return q !== k; }).map(function (c) { return c.item; });
+                        var nr = layout(row, mine), no = left.length ? layout(other, left) : { f: { gap: 0 }, cells: [] };
+                        if (!nr || !no || nr.f.gap >= gapOf(row) || (left.length && no.f.gap >= GAP_MAX && gapOf(other) < GAP_MAX)) continue;
+                        row.cells = nr.cells; other.cells = no.cells; pulled = true; changed = true;
+                        if (!left.length) { rows.splice(j, 1); j--; }
+                    }
+                    if (pulled) j = r;   /* look again from the next row */
+                }
+            }
+            if (changed) rewarn();
+        }
         bands = bands.slice();
         var i = 0;
         while (i < bands.length) {
@@ -1055,6 +1162,7 @@
                 plain('text', rest);
             } else { plain(b.band, b.items); if (/^(tile|compact)$/.test(b.band)) absorbLone(); }
         }
+        healGaps();
         if (side) { sideDone = attachSide(side); if (!sideDone) plain(side.rowH ? 'list' : 'kpi', [side]); }
         return { rows: rows, warnings: warnings, sideDone: sideDone };
     }
@@ -1846,6 +1954,122 @@
             return y - base;
         }
         function roomOnly(s) { return s.items.length === 1 && s.items[0].widget === 'dz-room'; }
+        /* Short sections. A section whose items fit one row of at most 3 (a lone sensor, a small room) does not earn a header
+           of its own: consecutive short sections share one header ("Kitchen · Bedroom") while their rows stay within
+           SHORT_ROWS, and a group that is still one row of at most 3 widgets gets no header at all (the widgets carry their
+           own labels). Energy, custom and side sections keep their own structure. */
+        function packedOf(bands) { return packBands(bands, registry, mainO, null).rows; }
+        function mergeBandsOf(list) {
+            var by = {}, pairs = [], out = [];
+            list.forEach(function (sec) {
+                (sec.bands && sec.bands.length ? sec.bands : assignBands(sec.items, template, o, false)).forEach(function (b) {
+                    if (b.band === 'pair') pairs.push({ band: 'pair', items: b.items.slice() });
+                    else (by[b.band] = by[b.band] || []).push.apply(by[b.band], b.items);
+                });
+            });
+            BAND_ORDER.forEach(function (b) { if (b === 'pair') pairs.forEach(function (p) { out.push(p); }); else if (by[b]) out.push({ band: b, items: by[b] }); });
+            return out;
+        }
+        /* the sections a merged one was made of (the result lists them one by one) */
+        function partsOf(list) { return [].concat.apply([], list.map(function (sec) { return sec.parts || [sec]; })); }
+        function groupShort(list) {
+            var out = [], run = [];
+            function heightOf(secs) { return packedOf(mergeBandsOf(secs)).reduce(function (a, r) { return a + r.h; }, 0); }
+            function bandsOf(sec) { return sec.bands && sec.bands.length ? sec.bands : assignBands(sec.items, template, o, false); }
+            function flush() {
+                if (!run.length) return;
+                var m = run[0];
+                if (run.length > 1) {
+                    var names = run.map(function (r) { return r.title; });
+                    m = Object.assign({}, run[0], { items: [].concat.apply([], run.map(function (r) { return r.items; })), bands: mergeBandsOf(run), parts: partsOf(run),
+                        title: headerText(names.length > 3 ? names.slice(0, 3).join(' \u00b7 ') + ' +' + (names.length - 3) : names.join(' \u00b7 '), run[0].title) });
+                }
+                var pk = packedOf(bandsOf(m));
+                m = pk.length === 1 && pk[0].cells.length <= SHORT_CELLS ? Object.assign({}, m, { tiny: true }) : m;
+                if (m.tiny && wideGaps(pk)) m = Object.assign({}, m, { lone: true });   /* one row with a wide gap: joins a neighbour below */
+                out.push(m);
+                run = [];
+            }
+            list.forEach(function (sec) {
+                var ok = !sec.side && !sec.custom && !sec.headerless && !(panel && roomOnly(sec)) && !roomOnly(sec) && sec.items.length &&
+                         (sec.bands && sec.bands.length ? sec.bands : assignBands(sec.items, template, o, false)).every(function (b) { return /^(tile|compact|kpi|chart|text|pair)$/.test(b.band); });
+                var rows = ok ? packedOf(bandsOf(sec)) : null;
+                var short = ok && rows.length === 1 && rows[0].cells.length <= SHORT_CELLS;
+                if (!short) { flush(); out.push(sec); return; }
+                if (run.length && heightOf(run.concat([sec])) > SHORT_ROWS) flush();
+                run.push(sec);
+            });
+            flush();
+            /* a lone short section whose row leaves a wide gap joins the section after it (else the one before) under a shared
+               header; the neighbour must be an ordinary section of the same kind of bands */
+            function joinable(sec) {
+                return sec && !sec.side && !sec.custom && !roomOnly(sec) && !(sec.tiny && !sec.lone) &&
+                       (sec.bands && sec.bands.length ? sec.bands : assignBands(sec.items, template, o, false)).every(function (b) { return /^(tile|compact|kpi|chart|text|pair)$/.test(b.band); });
+            }
+            for (var q = 0; q < out.length; q++) {
+                if (!out[q].lone) continue;
+                var at = joinable(out[q + 1]) && !out[q + 1].headerless ? q + 1 : (q > 0 && joinable(out[q - 1]) ? q - 1 : -1);
+                if (at < 0) continue;
+                var pair = at > q ? [out[q], out[at]] : [out[at], out[q]];
+                var mm = Object.assign({}, pair[0], { items: pair[0].items.concat(pair[1].items), bands: mergeBandsOf(pair), parts: partsOf(pair), lone: false, tiny: false,
+                    title: headerText(pair[0].title + ' \u00b7 ' + pair[1].title, pair[0].title) });
+                var mp = packedOf(mm.bands);
+                if (mp.length === 1 && mp[0].cells.length <= SHORT_CELLS) mm.tiny = true;
+                out.splice(Math.min(q, at), 2, mm);
+                q = Math.min(q, at) - 1;
+            }
+            /* a section that ends in a row with a wide gap takes the short section after it, when that closes the gap */
+            for (q = 0; q + 1 < out.length; q++) {
+                var A = out[q], B = out[q + 1];
+                if (!joinable(A) || !joinable(B) || B.headerless || A.lone || B.lone) continue;
+                var pa = packedOf(bandsOf(A)), pb = packedOf(bandsOf(B)), hb = pb.reduce(function (a, r) { return a + r.h; }, 0);
+                if (!wideGaps(pa) || hb > SHORT_ROWS) continue;
+                var m2 = Object.assign({}, A, { items: A.items.concat(B.items), bands: mergeBandsOf([A, B]), parts: partsOf([A, B]), tiny: false,
+                    title: headerText(A.title + ' \u00b7 ' + B.title, A.title) });
+                var pm = packedOf(m2.bands);
+                if (wideGaps(pm) >= wideGaps(pa) + wideGaps(pb) || pm.length > pa.length + pb.length) continue;
+                if (pm.length === 1 && pm[0].cells.length <= SHORT_CELLS) m2.tiny = true;
+                out.splice(q, 2, m2);
+                q--;
+            }
+            return out;
+        }
+        /* a headerless section that follows one whose rows leave a wide gap joins it when that closes the gap (the energy
+           "Other energy devices" tiles beside a lone gauge) */
+        function wideGaps(rows) {
+            return rows.filter(function (r) { return mainW - r.cells.reduce(function (a, c) { return a + c.w; }, 0) >= GAP_MAX; }).length;
+        }
+        function joinHeaderless(list) {
+            var out = [];
+            list.forEach(function (sec) {
+                var prev = out[out.length - 1], plain = /^(kpi|tile|compact|list|text|chart|pair)$/;
+                if (sec.headerless && prev && !sec.side && !prev.side && !sec.custom && !prev.custom && sec.bands && prev.bands &&
+                    sec.bands.every(function (b) { return plain.test(b.band); }) && prev.bands.every(function (b) { return plain.test(b.band); })) {
+                    var before = wideGaps(packedOf(prev.bands));
+                    if (before) {
+                        var merged = Object.assign({}, prev, { items: prev.items.concat(sec.items), bands: mergeBandsOf([prev, sec]), parts: partsOf([prev, sec]) });
+                        if (wideGaps(packedOf(merged.bands)) < before) { out[out.length - 1] = merged; return; }
+                    }
+                }
+                out.push(sec);
+            });
+            return out;
+        }
+        /* scenes and actions come before sensors: the scenes of the Unassigned section lead the page (lights, overview) */
+        if (/^(lights|overview)$/.test(template)) {
+            var ui = -1, scenes = [];
+            sections.forEach(function (sec, k) { if (sec.key === 'unassigned' && !sec.bands) ui = k; });
+            if (ui >= 0) {
+                scenes = sections[ui].items.filter(function (it) { return it.kind === 'scene'; });
+                if (scenes.length) {
+                    var rest = sections[ui].items.filter(function (it) { return it.kind !== 'scene'; }), firstRoom = 0;
+                    sections = sections.slice();
+                    if (rest.length) sections[ui] = Object.assign({}, sections[ui], { items: rest }); else sections.splice(ui, 1);
+                    sections.splice(firstRoom, 0, { key: 'scenes', title: 'Scenes', items: scenes });
+                }
+            }
+        }
+        sections = groupShort(joinHeaderless(sections));
         var heroKeep = hero.slice(0, budget);
         hero.slice(budget).forEach(function (it) { dropped.push({ item: it, section: 'hero' }); });
         budget -= heroKeep.length;
@@ -1880,7 +2104,7 @@
             if (s.side && !(s.bands && s.bands.length)) { pending = s; continue; }
             var bands = s.bands ? s.bands : assignBands(s.items, template, o, false);
             /* a headerless section follows the one before it only when that one emitted (else it keeps its header) */
-            var showHeader = headerOk && !(s.headerless && prevEmitted), fixed = showHeader ? 1 : 0;
+            var showHeader = headerOk && !(s.headerless && prevEmitted) && !s.tiny, fixed = showHeader ? 1 : 0;
             if (budget < fixed + 1) {
                 s.items.forEach(function (it) { dropped.push({ item: it, section: s.key }); });
                 prevEmitted = false;
@@ -1905,7 +2129,11 @@
             }
             if (showHeader) note(s.key, s.title);
             emitBands(restrictBands(bands, keep), s.key, sideItem);
-            outSecs.push({ key: s.key, title: s.title, count: keep.length });
+            if (s.parts) s.parts.forEach(function (pt) {
+                var n = keep.filter(function (it) { return pt.items.indexOf(it) >= 0; }).length;
+                if (n) outSecs.push({ key: pt.key, title: pt.title, count: n });
+            });
+            else outSecs.push({ key: s.key, title: s.title, count: keep.length });
             if (sideItem && sideSec !== s) outSecs.push({ key: sideSec.key, title: sideSec.title, count: 1 });
             if (sideItem && sideSec === s) outSecs[outSecs.length - 1].count++;
             if (sideSec === pending) pending = null;
@@ -3555,7 +3783,7 @@
     }
 
     var P = {
-        BAND_SPEC: BAND_SPEC, SPLITS: SPLITS, scaleSplit: scaleSplit, splitsFor: splitsFor, panelHeights: panelHeights, panelHintText: panelHintText, roomNaturalH: roomNaturalH, rowCounts: rowCounts, fitRow: fitRow, packBands: packBands, bandOf: bandOf, camerasFrom: camerasFrom,
+        BAND_SPEC: BAND_SPEC, SPLITS: SPLITS, SPLIT_SIZES: SPLIT_SIZES, scaleSplit: scaleSplit, splitsFor: splitsFor, panelHeights: panelHeights, panelHintText: panelHintText, roomNaturalH: roomNaturalH, rowCounts: rowCounts, fitRow: fitRow, packBands: packBands, bandOf: bandOf, camerasFrom: camerasFrom,
         assignBands: assignBands, layoutSections: layoutSections, COLS: COLS, MIN_CAP: MIN_CAP, MAX_CAP: MAX_CAP, ROW_HEIGHT: ROW_HEIGHT, ROOM_CAP: ROOM_CAP, GOALS: GOALS, FALLBACK_LIMITS: FALLBACK_LIMITS,
         MESSAGES: MESSAGES, resolveEnergyRoles: resolveEnergyRoles, energyRoles: energyRoles, isUnsetId: isUnsetId,
         classify: classify, generate: generate, summarize: summarize, limitsFor: limitsFor, scaleW: scaleW,
