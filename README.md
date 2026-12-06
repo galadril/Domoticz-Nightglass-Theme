@@ -35,10 +35,22 @@ A clean, flat dark/light theme for the latest Domoticz, with powerful keyboard s
 - **Live Timestamps** - Auto-formatted "today 3:45pm" / "Jan 15, 2:30pm" timestamps that update in real-time
 - **Enhanced Cards** - Big text mode, moon phase display, tilt/temp indicators, tinted icon cell with an inset ring and flash effects for state changes
 - **Attention Center** - Press `A` for one panel of low batteries, offline devices and timers to check, with snooze
-- **Dashboard Wizard** - A wand button in the Dynamic Dashboard toolbar builds a new dashboard from your devices (overview, lights per room, energy, temperature, weather, a wall panel, system status or insights), shows a preview, then saves it as a new dashboard, replaces the dashboard you have open (after a confirm; the old layout is kept for Undo and download), or downloads import JSON. It never deletes a dashboard or changes your default. Toggle under Settings > Dynamic Dashboard
+- **Dashboard Wizard** - A wand button in the Dynamic Dashboard edit toolbar builds a dashboard from your devices, shows an editable preview, and saves it (see [Dashboard Wizard](#-dashboard-wizard)). Toggle under Settings > Dynamic Dashboard
 - **Modern UI** - Redesigned modals, popups, and toast notifications
 - **Ace Editor Theming** - Themed code editor with persistent theme selection
 - **Highcharts Integration** - Beautiful chart themes that match your color scheme
+
+---
+
+## 🪄 Dashboard Wizard
+
+Open a dashboard in Dynamic Dashboard edit mode and press the wand button in the toolbar.
+
+- **Templates** - Overview, Lights per room, Energy, Temperature, Weather, Wall panel, System, Insights and Custom.
+- **Options** - Density (Comfortable or Dense; the wall panel is always comfortable), compact tiles, section headers, the room panel (in the page, or large or all rooms as a side panel, left or right, 6 or 8 columns wide), a hero row for the templates that have one (Overview, Temperature; the Wall panel always has it), summary lists, a period for the chart templates (day, week, month, year) and a widget limit (24 to 48).
+- **Custom** - Two extra steps: **Widgets** (pick the widget types) and **Devices** (pick what each one shows). You can start empty or from any other template's layout ("Start from").
+- **Editable preview** - Drag a widget to move it, drag its corner to resize. With the keyboard: arrows move, Shift+arrows resize, Delete removes, Ctrl+Z undoes, Ctrl+Shift+Z (or Ctrl+Y) redoes. The edit bar has Undo, Redo, **Tidy up** (widgets rise into the gaps; it only runs when you press it) and Start over. Your edits are kept until you change the choices, and closing with edits asks twice.
+- **Saving** - **Save as new dashboard** (never your default) or **Replace current dashboard** (after a confirm; the old layout is kept for **Undo** and for download). **Save and edit** and **Replace and edit** do the same and then open the result in the Dynamic Dashboard editor. **Download JSON** saves an import file instead. The wizard never deletes a dashboard or changes your default.
 
 ---
 

@@ -427,6 +427,8 @@ The `touchSize` setting (Settings > Touch Target Size, class `html.ng-touch-comp
 
 **Dashboard wizard** (`.dzw-*`, `dashboard-wizard.css`) is a centred modal built from the same flat surfaces as the other dialogs: opaque `--dz-surface` panel, 1px `--dz-border`, scrim from `--dz-scrim-rgb`, step rail with a text label plus number (never colour alone), accent only on the primary button and the selected goal. The preview is a 24-column mini grid that mirrors the generated layout; mini tiles use scale tokens only. The save step is a radiogroup (new, replace, download); replacing the open dashboard asks for a confirm inside the panel (a `--dz-surface-2` block with the counts, Cancel focused first) and its action is the one danger button, filled `--dz-danger` with `--dz-on-danger` text. Its controls are in the touch block at the end of `doctor.css`.
 
+**Dashboard wizard layout rules** (generator, `tests/dashboard-wizard.test.js` lint). The grid is 24 columns. Every row's column edges are all multiples of 6 (6/12/18) or all multiples of 4 (4/8/12/16, so 8/16 splits and the 4-column mixes beside a side panel). No row leaves 6 or more columns empty unless nothing can fill it. Section headers are one row high, at most one header per 6 content rows, and never over a single row of 3 widgets or fewer. Widget heights are 2, 3 or 4 rows (h5 and more only for lists, logs, rooms and the wall panel's big tiles), one height per row. Dense is never taller than comfortable (hero 2 against 3, charts and pairs 3 against 4, lists 4 against 5, rooms 4 against 8). The preview edit operations do not re-flow: only the widgets an edit overlaps move, down; "Tidy up" is the only action that compacts.
+
 ## Do's and Don'ts
 
 ### Do
