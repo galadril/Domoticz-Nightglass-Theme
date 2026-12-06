@@ -13,7 +13,7 @@
  *  stage really draws a sparkline. No screenshots — a screenshot would
  *  go stale the first time a colour token changed.
  *
- *  The rail along the bottom is eleven icon frames, the same component a
+ *  The rail along the bottom is twelve icon frames, the same component a
  *  device card uses for its icon. They start dark and light as you go,
  *  so finishing the tour leaves a row of lights on.
  */
@@ -763,6 +763,63 @@
             /* Slower than the other two: an animation needs a couple of
                its own cycles before you can tell what it does. */
             clk.every(3200, nextAnim);
+        }
+    },
+    {
+        id: 'dashboard',
+        icon: 'fa-solid fa-table-cells-large',
+        hue: BLUE,
+        title: 'Build your own dashboard',
+        body: 'Dynamic Dashboard: build your own grid. Press Edit, then the Wizard button to ' +
+              'generate a dashboard from your devices (templates, drag to adjust the preview, ' +
+              'save or replace). If your Domoticz has no Dynamic Dashboard, this stop is a preview only.',
+        stage: function (host, clk) {
+            var bar = el('div', 'dzt-pills');
+            var edit = el('button', 'dzt-pill', 'Edit');
+            var wiz  = el('button', 'dzt-pill', '<i class="fa-solid fa-wand-magic-sparkles"></i> Wizard');
+            edit.type = 'button'; wiz.type = 'button';
+            bar.appendChild(edit);
+            bar.appendChild(wiz);
+            var grid = el('div', 'dzt-grid dzt-grid--4');
+            var items = [
+                { name: 'Lounge',  icon: 'fa-solid fa-lightbulb',         tint: AMBER, value: 'On' },
+                { name: 'Hall',    icon: 'fa-solid fa-temperature-half',  tint: BLUE,  value: '20.5' },
+                { name: 'Garden',  icon: 'fa-solid fa-lightbulb',         tint: GREEN, value: 'Off' },
+                { name: 'Power',   icon: 'fa-solid fa-bolt',              tint: VIOLET, value: '1.2 kW' }
+            ];
+            var cards = items.map(function (it) {
+                var c = card({ name: it.name, icon: it.icon, tint: it.tint,
+                               value: it.value, on: true, foot: false, cls: 'dzt-card--mini' });
+                grid.appendChild(c);
+                return c;
+            });
+            host.appendChild(bar);
+            host.appendChild(grid);
+
+            var held = false;
+            /* 0: plain dashboard, 1: Edit pressed (Wizard appears),
+               2: Wizard pressed (widgets arrive one by one) */
+            function show(step) {
+                edit.classList.toggle('dzt-pill--on', step >= 1);
+                wiz.style.display = step >= 1 ? '' : 'none';
+                wiz.classList.toggle('dzt-pill--on', step >= 2);
+                cards.forEach(function (c, n) {
+                    c.classList.toggle('dzt-card--filtered', step === 0 ? n > 1 : step === 1 ? n > 1 : false);
+                });
+            }
+            bar.addEventListener('click', function (e) {
+                var b = e.target.closest('.dzt-pill');
+                if (!b) return;
+                held = true;
+                show(b === wiz ? 2 : (edit.classList.contains('dzt-pill--on') ? 0 : 1));
+            });
+            show(0);
+            var at = 0;
+            clk.every(2000, function () {
+                if (held) return;
+                at = (at + 1) % 3;
+                show(at);
+            });
         }
     },
     {
