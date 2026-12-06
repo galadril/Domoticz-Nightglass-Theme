@@ -3149,7 +3149,7 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     ['temperature', 'weather', 'wallpanel', 'system'].forEach(function (t) {
         ['comfortable', 'dense'].forEach(function (d) {
             [['outdoor', OX], ['outdoorES', OES]].forEach(function (p) {
-                var r = gen(p[1], { template: t, density: d });
+                var r = gen(p[1], { template: t, density: d, order: 'name' });
                 rec[t + '/' + p[0] + '/' + d] = P.fnv1a(JSON.stringify(r));
             });
         });
@@ -3249,6 +3249,27 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
         });
     });
     ok(checked >= 200, 'layout lint ran: ' + checked);
+    /* usage order: favourites, recent switching and timeouts spread over the fixtures; the same lints hold */
+    var usageRuns = 0;
+    fxs.forEach(function (fx) {
+        TPLS.forEach(function (t) {
+            ['dense', 'comfortable'].forEach(function (d) {
+                var f = FIXTURES[fx], n = 0;
+                var devs = JSON.parse(JSON.stringify(f.devices)).map(function (x) {
+                    n++;
+                    if (n % 3 === 0) x.Favorite = 1;
+                    if (n % 7 === 0) x.HaveTimeout = true;
+                    x.LastUpdate = '2026-12-0' + (1 + n % 6) + ' 1' + (n % 10) + ':00:00';
+                    return x;
+                });
+                var res = P.generate({ plans: f.plans, devices: devs, scenes: f.scenes || [], registry: REG, cameras: f.cameras, forecastLocation: f.forecastLocation, isAdmin: f.isAdmin, energySettings: fx === 'ownerish' ? ES_L : f.energySettings },
+                                     { template: t, density: d, order: 'usage' });
+                lint(res, 'usage ' + fx + '/' + t + '/' + d, t, 'fuzz');
+                usageRuns++;
+            });
+        });
+    });
+    ok(usageRuns === 80, 'usage-mode lint ran: ' + usageRuns);
     /* dense is never taller than comfortable for the same input (template x fixture x panel mode) */
     /* a header names every section under it: its " \u00b7 " parts include the title of each of the (up to three) sections it covers; a part may name a section that kept no
        widget (all of its devices went to the panel or were skipped), but never fewer titles than the sections it covers */
@@ -4303,7 +4324,7 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     var src2 = fs.readFileSync(path.join(__dirname, '..', 'src', 'js', 'dashboard-wizard.js'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
     ok(!/setTimeout\s*\(/.test(src2), 'still no timers');
     eq(src2.match(/S\.result\.layout/g).length, 1, 'S.result.layout is read once (in currentLayout)');
-    ok(/P\.saveFlow\(makeEnv\(\), S\.name, currentLayout\(\)\)/.test(src2) && /var layout = currentLayout\(\), written = JSON\.stringify\(layout\)/.test(src2) && /P\.buildExport\(name, rev, currentLayout\(\)\)/.test(src2), 'save, replace and download use the edited layout');
+    ok(/P\.saveFlow\(makeEnv\(\), S\.name, stampedLayout\(\)\)/.test(src2) && /var layout = stampedLayout\(\), written = JSON\.stringify\(layout\)/.test(src2) && /P\.buildExport\(name, rev, stampedLayout\(\)\)/.test(src2) && /function stampedLayout\(\) \{ return P\.stampLayout\(currentLayout\(\)/.test(src2), 'save, replace and download use the edited layout (with the stamp)');
     ok(/e\.key === 'Escape'\) \{ e\.preventDefault\(\); if \(P\.mayClose\(S\)\)/.test(src2), 'the Escape line is intact');
     ok(src2.indexOf('editKeys(e)') < src2.indexOf("e.key === 'Escape') { e.preventDefault(); if (P.mayClose(S))"), 'edit keys are handled before Escape closes');
     /* review minors of the editable preview */
@@ -4322,6 +4343,220 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     ok(!/prefers-reduced-motion[^}]*dzw-pv--drag/.test(cssW), 'no dead reduced-motion rule for a drag that has no transition');
     ok(!/compactUp\(/.test(src2.slice(src2.indexOf('function editSettle('), src2.indexOf('function resizeTo('))) && !/compactUp\(/.test(src2.slice(src2.indexOf('function removeWidget('), src2.indexOf('function tidyUp('))), 'the edit ops do not compact');
     ok(/function heroOn\(goal\)/.test(src2) && !/S\.hero\b/.test(src2) && /S\.heroByGoal\[S\.goal\] = !!t\.checked/.test(src2), 'the hero choice is per goal');
+})();
+
+/* ── order: 'usage' (favourites, recently switched, timed-out last) ── */
+(function () {
+    var PL = [{ idx: '2', Name: 'Living', Order: '1' }, { idx: '4', Name: 'Buiten', Order: '2' }];
+    function run(devs, o, scenes) { return P.generate({ plans: PL, devices: JSON.parse(JSON.stringify(devs)), scenes: scenes || [], registry: REG }, o); }
+    function idxs(res) {
+        return res.layout.widgets.slice().sort(function (a, b) { return (a.y - b.y) || (a.x - b.x); })
+            .map(function (w) { return w.config && w.config.deviceIdx; }).filter(Boolean);
+    }
+    function dim(i, n, ex) { return dev(i, n, 'Light/Switch', 'Switch', 'Dimmer', [2], ex); }
+    /* no usage data: name mode equals usage mode, and name mode ignores the usage data */
+    var plainD = [dim(1, 'A'), dim(2, 'B'), dim(3, 'C'), dim(4, 'D')];
+    var useD = [dim(1, 'A', { LastUpdate: '2026-10-01 08:00:00' }), dim(2, 'B', { LastUpdate: '2026-12-01 08:00:00' }), dim(3, 'C', { Favorite: 1, LastUpdate: '2026-09-01 08:00:00' }),
+                dim(4, 'D', { LastUpdate: '2026-12-06 07:00:00' })];
+    eq(idxs(run(useD, { template: 'lights', order: 'name' })), ['1', '2', '3', '4'], 'name order ignores usage');
+    eq(run(useD, { template: 'lights', order: 'name' }), run(plainD, { template: 'lights', order: 'usage' }), 'name mode = a data set without usage');
+    eq(idxs(run(useD, { template: 'lights', order: 'usage' })), ['3', '4', '2', '1'], 'favourite, then switched within a day, then within a week, then the rest');
+    eq(idxs(run(useD, { template: 'lights' })), ['3', '4', '2', '1'], 'usage is the default');
+    eq(idxs(run(useD, { template: 'lights', order: 'bogus' })), ['3', '4', '2', '1'], 'an unknown value is usage');
+    ok(P.genKeyOf({ order: 'name' }, null) !== P.genKeyOf({ order: 'usage' }, null), 'the option is part of the generation key');
+    /* name order is unchanged for every template over the fixtures when the usage fields are absent */
+    ['mixed', 'big', 'house', 'outdoor'].forEach(function (fx) {
+        ['overview', 'lights', 'temperature', 'weather'].forEach(function (t) {
+            var f = FIXTURES[fx], bare = f.devices.map(function (d) { var c = Object.assign({}, d); delete c.Favorite; delete c.HaveTimeout; delete c.LastUpdate; return c; });
+            var a = P.generate(Object.assign({ plans: f.plans, devices: JSON.parse(JSON.stringify(f.devices)), scenes: f.scenes || [], registry: REG }, extraOf(f)), { template: t, order: 'name' });
+            var b = P.generate(Object.assign({ plans: f.plans, devices: bare, scenes: f.scenes || [], registry: REG }, extraOf(f)), { template: t, order: 'usage' });
+            eq(a, b, 'name mode = no usage data: ' + fx + '/' + t);
+        });
+    });
+    /* garbage stamps count as nothing and never throw */
+    var junk = ['', 'yesterday', 5, null, {}, [], '2026-12-06', '2026-12-06T07:00:00', ' 2026-12-06 07:00:00', '12-06-2026 07:00:00'];
+    junk.forEach(function (j) {
+        var d2 = plainD.map(function (d) { return Object.assign({}, d, { LastUpdate: j }); });
+        eq(run(d2, { template: 'lights', order: 'usage' }), run(plainD, { template: 'lights', order: 'usage' }), 'garbage LastUpdate ' + JSON.stringify(j));
+    });
+    /* a scene counts as an actuator */
+    var sc = [{ idx: '70', Name: 'Z scene', Type: 'Scene', PlanIDs: ['2'], Favorite: 0, LastUpdate: '2026-12-06 06:00:00' }, { idx: '71', Name: 'A scene', Type: 'Scene', PlanIDs: ['2'], Favorite: 0, LastUpdate: '2026-01-01 06:00:00' }];
+    var sres = run([dim(1, 'A', { LastUpdate: '2026-12-06 05:00:00' })], { template: 'lights', order: 'usage' }, sc);
+    ok(JSON.stringify(sres.layout.widgets).indexOf('"70"') < JSON.stringify(sres.layout.widgets).indexOf('"71"'), 'a recently switched scene comes first');
+    /* a sensor's LastUpdate (a reading) does not reorder it */
+    var temps = [dev(11, 'A temp', 'Temp', 'LaCrosse', null, [2], { LastUpdate: '2026-01-01 00:00:00' }), dev(12, 'B temp', 'Temp', 'LaCrosse', null, [2], { LastUpdate: '2026-12-06 00:00:00' }),
+                 dev(13, 'C temp', 'Temp', 'LaCrosse', null, [2], { LastUpdate: '2026-06-06 00:00:00' })];
+    eq(idxs(run(temps, { template: 'overview', order: 'usage', hero: false })), idxs(run(temps, { template: 'overview', order: 'name', hero: false })), 'sensor readings do not reorder');
+    /* a timed-out outdoor sensor is not the hero while another exists */
+    var outs = [dev(21, 'A outdoor', 'Temp', 'LaCrosse', null, [4], { HaveTimeout: true }), dev(22, 'B outdoor', 'Temp', 'LaCrosse', null, [4])];
+    function heroOf(devs) { var r = run(devs, { template: 'overview', order: 'usage' }); return r.layout.widgets.filter(function (w) { return w.y === 0 && w.config && w.config.deviceIdx; }).map(function (w) { return w.config.deviceIdx; }); }
+    ok(heroOf(outs).indexOf('22') >= 0 && heroOf(outs).indexOf('21') < 0, 'hero skips the timed-out sensor: ' + heroOf(outs));
+    ok(heroOf([outs[0]]).indexOf('21') >= 0, 'a lone timed-out sensor is still the hero');
+    /* the STAT_CAP cut keeps favourites */
+    var many = []; for (var i = 0; i < 20; i++) many.push(dev(100 + i, 'Room ' + (i < 10 ? '0' : '') + i, 'Temp', 'LaCrosse', null, [2], i === 19 ? { Favorite: 1 } : {}));
+    var cut = function (o) { return JSON.stringify(run(many, Object.assign({ template: 'temperature', hero: false }, o)).layout.widgets).indexOf('"119"') >= 0; };
+    ok(cut({ order: 'usage' }), 'the favourite is kept by the cap in usage order');
+    ok(!cut({ order: 'name' }), 'name order drops it (the last by name)');
+})();
+
+/* ── one dashboard per room (batch save, summary, ngWizard stamp) ── */
+(function () {
+    var DATA = function (f) { return { plans: f.plans, devices: JSON.parse(JSON.stringify(f.devices)), scenes: f.scenes || [], registry: REG }; };
+    function devIdxOf(res) { var ids = []; res.layout.widgets.forEach(function (w) { if (w.config && w.config.deviceIdx != null) ids.push(String(w.config.deviceIdx)); }); return ids; }
+    var data = DATA(FIXTURES.big), pr = P.generatePerRoom(data, { template: 'overview' });
+    ok(pr.rooms.length >= 2, 'big fixture gives several room dashboards: ' + pr.rooms.length);
+    /* one layout per room, holding only that room's devices; no panel, no hero, no headers */
+    pr.rooms.forEach(function (r) {
+        var inRoom = FIXTURES.big.devices.filter(function (d) { return (d.PlanIDs || []).map(String).indexOf(r.plan) >= 0; }).map(function (d) { return String(d.idx); });
+        devIdxOf(r.result).forEach(function (i) { ok(inRoom.indexOf(i) >= 0, 'room ' + r.name + ' only holds its own devices (' + i + ')'); });
+        eq(r.result.panel || null, null, 'no room panel');
+        ok(!r.result.layout.widgets.some(function (w) { return w.type === 'text-note'; }), 'no headers');
+        ok(r.result.layout.widgets.length >= 2 || (r.result.inRoomWidget || []).length);
+        ok(P.layoutValid(r.result.layout.widgets, null), r.name + ' is a valid layout');
+    });
+    var order = FIXTURES.big.plans.map(function (p) { return p.idx; });
+    var got = pr.rooms.map(function (r) { return order.indexOf(r.plan); });
+    eq(got, got.slice().sort(function (a, b) { return a - b; }), 'plan order');
+    ok(!pr.rooms.some(function (r) { return r.name === '$Hidden Devices'; }), 'the hidden plan is never a room');
+    /* a busy room does not collapse into a room widget (cap 24) */
+    var r40 = P.generatePerRoom(DATA(FIXTURES.room40), { template: 'lights' });
+    ok(r40.rooms.length >= 1 && r40.rooms[0].result.layout.widgets.length > 12, 'room of 24+ shows devices, not one room widget: ' + (r40.rooms[0] && r40.rooms[0].result.layout.widgets.length));
+    /* selection, the empty and the small rooms */
+    var sel = P.generatePerRoom(data, { template: 'overview', plans: ['2'] });
+    eq(sel.rooms.map(function (r) { return r.plan; }), ['2']);
+    var tiny = { plans: PLANS, devices: [dev(1, 'Lamp', 'Light/Switch', 'Switch', 'On/Off', [2]), dev(2, 'A', 'Light/Switch', 'Switch', 'On/Off', [3]), dev(3, 'B', 'Light/Switch', 'Switch', 'On/Off', [3])], scenes: [], registry: REG };
+    var ts = P.generatePerRoom(tiny, { template: 'lights' });
+    eq(ts.rooms.map(function (r) { return r.name; }), ['Kitchen']);
+    ok(ts.skippedRooms.some(function (s) { return s.plan === '2' && /one widget/i.test(s.reason); }), 'one widget is skipped with a reason');
+    ok(ts.skippedRooms.some(function (s) { return s.plan === '4' && /no devices/i.test(s.reason); }), 'an empty room is skipped with a reason');
+    /* the cap of 12 dashboards */
+    var plans20 = [], devs20 = [];
+    for (var i = 0; i < 20; i++) { plans20.push({ idx: String(100 + i), Name: 'Room ' + i, Order: String(i) }); devs20.push(dev(500 + 2 * i, 'L' + i, 'Light/Switch', 'Switch', 'On/Off', [100 + i]), dev(501 + 2 * i, 'M' + i, 'Light/Switch', 'Switch', 'On/Off', [100 + i])); }
+    var big20 = P.generatePerRoom({ plans: plans20, devices: devs20, scenes: [], registry: REG }, { template: 'lights' });
+    eq(big20.rooms.length, P.ROOMS_MAX); eq(P.ROOMS_MAX, 12);
+    eq(big20.skippedRooms.length, 8); ok(/limit of 12/.test(big20.skippedRooms[0].reason));
+    /* generate stays free of the stamp and of the new option unless asked */
+    ok(!('ngWizard' in P.generate(data, { template: 'overview' }).layout), 'no stamp in a generated layout');
+    ok(!pr.rooms.some(function (r) { return 'ngWizard' in r.result.layout; }));
+    /* names */
+    eq(P.batchNames(['A', 'B'], undefined, []), ['Nightglass – A', 'Nightglass – B']);
+    eq(P.batchNames(['A', 'A', 'B'], 'X ', ['x a', 'X B']), ['X A (2)', 'X A (3)', 'X B (2)'], 'unique against existing and within the batch');
+    eq(P.batchNames(['A'], '', []), ['A'], 'an empty prefix is allowed');
+    /* layout lints over every per-room layout of the fixtures */
+    var linted = 0;
+    ['mixed', 'big', 'house', 'ownerish', 'outdoor', 'room40'].forEach(function (fx) {
+        ['overview', 'lights'].forEach(function (t) {
+            var rowsBy = {};
+            ['dense', 'comfortable'].forEach(function (d) {
+                var b = P.generatePerRoom(DATA(FIXTURES[fx]), { template: t, density: d });
+                b.rooms.forEach(function (r) {
+                    var res = r.result, ws = res.layout.widgets, label = fx + '/' + t + '/' + d + '/' + r.name, rows = {};
+                    ok(P.layoutValid(ws, null), label + ' valid');
+                    ws.forEach(function (w) { (rows[w.y] = rows[w.y] || []).push(w); });
+                    var end = 0;
+                    Object.keys(rows).forEach(function (y) {
+                        var row = rows[y].sort(function (a, b2) { return a.x - b2.x; }), e = 0, six = true, four = true, sum = 0;
+                        row.forEach(function (w) { e += w.w; sum += w.w; if (e % 6) six = false; if (e % 4) four = false; end = Math.max(end, w.y + w.h); });
+                        ok(six || four || e === 24 && row.length === 2, label + ' row ' + y + ' edges: ' + row.map(function (w) { return w.w; }).join('/'));
+                        if (sum < 24) ok(res.warnings.some(function (w) { return w.y === +y && w.gap === 24 - sum; }), label + ' gap is in warnings (y ' + y + ')');
+                    });
+                    ok(!ws.some(function (w) { return w.type === 'text-note' && w.h === 1; }), label + ' no header (header ratio 0)');
+                    rowsBy[d + '|' + r.plan] = end; linted++;
+                });
+            });
+            Object.keys(rowsBy).filter(function (k) { return /^dense/.test(k); }).forEach(function (k) {
+                var c = rowsBy[k.replace('dense', 'comfortable')];
+                if (c != null) ok(rowsBy[k] <= c, fx + '/' + t + ' ' + k + ': dense (' + rowsBy[k] + ') is not taller than comfortable (' + c + ')');
+            });
+        });
+    });
+    ok(linted >= 20, 'per-room lints ran: ' + linted);
+
+    /* batch save */
+    function batchEnv(o) {
+        o = o || {};
+        var env = { calls: [], store: (o.list || []).slice(), n: 0, saves: [] };
+        env.listLayouts = function () { env.calls.push('list'); return Promise.resolve(env.store.slice()); };
+        env.newId = function () { return 'id-' + (env.n++); };
+        env.saveLayout = function (meta, layout) {
+            env.calls.push('save:' + meta.name); env.saves.push({ meta: meta, layout: layout }); env.last = layout;
+            var k = env.saves.length;
+            if (o.failAt === k) return Promise.reject(o.failWith || 'Boom');
+            if (o.takeAt === k && !env.taken) { env.taken = true; env.store.push({ id: 'x', name: meta.name }); }
+            env.store.push({ id: meta.id, name: meta.name }); return Promise.resolve({ status: 'OK' });
+        };
+        env.readBack = function () { return Promise.resolve(JSON.stringify(env.last)); };
+        return env;
+    }
+    var entries = P.batchEntries(pr, { prefix: 'NG ', existing: [], template: 'overview', opts: { template: 'overview', density: 'dense' } });
+    ok(entries.length === pr.rooms.length && entries.length >= 3, 'entries: ' + entries.length);
+    entries.forEach(function (e, i) {
+        eq(e.layout.ngWizard.v, 1); eq(e.layout.ngWizard.template, 'overview'); eq(e.layout.ngWizard.plan, pr.rooms[i].plan);
+        eq(e.layout.ngWizard.opts.plans, [pr.rooms[i].plan]); eq(e.layout.ngWizard.opts.perRoom, true); eq(e.layout.ngWizard.opts.hero, false);
+        ok(e.name.indexOf('NG ') === 0);
+    });
+    later('batch: all saved, with progress and the stamp', function () {
+        var env = batchEnv(), prog = [];
+        return P.saveBatchFlow(env, entries, function (i, n, name) { prog.push([i, n, name]); }).then(function (r) {
+            eq(r.saved.length, entries.length); eq(r.failed, []); eq(r.notTried, []);
+            eq(prog.map(function (p) { return p[0]; }), entries.map(function (e, i) { return i; })); eq(prog[0][1], entries.length); eq(prog[0][2], entries[0].name);
+            ok(r.saved.every(function (s) { return s.id && s.meta && s.meta.id === s.id; }));
+            env.saves.forEach(function (s) { eq(s.meta.isDefault, false); ok(s.layout.ngWizard && s.layout.ngWizard.v === 1, 'stamp is sent'); });
+        });
+    });
+    later('batch: a failure stops the rest', function () {
+        var env = batchEnv({ failAt: 2 });
+        return P.saveBatchFlow(env, entries).then(function (r) {
+            eq(r.saved.length, 1); eq(r.failed.length, 1); eq(r.failed[0].name, entries[1].name); eq(r.failed[0].reason, 'refused');
+            ok(r.failed[0].text.length > 5);
+            eq(r.notTried, entries.slice(2).map(function (e) { return e.name; })); eq(env.saves.length, 2);
+        });
+    });
+    later('batch: name_taken is retried once with the suggested name', function () {
+        var env = batchEnv({ takeAt: 1 });
+        return P.saveBatchFlow(env, entries.slice(0, 2)).then(function (r) {
+            eq(r.saved.length, 2); eq(r.saved[0].name, entries[0].name + ' (2)'); eq(r.saved[1].name, entries[1].name); eq(r.failed, []);
+        });
+    });
+    later('batch: create_unknown stops', function () {
+        var env = batchEnv({ failAt: 1, failWith: new TypeError('net') });
+        return P.saveBatchFlow(env, entries).then(function (r) {
+            eq(r.saved.length, 0); eq(r.failed[0].reason, 'create_unknown'); eq(r.notTried.length, entries.length - 1); eq(env.saves.length, 1);
+        });
+    });
+    later('batch: a name taken twice is a failure', function () {
+        var env = batchEnv(), calls = 0;
+        env.listLayouts = function () { calls++; return Promise.resolve([{ id: 'a', name: entries[0].name }, { id: 'b', name: entries[0].name + ' (2)' }].slice(0, calls === 1 ? 1 : 2)); };
+        return P.saveBatchFlow(env, entries.slice(0, 2)).then(function (r) { eq(r.saved.length, 0); eq(r.failed[0].reason, 'name_taken'); eq(r.notTried.length, 1); });
+    });
+    /* the summary lists saved and failed names with an Open button each, and says nothing is deleted */
+    var sm = P.batchSummaryMarkup({ saved: [{ name: 'A <b>', count: 4 }], failed: [{ name: 'B', text: 'It failed.' }], notTried: ['C'] }, 3, win.ngEsc);
+    ok(/Saved 1 of 3/.test(sm) && /data-act="open-saved" data-v="0"/.test(sm) && /A &lt;b&gt;/.test(sm) && !/<b>/.test(sm), 'summary escapes and has an Open button');
+    ok(/Not saved: B/.test(sm) && /Not tried: C/.test(sm) && /Delete unwanted ones from the Dynamic Dashboard menu/.test(sm));
+    var sv = P.batchSaveMarkup({ names: ['A', 'B'], prefix: 'P"' }, win.ngEsc);
+    ok(/Save 2 new dashboards/.test(sv) && !/data-act="(replace|download|undo)"/.test(sv) && !/Save and edit/.test(sv) && /P&quot;/.test(sv) && /no undo/i.test(sv), 'batch save step: only Save N');
+    ok(/aria-pressed="true"[^>]*data-act="prroom" data-v="0"/.test(P.roomChipsMarkup(pr, 0, win.ngEsc)), 'room chips are toggle buttons');
+
+    /* the stamp: single saves, the read-back, replace/undo, export, and Custom ignores it */
+    var single = P.generate(data, { template: 'overview' }), st = P.wizardStamp('overview', { template: 'overview', density: 'dense', plans: null, cap: 48, selection: { a: 1 } });
+    eq(st.v, 1); eq(st.template, 'overview'); eq('plan' in st, false); eq('selection' in st.opts, false, 'only custom keeps its selection'); eq(st.opts.density, 'dense');
+    eq(P.wizardStamp('climate', {}).template, 'temperature');
+    var stamped = P.stampLayout(single.layout, st);
+    ok(!('ngWizard' in single.layout), 'stampLayout copies'); eq(stamped.widgets, single.layout.widgets);
+    ok(P.layoutValid(stamped.widgets, null));
+    eq(JSON.parse(P.buildExport('n', 1, stamped)).layout.ngWizard, st, 'download keeps the stamp');
+    eq(P.selectionFromResult({ layout: stamped }, 'custom'), P.selectionFromResult({ layout: single.layout }, 'custom'), 'Custom ignores the stamp');
+    later('stamp: saved layout reads back with the key', function () {
+        var env = batchEnv();
+        return P.saveFlow(env, 'Stamped', stamped).then(function (r) { ok(r.ok); eq(JSON.parse(JSON.stringify(env.last)).ngWizard, st); });
+    });
+    later('stamp: replace and undo compare the stamped layout', function () {
+        var env = makeUpdateEnv();
+        return P.updateFlow(env, TARGET, stamped, baselineOf(env)).then(function (r) {
+            ok(r.ok, 'replace ok: ' + r.reason); eq(r.written, JSON.stringify(stamped)); ok(JSON.parse(env.server.layout).ngWizard);
+            return P.undoFlow(env, r.backup, r.written, r.sent).then(function (u) { ok(u.ok, 'undo ok: ' + u.reason); eq(env.server.layout, OLD_LAYOUT); });
+        });
+    });
 })();
 
 console.log('dashboard-wizard tests passed: ' + checks + ' checks');

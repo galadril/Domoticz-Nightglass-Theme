@@ -18,13 +18,17 @@
 
     /* ── Build bar ─────────────────────────────────────────────── */
 
-    function onLoginRoute() {
+    /* Only for a signed-in app session (core.js ngIsAppSession: my_config
+       with userrights >= 0, not on a login/wizard route).  Domoticz's login
+       view carries no #login hash, so the route alone is not enough. */
+    function appSession() {
+        if (typeof window.ngIsAppSession === 'function') return !!window.ngIsAppSession();
         var h = (window.location.hash || '').toLowerCase();
-        return h.indexOf('login') >= 0 || h.indexOf('wizard') >= 0;
+        return h.indexOf('login') < 0 && h.indexOf('wizard') < 0;
     }
 
     function buildBar() {
-        if (onLoginRoute()) {
+        if (!appSession()) {
             var old = document.getElementById('ng-status-bar');
             if (old) old.remove();
             document.body.classList.remove('ng-sb-bottom');
@@ -497,7 +501,7 @@
     function attachHooks() {
         window.ngWhenAngular(function ($rs) {
             $rs.$on('device_update',       function (e, d) { onDeviceUpdate(d); });
-            $rs.$on('$routeChangeSuccess', function ()     { setTimeout(function () { buildBar(); refresh(); }, 600); });
+            $rs.$on('$routeChangeSuccess', function ()     { recheck(); setTimeout(function () { buildBar(); refresh(); }, 600); });
         }, { name: 'statusbar', immediate: true });
     }
 
@@ -506,7 +510,21 @@
     function init() {
         buildBar();
         attachHooks();
+        if (window.addEventListener) window.addEventListener('hashchange', recheck);
+        /* my_config arrives after the permissions request: poll until the
+           session exists, then follow route changes / logout */
+        var n = 0, t = setInterval(function () {
+            recheck();
+            if ((window.ngIsAppSession && window.ngIsAppSession()) || ++n > 600) clearInterval(t);
+        }, 1000);
     }
+
+    /* build or remove the bar to match the session */
+    function recheck() {
+        var has = !!document.getElementById('ng-status-bar');
+        if (appSession() !== has) buildBar();
+    }
+    window.ngStatusBarRecheck = recheck;
 
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', init);

@@ -22,6 +22,7 @@
     var ROW_HEIGHT = 60;
     var HIDDEN_PLAN = '$Hidden Devices';
     var ROOM_CAP = 12;
+    var ROOMS_MAX = 12, PER_ROOM_CAP = 24, DEFAULT_PREFIX = 'Nightglass \u2013 ';   /* one dashboard per room: at most 12 dashboards */
     var DEFAULT_CAP = 48, MIN_CAP = 24, MAX_CAP = 48;   /* MAX_CAP is a hard maximum for the whole dashboard */
 
     var GOALS = [
@@ -178,8 +179,33 @@
         return a < b ? -1 : (a > b ? 1 : 0);
     }
     function cmpItems(a, b) {
-        return (a.rank - b.rank) || String(a.name).localeCompare(String(b.name)) ||
+        return (a.rank - b.rank) || ((b.tier || 0) - (a.tier || 0)) || String(a.name).localeCompare(String(b.name)) ||
                cmpIdx(a.idx, b.idx) || (a.kind < b.kind ? -1 : (a.kind > b.kind ? 1 : 0));
+    }
+    /* Use tier (order: 'usage'): favourite +2; an actuator or scene switched within 24 h of the newest LastUpdate in the data +1,
+       within 7 days +0.5 (sensors report readings, not switching, so they never count); a timed-out device -3. Pure: no Date.now. */
+    var RE_STAMP = /^(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)$/;
+    var ACTUATOR_ROLES = { dimmer: 1, color: 1, selector: 1, blinds: 1, scene: 1, light: 1, trigger: 1 };
+    var RE_SENSOR_SWITCH = /motion|contact|doorbell|door|dusk|smoke|x10secu/i;
+    function stampMs(v) {
+        var m = typeof v === 'string' ? RE_STAMP.exec(v) : null;
+        if (!m) return null;
+        var t = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
+        return isFinite(t) ? t : null;
+    }
+    function useTier(it, newest) {
+        var d = it.dev, t = 0;
+        if (!d) return 0;
+        if (it.fav) t += 2;
+        if (d.HaveTimeout === true) t -= 3;
+        if (newest != null && ACTUATOR_ROLES[it.role] && !RE_SENSOR_SWITCH.test(String(d.SwitchType || '') + ' ' + String(d.SubType || ''))) {
+            var ms = stampMs(d.LastUpdate);
+            if (ms != null) {
+                var age = newest - ms;
+                if (age <= 864e5) t += 1; else if (age <= 6048e5) t += 0.5;
+            }
+        }
+        return t;
     }
     function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
 
@@ -502,6 +528,8 @@
             hero: opts.hero !== false,
             summaryLists: opts.summaryLists !== false,
             cap: clamp(cap, MIN_CAP, MAX_CAP),
+            /* per-room dashboards: a section may hold more than ROOM_CAP items before it collapses into a room widget */
+            roomCap: isFinite(parseInt(opts.roomCap, 10)) ? clamp(parseInt(opts.roomCap, 10), ROOM_CAP, MAX_CAP) : null,
             /* room side panel: the templates with a panel only (overview, lights, wall panel) */
             roomPanel: def.panel && (opts.roomPanel === 'off' || opts.roomPanel === 'all' || opts.roomPanel === 'auto') ? opts.roomPanel : (def.panel && !def.panelOff ? 'auto' : 'off'),
             panelSide: opts.panelSide === 'left' ? 'left' : 'right',
@@ -509,6 +537,7 @@
             plans: template !== 'custom' && Array.isArray(opts.plans) ? opts.plans.map(String) : null,
             unassigned: opts.unassigned !== false,
             favoritesOnly: template !== 'custom' && !!opts.favoritesOnly,
+            order: opts.order === 'name' ? 'name' : 'usage',
             selection: template === 'custom' ? normaliseSelection(opts.selection) : null,
             energyExclude: Array.isArray(opts.energyExclude) ? opts.energyExclude.map(String) : []
         };
@@ -580,6 +609,9 @@
                          compact: o.compact !== false && c.compact,   /* the one place the compact option applies */
                          wide: c.wide, config: c.config });
         });
+        var newest = null;
+        items.forEach(function (it) { var ms = stampMs(it.dev && it.dev.LastUpdate); if (ms != null && (newest == null || ms > newest)) newest = ms; });
+        items.forEach(function (it) { it.tier = o.order === 'name' || o.template === 'custom' ? 0 : useTier(it, newest); });
         return { plans: plans, planById: planById, items: items, skipped: skipped };
     }
 
@@ -1429,7 +1461,7 @@
         function mk(widget, role, r, config, extra) {
             var base = r ? itemOf[r.idx] : null;
             var it = { kind: base ? 'device' : 'synthetic', idx: base ? base.idx : '', name: base ? base.name : (extra && extra.name) || widget,
-                       dev: base ? base.dev : null, plans: [], fav: base ? base.fav : false, widget: widget, role: role,
+                       dev: base ? base.dev : null, plans: [], fav: base ? base.fav : false, tier: base ? base.tier : 0, widget: widget, role: role,
                        compact: false, wide: false, config: config, rank: rank++, section: 'energy', guessed: !!(r && r.source === 'guessed') };
             it.limits = limitsFor(widget, false, registry);
             return it;
@@ -1773,6 +1805,7 @@
         var outTemps = sorted.filter(function (it) { return outdoor[it.idx] && DD_FILTER.temp(it.dev) && DD_FILTER.numeric(it.dev); });
         var res = resolveEnergyRoles(devItems.map(function (it) { return it.dev; }), esettings, []);
         var es = res.by.outside && res.by.outside.source === 'settings' ? res.by.outside : null;
+        outTemps = outTemps.filter(function (it) { return it.dev.HaveTimeout !== true; }).concat(outTemps.filter(function (it) { return it.dev.HaveTimeout === true; }));
         var temp = es ? sorted.filter(function (it) { return it.idx === es.idx && DD_FILTER.temp(it.dev) && DD_FILTER.numeric(it.dev); })[0] || null : null;
         if (!temp) temp = outTemps[0] || null;
         return { temp: temp, wind: first(DD_FILTER.wind), baro: first(DD_FILTER.baro, function (it) { return outdoor[it.idx]; }) || first(DD_FILTER.baro), outTemps: outTemps };
@@ -2526,16 +2559,19 @@
         if (o.template === 'overview' && def.hero && o.hero) {
             var OUT = RE_OUT;
             var sorted = pool.slice().sort(cmpItems);
-            var outItem = sorted.filter(function (it) {
+            var outAll = sorted.filter(function (it) {
                 return (it.role === 'temp' || it.role === 'weather') && it.widget === 'dz-device' &&
                     (OUT.test(it.name) || it.plans.some(function (p) { return OUT.test(planById[p].name); }));
-            })[0];
-            var p1 = sorted.filter(function (it) { return it.role === 'p1'; })[0];
-            var combo = sorted.filter(function (it) { return it.role === 'combo'; })
+            });
+            function alive(it) { return !(it.dev && it.dev.HaveTimeout === true); }
+            function firstAlive(list) { return list.filter(alive)[0] || list[0]; }   /* a timed-out candidate only when there is no other */
+            var outItem = firstAlive(outAll);
+            var p1 = firstAlive(sorted.filter(function (it) { return it.role === 'p1'; }));
+            var combo = firstAlive(sorted.filter(function (it) { return it.role === 'combo'; })
                 .sort(function (a, b) {
                     var pa = a.plans.length ? planById[a.plans[0]].rank : 1e9, pb = b.plans.length ? planById[b.plans[0]].rank : 1e9;
                     return (pa - pb) || cmpItems(a, b);
-                })[0];
+                }));
             var clockOk = hasType('clock', registry);
             var found = (clockOk ? 1 : 0) + (outItem ? 1 : 0) + (p1 ? 1 : 0) + (combo ? 1 : 0);
             if (found >= 2) {
@@ -2550,6 +2586,8 @@
         var tempHero = false, heroNote = '';
         if (o.template === 'temperature' && def.hero && o.hero && hasType('custom-chart', registry)) {
             var tcombos = pool.filter(function (it) { return it.role === 'combo' && it.widget === 'combo-thermostat'; });
+            var tlive = tcombos.filter(function (it) { return !(it.dev && it.dev.HaveTimeout === true); });
+            if (tlive.length) tcombos = tlive;   /* a timed-out thermostat is the hero only when it is the only one */
             /* exactly one: a second thermostat would sit 8 wide beside a 12 wide tile and leave a gap of 4 */
             var tcombo = tcombos.length === 1 ? tcombos[0] : null;
             if (!tcombo) heroNote = HERO_NEEDS_ONE;
@@ -2638,7 +2676,7 @@
                 if (!s.keepOrder) s.items.sort(cmpItems);
                 if (s.custom) return;   /* custom: the user chose these; only the widget cap applies */
                 var forced = allRooms && s.key !== 'unassigned' && !s.energy && s.plan && hasType('dz-room', registry);
-                var secCap = s.cap || ROOM_CAP;
+                var secCap = s.cap || o.roomCap || ROOM_CAP;
                 if (s.items.length <= secCap && !forced) return;
                 if (s.key !== 'unassigned' && !s.energy && hasType('dz-room', registry)) {
                     s.items.forEach(function (it) {
@@ -3078,6 +3116,131 @@
                 });
             });
         });
+    }
+
+    /* ── one dashboard per room (pure) ─────────────────────────────── */
+
+    function perRoomAllowed(goal) { return goal === 'overview' || goal === 'lights'; }
+    /* the generate options of one room: only that room, no panel, no hero, no headers */
+    function perRoomOpts(opts, planIdx) {
+        return Object.assign({}, opts || {}, { template: (opts && opts.template) === 'lights' ? 'lights' : 'overview', plans: [String(planIdx)],
+                                               unassigned: false, roomPanel: 'off', hero: false, headers: false, roomCap: PER_ROOM_CAP });
+    }
+    function emptyResult() {
+        return { layout: { version: 2, columns: COLS, rowHeight: ROW_HEIGHT, margin: 8, animate: true, widgets: [] },
+                 placed: [], skipped: [], inRoomWidget: [], labels: {}, sections: [], warnings: [], kinds: {}, bands: [], panel: null };
+    }
+    /* One generate() per selected room, in plan order. A room with fewer than 2 placed widgets is skipped (one that collapsed
+       into a room widget is kept); at most ROOMS_MAX dashboards. -> { rooms: [{ plan, name, result }], skippedRooms: [{ plan, name, reason }] } */
+    function generatePerRoom(data, opts) {
+        var o = opts || {}, rooms = [], skippedRooms = [];
+        var sel = Array.isArray(o.plans) ? o.plans.map(String) : null;
+        normalisePlans(data && data.plans).filter(function (p) { return p.name !== HIDDEN_PLAN && (!sel || sel.indexOf(p.idx) >= 0); }).forEach(function (p) {
+            var title = headerText(p.name, 'Room');
+            var res = generate(data, perRoomOpts(o, p.idx));
+            /* a room over the section limit would collapse into one room widget: that is no dashboard, so it gets the widget cap instead */
+            if ((res.inRoomWidget || []).length) res = generate(data, Object.assign(perRoomOpts(o, p.idx), { roomCap: MAX_CAP }));
+            if (res.layout.widgets.length < 2 && !(res.inRoomWidget || []).length) {
+                skippedRooms.push({ plan: p.idx, name: title, reason: res.layout.widgets.length ? 'Only one widget' : 'No devices to show' });
+            } else if (rooms.length >= ROOMS_MAX) {
+                skippedRooms.push({ plan: p.idx, name: title, reason: 'Over the limit of ' + ROOMS_MAX + ' dashboards' });
+            } else rooms.push({ plan: p.idx, name: title, result: res });
+        });
+        return { rooms: rooms, skippedRooms: skippedRooms };
+    }
+    /* prefix + room name, each unique against the existing dashboards and the names already chosen here */
+    function batchNames(titles, prefix, existing) {
+        var taken = (existing || []).slice(), pre = prefix == null ? DEFAULT_PREFIX : String(prefix);
+        return (titles || []).map(function (t) {
+            var n = uniqueName((pre + t).trim().slice(0, 80) || 'Room', taken);
+            taken.push(n);
+            return n;
+        });
+    }
+
+    /* What the wizard saved a layout from, kept in the layout under ngWizard (DD keeps unknown layout keys): only
+       settings, no device lists. Added at save time; generate() never returns it. */
+    var STAMP_KEYS = ['period', 'density', 'compact', 'headers', 'hero', 'summaryLists', 'roomPanel', 'panelSide', 'panelW', 'cap', 'plans', 'unassigned',
+                      'favoritesOnly', 'order', 'energyExclude', 'roomCap', 'perRoom'];
+    function wizardStamp(template, opts, planIdx) {
+        var o = planIdx != null ? Object.assign({}, perRoomOpts(opts, planIdx), { perRoom: true }) : (opts || {}), out = {};
+        STAMP_KEYS.forEach(function (k) { if (o[k] !== undefined && o[k] !== null) out[k] = JSON.parse(JSON.stringify(o[k])); });
+        if (template === 'custom' && o.selection) out.selection = JSON.parse(JSON.stringify(o.selection));
+        var st = { v: 1, template: templateId(template), opts: out };
+        if (planIdx != null) st.plan = String(planIdx);
+        return st;
+    }
+    function stampLayout(layout, stamp) { return Object.assign({}, layout, { ngWizard: stamp }); }
+    /* the entries saveBatchFlow takes: b = generatePerRoom result, o = { prefix, existing, template, opts } */
+    function batchEntries(b, o) {
+        var names = batchNames(b.rooms.map(function (r) { return r.name; }), o.prefix, o.existing);
+        return b.rooms.map(function (r, i) {
+            return { name: names[i], plan: r.plan, layout: stampLayout(r.result.layout, wizardStamp(o.template, o.opts, r.plan)) };
+        });
+    }
+
+    /* Sequential saveFlow. A name taken meanwhile is retried once with the suggested name; any other failure
+       (create_unknown included) stops the batch. -> { saved: [{ name, id, count, meta }], failed: [{ name, reason, text, ... }], notTried: [name] } */
+    function saveBatchFlow(env, entries, onProgress) {
+        var saved = [], failed = [], list = entries || [];
+        function one(i) {
+            if (i >= list.length) return Promise.resolve({ saved: saved, failed: failed, notTried: [] });
+            var e = list[i];
+            if (typeof onProgress === 'function') { try { onProgress(i, list.length, e.name); } catch (x) { /* progress is only a display */ } }
+            return saveFlow(env, e.name, e.layout).then(function (r) {
+                if (!r.ok && r.reason === 'name_taken' && r.suggest) return saveFlow(env, r.suggest, e.layout).then(function (r2) { return [r2, r.suggest]; });
+                return [r, e.name];
+            }).then(function (pair) {
+                var r = pair[0], nm = pair[1];
+                if (r.ok) { saved.push({ name: r.name, id: r.id, count: r.count, meta: r.meta, plan: e.plan }); return one(i + 1); }
+                failed.push({ name: nm, reason: r.reason, text: failureText(r, nm), saved: !!r.saved, id: r.id });
+                return { saved: saved, failed: failed, notTried: list.slice(i + 1).map(function (x) { return x.name; }) };
+            });
+        }
+        return one(0);
+    }
+
+    function batchNamesMarkup(names, esc) {
+        return '<ul class="dzw-names" aria-label="Dashboards to create">' + names.map(function (n) { return '<li>' + esc(n) + '</li>'; }).join('') + '</ul>';
+    }
+    /* The Save step of the per-room mode. v: { names, prefix } */
+    function batchSaveMarkup(v, esc) {
+        var n = v.names.length;
+        return '<p class="dzw-lead">' + n + ' new dashboard' + (n === 1 ? '' : 's') + ' will be created, one per room. Existing dashboards are not touched and none is made your default.</p>' +
+            '<div class="dzw-field"><label class="dzw-label" for="dzw-prefix">Name prefix</label>' +
+            '<input type="text" id="dzw-prefix" class="dzw-input" maxlength="40" value="' + esc(v.prefix) + '" data-k="prefix"></div>' +
+            '<div class="dzw-names-host">' + batchNamesMarkup(v.names, esc) + '</div>' +
+            '<p class="dzw-hint" role="note">There is no undo for this. Delete unwanted ones from the Dynamic Dashboard menu.</p>' +
+            '<div class="dzw-actions"><button type="button" class="dzw-btn" data-act="saveall" data-k="saveall">' +
+            '<i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> Save ' + n + ' new dashboard' + (n === 1 ? '' : 's') + '</button></div>';
+    }
+    /* The summary after a batch: b = saveBatchFlow result, total = entries tried for */
+    function batchSummaryMarkup(b, total, esc) {
+        var h = '<div class="dzw-summary" role="group" aria-labelledby="dzw-sum-h"><p class="dzw-lead" id="dzw-sum-h" tabindex="-1" data-k="sum-h">Saved ' + b.saved.length + ' of ' + total + ' dashboard' + (total === 1 ? '' : 's') + '.</p><ul class="dzw-names">';
+        b.saved.forEach(function (s, i) {
+            h += '<li><span><i class="fa-solid fa-check" aria-hidden="true"></i> ' + esc(s.name) + ' <span class="dzw-hint">(' + (+s.count | 0) + ' widgets)</span></span> ' +
+                 '<button type="button" class="dzw-btn dzw-btn--quiet" data-act="open-saved" data-v="' + i + '" data-k="open-' + i + '" aria-label="Open ' + esc(s.name) + '">Open</button></li>';
+        });
+        b.failed.forEach(function (f) {
+            h += '<li><span><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> Not saved: ' + esc(f.name) + '</span> <span class="dzw-hint">' + esc(f.text) + '</span></li>';
+        });
+        b.notTried.forEach(function (n) { h += '<li><span>Not tried: ' + esc(n) + '</span></li>'; });
+        return h + '</ul><p class="dzw-hint" role="note">Delete unwanted ones from the Dynamic Dashboard menu. The wizard never deletes a dashboard.</p>' +
+            '<div class="dzw-actions"><button type="button" class="dzw-btn dzw-btn--quiet" data-act="batch-close" data-k="batch-close">Close</button></div></div>';
+    }
+    /* the room switcher and the notes of the per-room preview */
+    function roomChipsMarkup(b, sel, esc) {
+        var h = '<div class="dzw-field"><span class="dzw-label" id="dzw-prrooms">Dashboards (one per room)</span><div class="dzw-chips" role="group" aria-labelledby="dzw-prrooms">' +
+            b.rooms.map(function (r, i) {
+                return '<button type="button" class="dzw-chip' + (i === sel ? ' dzw-chip--on' : '') + '" aria-pressed="' + (i === sel ? 'true' : 'false') + '" data-act="prroom" data-v="' + i + '" data-k="prroom-' + i + '">' +
+                       esc(r.name) + ' <span class="dzw-chip-n">' + r.result.layout.widgets.length + '</span></button>';
+            }).join('') + '</div></div>';
+        if (b.skippedRooms.length) {
+            h += '<details class="dzw-skipped"><summary>Rooms without a dashboard (' + b.skippedRooms.length + ')</summary><ul>' + b.skippedRooms.map(function (s) {
+                return '<li><span>' + esc(s.name) + '</span> <span class="dzw-hint">' + esc(s.reason) + '</span></li>';
+            }).join('') + '</ul></details>';
+        }
+        return h;
     }
 
     /* ── replace the open dashboard ────────────────────────────────── */
@@ -4393,6 +4556,8 @@
         classify: classify, generate: generate, summarize: summarize, limitsFor: limitsFor, scaleW: scaleW,
         uniqueName: uniqueName, defaultName: defaultName, headerText: headerText, makeId: makeId, fnv1a: fnv1a,
         buildExport: buildExport, previewHtml: previewHtml, previewCardHtml: previewCardHtml, previewLegendHtml: previewLegendHtml, familyOf: familyOf, categoryOf: categoryOf, valueText: valueText, fractionOf: fractionOf, ariaLabel: ariaLabel, saveFlow: saveFlow, classifyError: classifyError,
+        generatePerRoom: generatePerRoom, perRoomAllowed: perRoomAllowed, perRoomOpts: perRoomOpts, emptyResult: emptyResult, batchNames: batchNames, batchEntries: batchEntries, saveBatchFlow: saveBatchFlow,
+        wizardStamp: wizardStamp, stampLayout: stampLayout, batchSaveMarkup: batchSaveMarkup, batchSummaryMarkup: batchSummaryMarkup, batchNamesMarkup: batchNamesMarkup, roomChipsMarkup: roomChipsMarkup, ROOMS_MAX: ROOMS_MAX, DEFAULT_PREFIX: DEFAULT_PREFIX,
         guessKwhToken: guessKwhToken, energyKwhToken: energyKwhToken, DD_FILTER: DD_FILTER, energyLoadState: energyLoadState, pruneExclude: pruneExclude, energyRolesMarkup: energyRolesMarkup, failureText: failureText, revisionFrom: revisionFrom, mayClose: mayClose,
         makeLeaveEdit: makeLeaveEdit, makeOpenEditor: makeOpenEditor, saveActionsMarkup: saveActionsMarkup, reasonOf: reasonOf, updateFlow: updateFlow, undoFlow: undoFlow, canon: canon, sameBase: sameBase, replaceAvail: replaceAvail, saveModeOf: saveModeOf,
         saveChoicesMarkup: saveChoicesMarkup, replaceConfirmMarkup: replaceConfirmMarkup, undoBlockMarkup: undoBlockMarkup, widgetCount: widgetCount,
@@ -4576,9 +4741,10 @@
 
     function freshState() {
         return { step: 0, reached: 0, genKey: '', railKey: '', custom: { selection: { template: '', specs: [] }, prev: null, ui: { q: {}, more: {}, base: {} }, removed: {} }, load: 'loading', data: null, registry: null, summary: null,
-                 goal: 'overview', plans: null, unassigned: true, favoritesOnly: false,
+                 goal: 'overview', plans: null, unassigned: true, favoritesOnly: false, order: 'usage',
                  period: DEFAULT_PERIOD, density: 'dense', compact: true, headers: true, heroByGoal: {}, summaryLists: true, roomPanel: 'auto', panelSide: 'right', panelW: 6, cap: 48, energySettings: null, exclude: [],
                  result: null, genRev: -1, dataRev: 0, edit: null, editStash: null, name: '', nameTouched: false, existing: [], busy: false, msg: null,
+                 perRoom: false, prSel: 0, batchRes: null, batch: null, prefix: DEFAULT_PREFIX,
                  target: null, saveMode: 'new', after: 'show', baseline: null, baseState: 'loading', baseErr: '', confirm: false, done: null };
     }
     function heroOn(goal) { return S.heroByGoal[goal] !== false; }   /* the Hero box is remembered per goal, on until unchecked */
@@ -4589,9 +4755,18 @@
         if (!S.optGen || S.optGen.key !== gk || S.optGen.rev !== S.dataRev) S.optGen = { key: gk, rev: S.dataRev, res: P.generate(genData(), genOpts()) };
         return S.optGen.res.heroNote || '';
     }
+    function prMode() { return !!(S && S.perRoom && P.perRoomAllowed(S.goal)); }
+    function prResult() { var r = S.batchRes && S.batchRes.rooms[S.prSel]; return r ? r.result : P.emptyResult(); }
+    /* the layout (with the stamp of what it was made from) that is saved or downloaded in the single-dashboard modes */
+    function stampedLayout() { return P.stampLayout(currentLayout(), P.wizardStamp(S.goal, genOpts())); }
     function genOpts() {
+        var o = genOptsBase();
+        if (prMode()) o.perRoom = true;
+        return o;
+    }
+    function genOptsBase() {
         return { template: S.goal, period: S.period, density: S.density, compact: S.compact, headers: S.headers, hero: heroOn(S.goal), summaryLists: S.summaryLists,
-                 roomPanel: S.roomPanel, panelSide: S.panelSide, panelW: S.panelW, cap: S.cap, plans: S.plans, unassigned: S.unassigned, favoritesOnly: S.favoritesOnly,
+                 roomPanel: S.roomPanel, panelSide: S.panelSide, panelW: S.panelW, cap: S.cap, plans: S.plans, unassigned: S.unassigned, favoritesOnly: S.favoritesOnly, order: S.order,
                  energyExclude: S.exclude, selection: S.custom.selection };
     }
     function summaryOpts() { return { favoritesOnly: S.favoritesOnly }; }
@@ -4676,6 +4851,11 @@
         }
         h += '<div class="dzw-chips">' + chip('data-act="fav" data-k="fav"', S.favoritesOnly,
             '<i class="fa-solid fa-star" aria-hidden="true"></i> Favourites only') + '</div>';
+        if (P.perRoomAllowed(S.goal)) {
+            h += '<div class="dzw-field"><label class="dzw-check"><input type="checkbox" data-opt="perRoom" data-k="opt-perRoom"' + (S.perRoom ? ' checked' : '') + ' aria-describedby="dzw-perroom-hint"> ' +
+                '<span>One dashboard per room</span></label><span class="dzw-hint" id="dzw-perroom-hint">Makes a separate dashboard for each selected room (at most ' + P.ROOMS_MAX +
+                '; rooms with fewer than 2 widgets are skipped). Unassigned devices, the room panel and the hero row are not used.</span></div>';
+        }
         return h;
     }
 
@@ -4740,6 +4920,10 @@
         var h = '<div class="dzw-field"><span class="dzw-label" id="dzw-dens">Density</span><div class="dzw-chips" role="group" aria-labelledby="dzw-dens">' +
             chip('data-act="density" data-v="comfortable" data-k="dens-c"', S.density === 'comfortable' || wall, 'Comfortable', wall) +
             chip('data-act="density" data-v="dense" data-k="dens-d"', S.density === 'dense' && !wall, 'Dense', wall) + '</div></div>' +
+            (S.goal === 'custom' ? '' : '<div class="dzw-field"><span class="dzw-label" id="dzw-order">Order in rooms</span><div class="dzw-chips" role="group" aria-labelledby="dzw-order">' +
+                chip('data-act="order" data-v="usage" data-k="order-u"', S.order !== 'name', 'Most used first') +
+                chip('data-act="order" data-v="name" data-k="order-n"', S.order === 'name', 'Name') + '</div>' +
+                '<span class="dzw-hint">Most used first puts favourites and recently switched devices first and devices that timed out last.</span></div>') +
             '<div class="dzw-field">' +
             check('compact', 'Compact tiles for plain on/off switches, push buttons, contacts, motion sensors and sensors (temperature, weather, meters)', S.compact) +
             check('headers', 'Section headers (room names)', S.headers && !wall, wall) +
@@ -4751,6 +4935,7 @@
             '<span class="dzw-hint">A dashboard never has more than ' + P.MAX_CAP + ' widgets and a section never more than ' + P.ROOM_CAP + '. A room over that becomes one room widget; anything else over a limit is listed as not placed.</span></div>';
         h = P.periodChipsFor(S.goal, S.period, chip, escUi) + h;
         if (S.goal === 'energy' || S.goal === 'insights') h += energyRolesHtml();
+        if (prMode()) h += '<p class="dzw-hint" role="note">One dashboard per room is on: the room panel, the hero row and section headers are not used.</p>';
         if (S.goal === 'wallpanel') h += '<p class="dzw-hint" role="note">The wall panel always uses large tiles and no headers. The forecast comes from api.open-meteo.com using the location in Domoticz. Cameras need an admin account.</p>';
         /* the location read failed (null, not "not set"): the sun and the forecast are missing because of that, which the page cannot show otherwise */
         if (/^(weather|wallpanel)$/.test(S.goal) && S.data && S.data.forecastLocation === null) h += '<p class="dzw-hint" role="note">The location setting in Domoticz could not be read, so the ' + (S.goal === 'weather' ? 'sun and ' : '') + 'forecast ' + (S.goal === 'weather' ? 'are' : 'is') + ' left out. Reload the wizard to try again.</p>';
@@ -5123,14 +5308,16 @@
     }
 
     function stepPreview() {
-        var r = S.result, cl = currentLayout(), n = cl.widgets.length, ir = r.inRoomWidget || [];
+        var r = S.result, cl = currentLayout(), n = cl.widgets.length, ir = r.inRoomWidget || [], pr = prMode();
         /* a pick that is only a part of a widget that is placed (a dropped optional slot, an over-limit pick) is not a widget left out */
         var sk = r.skipped.filter(function (s) { return !s.part; }), parts = r.skipped.filter(function (s) { return s.part; });
-        var h = '<p class="dzw-lead" id="dzw-pv-lead">' + escUi(leadText(r, n)) + '</p>';
-        if (P.resultEmpty(r, S.goal)) return h + '<p class="dzw-note">' + escUi(P.emptyText(S.goal)) + '</p>';
+        var h = '<p class="dzw-lead" id="dzw-pv-lead">' + escUi((pr && S.batchRes.rooms[S.prSel] ? S.batchRes.rooms[S.prSel].name + ': ' : '') + leadText(r, n)) + '</p>';
+        if (pr) h = (S.batchRes.rooms.length ? P.roomChipsMarkup(S.batchRes, S.prSel, escUi) : P.roomChipsMarkup(S.batchRes, -1, escUi)) + h;
+        if (P.resultEmpty(r, S.goal)) return h + '<p class="dzw-note">' + escUi(pr ? 'No room has two or more widgets to make a dashboard of. Go back and pick more rooms.' : P.emptyText(S.goal)) + '</p>';
+        if (pr) h += '<p class="dzw-hint" role="note">Editing is not available when making one dashboard per room. Save them, then edit each in Dynamic Dashboard.</p>';
         var cn = S.goal === 'custom' ? P.customNoteText(S.custom.selection) : '';
         if (cn) h += '<p class="dzw-hint" role="note">' + escUi(cn) + '</p>';
-        var ph = P.panelHintText(r, { roomPanel: S.roomPanel, goal: S.goal });
+        var ph = pr ? '' : P.panelHintText(r, { roomPanel: S.roomPanel, goal: S.goal });
         if (ph) h += '<p class="dzw-hint" role="note">' + escUi(ph) + '</p>';
         var ed = S.edit && S.edit.key === editKey();
         h += P.previewLegendHtml({ esc: escUi }) + (ed ? '<div class="dzw-edbar-host">' + editBarHtml() + '</div>' : '') +
@@ -5158,7 +5345,14 @@
     function undoOffer() {
         return S.target && lastReplace[S.target.id] ? lastReplace[S.target.id] : null;
     }
+    function batchNamesNow() {
+        return P.batchEntries(S.batchRes, { prefix: S.prefix, existing: S.existing, template: S.goal, opts: genOpts() }).map(function (e) { return e.name; });
+    }
     function stepSave() {
+        if (prMode()) {
+            if (S.batch) return P.batchSummaryMarkup(S.batch.res, S.batch.total, escUi);
+            return P.batchSaveMarkup({ names: batchNamesNow(), prefix: S.prefix }, escUi);
+        }
         var v = saveView(), mode = P.saveModeOf(v);
         if (S.done) {
             var d = S.done;
@@ -5212,7 +5406,7 @@
                         (id === 'rooms' && P.roomsRequired(S.goal) && !S.summary.plans.some(function (p) { return planOn(p.idx); }) && !S.unassigned);
         if (x) x.disabled = busy;
         /* markup-disabled controls must carry data-off="1" or this pass re-enables them */
-        Array.prototype.forEach.call(root.querySelectorAll('[data-act="save"],[data-act="download"],[data-act="replace"],[data-act="replace-confirm"],[data-act="replace-cancel"],[data-act="undo"],[data-act="download-old"],[data-act="done-close"],[data-act="savemode"],#dzw-name'), function (b) { b.disabled = busy || b.getAttribute('data-off') === '1'; });
+        Array.prototype.forEach.call(root.querySelectorAll('[data-act="save"],[data-act="download"],[data-act="replace"],[data-act="replace-confirm"],[data-act="replace-cancel"],[data-act="undo"],[data-act="download-old"],[data-act="done-close"],[data-act="savemode"],[data-act="saveall"],[data-act="open-saved"],[data-act="batch-close"],#dzw-prefix,#dzw-name'), function (b) { b.disabled = busy || b.getAttribute('data-off') === '1'; });
     }
 
     /* on the steps before the preview: what a change here costs */
@@ -5267,9 +5461,13 @@
             /* the layout is made when the preview opens; the save step keeps it unless a choice changed since */
             var gk = P.genKeyOf(genOpts(), S.custom.selection);
             /* made again when a choice or the loaded data changed, not each time the preview opens: the user's edits live on it */
-            if (!S.result || S.genKey !== gk || S.genRev !== S.dataRev) { S.result = P.generate(genData(), genOpts()); S.genKey = gk; S.genRev = S.dataRev; }
-            note = syncEdit();
-            if (nid === 'save' && S.edit && !S.edit.off && !S.edit.layout.length) {
+            if (!S.result || S.genKey !== gk || S.genRev !== S.dataRev) {
+                if (prMode()) { S.batchRes = P.generatePerRoom(genData(), genOpts()); S.prSel = 0; S.result = prResult(); }
+                else { S.batchRes = null; S.result = P.generate(genData(), genOpts()); }
+                S.genKey = gk; S.genRev = S.dataRev;
+            }
+            note = prMode() ? null : syncEdit();   /* one dashboard per room: no preview editing (the edit state is keyed on one layout) */
+            if (nid === 'save' && !prMode() && S.edit && !S.edit.off && !S.edit.layout.length) {
                 S.msg = { kind: 'error', text: 'Every widget was removed. Undo or start over before saving.' }; renderStatus(); return;
             }
         }
@@ -5277,7 +5475,7 @@
         S.custom.ui.base = {};   /* a pick list opens in the order of its picks as they are now */
         S.reached = Math.max(S.reached, n);
         S.msg = note;
-        if (nid !== 'save') { S.confirm = false; S.done = null; }
+        if (nid !== 'save') { S.confirm = false; S.done = null; S.batch = null; }
         if (nid === 'save') {
             loadBaseline();
             if (!S.nameTouched) S.name = P.defaultName(S.goal, S.existing);
@@ -5289,6 +5487,7 @@
                     S.name = P.defaultName(S.goal, S.existing);
                     if (inp) inp.value = S.name;
                 }
+                if (prMode() && !S.batch) { var nh = root.querySelector('.dzw-names-host'); if (nh) nh.innerHTML = P.batchNamesMarkup(batchNamesNow(), escUi); }
             }, function (e) {
                 if (!S || curId() !== 'save') return;
                 var c = P.classifyError(e);   /* no identity (403), an ERR reply and a rejected request read differently */
@@ -5325,7 +5524,7 @@
     function doSave() {
         if (S.busy) return;
         S.busy = true; S.msg = { kind: 'info', text: 'Saving...' }; renderStatus();
-        P.saveFlow(makeEnv(), S.name, currentLayout()).then(function (r) {
+        P.saveFlow(makeEnv(), S.name, stampedLayout()).then(function (r) {
             if (!S) return;
             S.busy = false;
             if (r.ok) { finishSaved(r, S.after); return; }
@@ -5393,10 +5592,30 @@
         });
     }
     var RELOAD = ' Reload the page before editing this dashboard.';
+    function doSaveAll() {
+        if (S.busy || !prMode() || !S.batchRes || !S.batchRes.rooms.length) return;
+        var ents = P.batchEntries(S.batchRes, { prefix: S.prefix, existing: S.existing, template: S.goal, opts: genOpts() });
+        S.busy = true; S.msg = { kind: 'info', text: 'Saving...' }; renderStatus();
+        P.saveBatchFlow(makeEnv(), ents, function (i, n, name) {
+            if (!S) return;
+            S.msg = { kind: 'info', text: 'Saving dashboard ' + (i + 1) + ' of ' + n + ': ' + name }; renderStatus();
+            announce(S.msg.text);
+        }).then(function (res) {
+            if (!S) return;
+            S.busy = false;
+            S.batch = { res: res, total: ents.length };
+            S.msg = res.failed.length ? { kind: 'error', text: 'Saved ' + res.saved.length + ' of ' + ents.length + '. ' + res.failed[0].text }
+                : { kind: 'info', text: 'Saved ' + res.saved.length + ' dashboard' + (res.saved.length === 1 ? '' : 's') + '.' };
+            if (res.saved.length && !showLayout(res.saved[0])) toast('device', 'fa-wand-magic-sparkles', 'Reload the page', RELOAD.trim());
+            render();
+            announce(S.msg.text);
+            var hd = root && root.querySelector('[data-k="sum-h"]'); if (hd) hd.focus();
+        });
+    }
     function doReplace() {
         if (S.busy || !S.target || !S.baseline) return;
         S.busy = true; S.msg = { kind: 'info', text: 'Replacing...' }; renderStatus();
-        var layout = currentLayout(), written = JSON.stringify(layout), tgt = S.target;
+        var layout = stampedLayout(), written = JSON.stringify(layout), tgt = S.target;
         P.updateFlow(makeEnv(), tgt, layout, S.baseline).then(function (r) {
             if (!S) return;
             S.busy = false;
@@ -5479,7 +5698,7 @@
     function doDownload() {
         var name = String(S.name || '').trim() || P.defaultName(S.goal, S.existing);
         getRevision().then(function (rev) {
-            var text = P.buildExport(name, rev, currentLayout());
+            var text = P.buildExport(name, rev, stampedLayout());
             var blob = new Blob([text], { type: 'application/json' });
             var url = URL.createObjectURL(blob);
             var a = document.createElement('a');
@@ -5540,6 +5759,7 @@
         else if (act === 'unassigned') { S.unassigned = !S.unassigned; render(); }
         else if (act === 'fav') { S.favoritesOnly = !S.favoritesOnly; refreshSummary(); render(); }
         else if (act === 'period') { S.period = PERIODS.indexOf(v) >= 0 ? v : DEFAULT_PERIOD; render(); }
+        else if (act === 'order') { S.order = v === 'name' ? 'name' : 'usage'; render(); }
         else if (act === 'density') { S.density = v === 'dense' ? 'dense' : 'comfortable'; render(); }
         else if (act === 'rpanel') { S.roomPanel = v === 'off' || v === 'all' ? v : 'auto'; S.rpanTouched = true; render(); }
         else if (act === 'pside') { S.panelSide = v === 'left' ? 'left' : 'right'; render(); }
@@ -5556,6 +5776,10 @@
             var nm = S.done && S.done.mem ? S.done.mem.name : '', ok = !!(S.done && S.done.ok);
             if (P.mayClose(S)) { close(); if (ok) toast('device', 'fa-wand-magic-sparkles', 'Dashboard replaced', nm); }
         }
+        else if (act === 'prroom') { var ri = +v; if (S.batchRes && S.batchRes.rooms[ri]) { S.prSel = ri; S.result = prResult(); render(); } }
+        else if (act === 'saveall') doSaveAll();
+        else if (act === 'open-saved') { var sv = S.batch && S.batch.res.saved[+v]; if (sv) showLayout(sv); }
+        else if (act === 'batch-close') { if (P.mayClose(S)) close(); }
         else if (act === 'save') { S.after = v === 'edit' ? 'edit' : 'show'; doSave(); }
         else if (act === 'download') doDownload();
     }
@@ -5612,6 +5836,11 @@
     }
     function onInput(e) {
         if (S && e.target.id === 'dzw-name') { S.name = e.target.value; S.nameTouched = true; }
+        else if (S && e.target.id === 'dzw-prefix') {
+            S.prefix = e.target.value;
+            var nh = root.querySelector('.dzw-names-host');
+            if (nh && S.batchRes) nh.innerHTML = P.batchNamesMarkup(batchNamesNow(), escUi);
+        }
         else if (S && e.target.getAttribute && e.target.getAttribute('data-act') === 'psearch') {
             var i = +e.target.getAttribute('data-i');
             var sk2 = P.entryKey(S.custom.selection.specs[i], i);

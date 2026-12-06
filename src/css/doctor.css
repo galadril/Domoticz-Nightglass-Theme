@@ -697,8 +697,8 @@ body table[id^="itemtable"] tr .ui-slider .ui-slider-handle:focus-visible,
     #topBar.dz-tb-expanded #tbLinks a.btn,
     #topBar.dz-tb-expanded #tbLinks a.btn.btn-xs { min-height: 44px !important; }
 
-    /* Connection-lost banner */
-    #ng-conn-banner .ng-cb-btn {
+    /* Toast action buttons (connection toast Retry, unsaved Save) */
+    .ng-toast-action {
         min-height: 44px;
         min-width: 44px;
     }

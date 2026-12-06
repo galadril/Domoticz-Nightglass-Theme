@@ -116,6 +116,20 @@
     window.ngEsc = esc;
     window.ngSafeColor = safeColor;
     window.ngSafeClass = safeClass;
+
+    /* True once Domoticz has answered the permissions request with a real
+       user (my_config.userrights >= 0; -1 is a visitor who is not signed
+       in, and my_config does not exist before the answer) and the route is
+       not the login or wizard view.  Gates UI that must not show on the
+       login screen (status bar, tour, connection toast). */
+    window.ngIsAppSession = function () {
+        var c = window.my_config;
+        if (!(c && typeof c.userrights !== 'undefined' && +c.userrights >= 0)) return false;
+        /* first path segment of the hash route (#/Login, #/Wizard/...) */
+        var seg = String((window.location && window.location.hash) || '').toLowerCase()
+            .replace(/^#!?\/?/, '').split(/[\/?#]/)[0];
+        return seg !== 'login' && seg !== 'wizard';
+    };
     window.ngCleanValue = cleanValue;
     window.ngSanitizeHtml = sanitizeHtml;
 }());
