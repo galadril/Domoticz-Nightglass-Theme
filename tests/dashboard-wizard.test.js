@@ -3058,7 +3058,7 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     eq(P.normaliseSelection(null), { template: '', specs: [] });
     eq(P.normaliseSelection('x'), { template: '', specs: [] });
     var dirty = { template: 'energy', specs: [
-        { type: 'dz-device', picks: ['1', 1, '1', 'x', '2;3', '', null, {}, ' 4'], config: { title: 'a', n: 1, f: function () {}, o: { a: 1 }, deviceIdx: '9', ok: true, nan: NaN, long: new Array(300).join('x') } },
+        { type: 'dz-device', picks: ['1', 1, '1', 'x', '2;3', '', null, {}, ' 4'], config: { compact: true, f: function () {}, o: { a: 1 }, deviceIdx: '9', nan: NaN, title: 'dropped: not a dz-device key' } },
         { type: 'text-note', picks: ['1'], config: {} }, { type: 'nope', picks: [] }, null, 5, { type: 'hasOwnProperty' },
         { type: 'quick-actions', picks: [{ kind: 'scene', idx: '5', label: 'S' }, { kind: 'bogus', idx: '6' }, { kind: 'switch', idx: 'x' }, { kind: 'scene', idx: '5', label: 'dup' }, '7'] },
         { type: 'weather', picks: ['1', '', '3', '4', '5'] }, { type: 'clock', picks: ['1'], config: { __proto__: { x: 1 } } }
@@ -3067,9 +3067,9 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     eq(ns.template, 'energy');
     eq(ns.specs.map(function (e) { return e.type; }), ['dz-device', 'quick-actions', 'weather', 'clock']);
     eq(ns.specs[0].picks, ['1'], 'bad idx and duplicates dropped');
-    eq(ns.specs[0].config.title, 'a'); eq(ns.specs[0].config.n, 1); eq(ns.specs[0].config.ok, true);
-    ok(!('f' in ns.specs[0].config) && !('o' in ns.specs[0].config) && !('deviceIdx' in ns.specs[0].config) && !('nan' in ns.specs[0].config), 'only primitives, no pick keys');
-    eq(ns.specs[0].config.long.length, 200);
+    eq(ns.specs[0].config, { compact: true }, 'only the keys of the type, primitives, no pick keys');
+    var gc = P.normaliseSelection({ specs: [{ type: 'gauge', picks: ['1'], config: { title: new Array(300).join('x'), min: 1, showGraph: true, f: function () {}, nan: NaN, deviceIdx: '9' } }] }).specs[0].config;
+    eq(gc.title.length, 200); eq(gc.min, 1); ok(!('f' in gc) && !('nan' in gc) && !('deviceIdx' in gc), 'gauge: primitives only');
     eq(ns.specs[1].picks.map(function (p) { return p.idx; }), ['5']);
     eq(ns.specs[2].picks, ['1', '', '3']);
     eq(ns.specs[3].picks, [], 'a widget with nothing to pick has no picks');
@@ -3349,7 +3349,14 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
 (function () {
     var esc = win.ngEsc;
     function cd(fx, extra) { return Object.assign({ plans: fx.plans, devices: JSON.parse(JSON.stringify(fx.devices)), scenes: fx.scenes || [], registry: REG }, extraOf(fx), extra || {}); }
-    function st(specs, template, prev, ui) { return { custom: { selection: P.normaliseSelection({ template: template || '', specs: specs }), prev: prev || null, ui: ui || { q: {}, more: {} } } }; }
+    /* ui is written by spec index here; the list state is kept by the entry's uid, so the keys are mapped */
+    function st(specs, template, prev, ui) {
+        var selection = P.normaliseSelection({ template: template || '', specs: specs }), u = { q: {}, more: {}, base: {} };
+        ['q', 'more', 'base'].forEach(function (f) {
+            Object.keys((ui && ui[f]) || {}).forEach(function (k) { u[f][selection.specs[+k] ? P.entryKey(selection.specs[+k], +k) : k] = ui[f][k]; });
+        });
+        return { custom: { selection: selection, prev: prev || null, ui: u } };
+    }
     function keys(h) { var m = h.match(/data-k="[^"]*"/g) || []; return m; }
     function unique(h, label) { var k = keys(h); eq(k.length, k.filter(function (x, i) { return k.indexOf(x) === i; }).length, label + ' unique data-k'); }
     function labelled(h, label) {
@@ -3417,6 +3424,65 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     var qm = P.devicesStepMarkup(st([{ type: 'quick-actions', picks: [{ kind: 'scene', idx: '1', label: 'Scene 1' }] }]), QA, esc);
     ok(/data-v="scene:1"[^>]* checked/.test(qm) && /data-v="switch:1"/.test(qm), 'actions are keyed by kind and idx so a scene and a switch with one idx stay apart');
     unique(qm, 'actions');
+})();
+
+/* ── review fixes: hidden button, period, uids, stash, hostile names, pollution ── */
+(function () {
+    var esc = win.ngEsc;
+    function cd(fx, extra) { return Object.assign({ plans: fx.plans, devices: JSON.parse(JSON.stringify(fx.devices)), scenes: fx.scenes || [], registry: REG }, extraOf(fx), extra || {}); }
+    /* [hidden] must win over .dzw-btn's display */
+    var css = fs.readFileSync(path.join(__dirname, '..', 'src', 'css', 'dashboard-wizard.css'), 'utf8');
+    ok(/\.dzw-btn\[hidden\]\s*\{\s*display:\s*none/.test(css), '.dzw-btn[hidden] is display:none');
+    /* the period decides for a loaded selection */
+    var o0 = { density: 'dense', headers: true, roomPanel: 'auto', cap: 48 };
+    var d = cd(FIXTURES.ownerish);
+    var orig = P.generate(d, Object.assign({ template: 'insights', period: 'day' }, o0));
+    var loaded = P.selectionFromResult(orig, 'insights');
+    ok(loaded.specs.length > 0, 'insights loads');
+    loaded.specs.forEach(function (e) { ['chartType', 'range'].forEach(function (k) { ok(!(k in e.config), 'period key ' + k + ' stripped from ' + e.type); }); });
+    var rb = P.buildCustom(d, loaded, Object.assign({ period: 'year' }, o0)), charts = rb.layout.widgets.filter(function (w) { return w.config && (w.type === 'energy-chart' || w.type === 'custom-chart' || w.type === 'temperature-graph'); });
+    ok(charts.length > 0, 'charts present');
+    charts.forEach(function (w) {
+        var want = P.periodCfg(w.type, 'year');
+        Object.keys(want).forEach(function (k) { eq(w.config[k], want[k], 'period year drives ' + w.type + '.' + k); });
+    });
+    /* uids: stable, not serialised, kept through toggles and clones */
+    var s3 = P.normaliseSelection({ specs: [{ type: 'dz-device', picks: ['1'] }, { type: 'gauge', picks: ['2'] }, { type: 'clock', picks: [] }] });
+    var u = s3.specs.map(function (e) { return e.uid; });
+    ok(u.every(Boolean) && new Set(u).size === 3, 'unique uids');
+    ok(JSON.stringify(s3).indexOf('uid') < 0, 'uid is not serialised');
+    var s4 = P.selectionToggleType(s3, 'gauge', false);
+    eq(s4.specs.map(function (e) { return e.uid; }), [u[0], u[2]], 'uids survive removing a middle widget');
+    eq(P.selectionTogglePick(s4, 1, '5', true).specs[1].uid, u[2], 'uid survives a pick');
+    eq(P.entryKey(s4.specs[1], 1), u[2]);
+    var stState = { custom: { selection: s4, prev: null, ui: { q: {}, more: {}, base: {} } } };
+    stState.custom.ui.q[u[2]] = 'zz';
+    ok(/value="zz"/.test(P.devicesStepMarkup({ custom: Object.assign({}, stState.custom, { selection: P.normaliseSelection({ specs: [{ type: 'dz-device' }] }) }) }, cd(FIXTURES.mixed), esc)) === false, 'a query belongs to its entry, not to an index');
+    /* unticked entries come back with their picks */
+    var stash = {}, s5 = P.normaliseSelection({ specs: [{ type: 'dz-device', picks: ['1'] }, { type: 'dz-device', picks: ['2'], config: { compact: true } }] });
+    var s6 = P.selectionToggleType(s5, 'dz-device', false, stash);
+    eq(s6.specs.length, 0);
+    var s7 = P.selectionToggleType(s6, 'dz-device', true, stash);
+    eq(s7.specs.map(function (e) { return e.picks.join(); }), ['1', '2']); eq(s7.specs[1].config, { compact: true });
+    /* the cap warning */
+    ok(P.totalText(P.normaliseSelection({ specs: [{ type: 'dz-device', picks: Array.apply(null, Array(60)).map(function (_, i) { return String(i + 1); }) }] }), 48).indexOf('Only the first 48 fit') > 0, 'warns above the cap');
+    ok(P.totalText(P.normaliseSelection({ specs: [{ type: 'dz-device', picks: ['1'] }] }), 48).indexOf('Only') < 0, 'no warning under the cap');
+    /* hostile names */
+    var hostile = cd(FIXTURES.mixed); hostile.devices[0].Name = '<img src=x onerror=1>'; hostile.plans[0].Name = '<img src=x onerror=1>';
+    var hs = { custom: { selection: P.normaliseSelection({ specs: [{ type: 'dz-device', picks: [hostile.devices[0].idx] }, { type: 'dz-room', picks: [] }] }), prev: null, ui: { q: {}, more: {}, base: {} } } };
+    ['widgetsStepMarkup', 'devicesStepMarkup'].forEach(function (f) {
+        var m = P[f](hs, hostile, esc);
+        ok(m.indexOf('<img') < 0 && m.indexOf('onerror=1>') < 0 || /&lt;img src=x onerror=1&gt;/.test(m), f + ' escapes');
+        ok(m.indexOf('<img') < 0, f + ' has no raw tag');
+    });
+    var pp = P.pickParts(hs, hostile, 0, esc);
+    ok(pp.list.indexOf('<img') < 0 && /&lt;img/.test(pp.list), 'pickParts escapes');
+    /* no prototype pollution */
+    var evil = JSON.parse('{"specs":[{"type":"dz-device","picks":["1"],"config":{"__proto__":{"polluted":1},"constructor":"x","prototype":"y","compact":true}}],"__proto__":{"polluted2":1}}');
+    var ne = P.normaliseSelection(evil);
+    eq(Object.keys(ne.specs[0].config), ['compact']);
+    ok(({}).polluted === undefined && ({}).polluted2 === undefined && ne.specs[0].config.polluted === undefined, 'no pollution');
+    ok(!Object.prototype.hasOwnProperty.call(ne.specs[0].config, 'constructor') && !Object.prototype.hasOwnProperty.call(ne.specs[0].config, 'prototype'), 'constructor/prototype dropped');
 })();
 
 console.log('dashboard-wizard tests passed: ' + checks + ' checks');

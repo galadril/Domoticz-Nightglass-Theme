@@ -2974,6 +2974,12 @@
     var PICK_NOUN = { device: 'device', scenes: 'scene', camera: 'camera', plans: 'room' };
     var PICK_KEY_RE = /^(deviceIdx|sceneIdx|devices|actions|layout|cameraIdx|planIdx|tempDeviceIdx|setpointDeviceIdx|tempIdx|windIdx|baroIdx|device\d+|metric\d+)$/;
 
+    /* the keys the Options period drives: a loaded selection must not pin them, the period decides */
+    function stripPeriodKeys(cfg, type) {
+        var out = {}, drives = Object.keys(periodCfg(type, DEFAULT_PERIOD));
+        Object.keys(cfg || {}).forEach(function (k) { if (drives.indexOf(k) < 0) out[k] = cfg[k]; });
+        return out;
+    }
     function stripPickKeys(cfg) {
         var out = {};
         if (!cfg || typeof cfg !== 'object') return out;
@@ -3000,11 +3006,30 @@
         if (typeof s === 'number') s = String(s);
         return typeof s === 'string' && /^\d{1,12}$/.test(s) ? s : '';
     }
-    function cleanConfig(cfg) {
-        var out = {};
+    /* The config keys a widget type keeps from a selection: what its spec's build() can write (read off a build with every option
+       set) and the display keys the Dynamic Dashboard schema has beyond that. A url or content widget is placed empty, so it has none. */
+    var CONFIG_EXTRA = {
+        'dz-device': ['compact'], 'dz-room': ['layout', 'showTabs'], 'quick-actions': ['layout'], 'custom-chart': ['range', 'showLegend', 'title'],
+        'gauge': ['min', 'max', 'unit', 'title'], 'energy-dashboard': ['refreshInterval', 'showBalance', 'showBattery', 'showGas', 'showHouse', 'showSolar', 'showWater', 'showWeather']
+    };
+    var CONFIG_OPTS = { name: 'x', title: 'x', min: 0, max: 1, unit: 'x', label: 'x', showGraph: true, chartType: 'day', range: 'day', colorToken: 'x', maxDevices: 5, days: 7,
+                        maxItems: 5, maxEntries: 5, threshold: 5, sortBy: 'name', displayStyle: 'forecast', layout: true, config: {} };
+    var configKeyMemo = {};
+    function configKeysOf(type) {
+        if (configKeyMemo[type]) return configKeyMemo[type];
+        var spec = SPEC_BY_TYPE[type], keys = Object.create(null);
+        if (spec && !/^(url|content)$/.test(spec.needs)) {
+            var sample = spec.needs === 'actions' ? [{ kind: 'scene', idx: '1', label: 'x' }] : ['1', '2', '3'];
+            try { Object.keys(spec.build(sample, CONFIG_OPTS) || {}).forEach(function (k) { keys[k] = 1; }); } catch (_) { /* a build that needs more: the extras still apply */ }
+            (CONFIG_EXTRA[type] || []).forEach(function (k) { keys[k] = 1; });
+        }
+        return (configKeyMemo[type] = keys);
+    }
+    function cleanConfig(cfg, type) {
+        var out = {}, known = type ? configKeysOf(type) : null;
         if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) return out;
         Object.keys(cfg).forEach(function (k) {
-            if (!/^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(k)) return;
+            if (!/^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(k) || (known && known[k] !== 1)) return;   /* an unknown key (also constructor, prototype) is dropped */
             var v = cfg[k];
             if (typeof v === 'string') out[k] = v.slice(0, 200);
             else if ((typeof v === 'number' && isFinite(v)) || typeof v === 'boolean') out[k] = v;
@@ -3039,24 +3064,43 @@
         }
         return out;
     }
+    /* Every entry has a stable uid (in memory only: not enumerable, so it is never serialised, compared or cloned by JSON). The
+       pick lists key their search text and paging by it, so they survive a middle widget being unticked. */
+    var uidSeq = 0;
+    function setUid(o, want, taken) {
+        var u = typeof want === 'string' && /^u\d{1,9}$/.test(want) && !taken[want] ? want : 'u' + (++uidSeq);
+        taken[u] = 1;
+        Object.defineProperty(o, 'uid', { value: u, enumerable: false, writable: true, configurable: true });
+        return o;
+    }
+    /* the key an entry's list state (search, paging, order) is kept under */
+    function entryKey(e, i) { return e && e.uid ? e.uid : 'i' + i; }
     /* The selection model: { template, specs: [{ type, picks, config }] }. Everything that comes in goes through here. */
     function normaliseSelection(sel) {
-        var out = { template: '', specs: [] };
+        var out = { template: '', specs: [] }, taken = {};
         if (!sel || typeof sel !== 'object') return out;
         if (typeof sel.template === 'string' && sel.template !== 'custom' && TEMPLATES.indexOf(sel.template) >= 0) out.template = sel.template;
         (Array.isArray(sel.specs) ? sel.specs : []).forEach(function (e) {
             if (out.specs.length >= CUSTOM_MAX_SPECS || !e || typeof e !== 'object') return;
             var type = typeof e.type === 'string' ? e.type : '', spec = Object.prototype.hasOwnProperty.call(SPEC_BY_TYPE, type) ? SPEC_BY_TYPE[type] : null;
             if (!spec || type === 'text-note') return;
-            out.specs.push({ type: type, picks: cleanPicks(spec, e.picks), config: cleanConfig(e.config) });
+            out.specs.push(setUid({ type: type, picks: cleanPicks(spec, e.picks), config: cleanConfig(e.config, type) }, e.uid, taken));
         });
         return out;
     }
-    function cloneSel(sel) { return JSON.parse(JSON.stringify(sel)); }
-    function selectionToggleType(sel, type, on) {
+    function cloneSel(sel) {
+        var c = JSON.parse(JSON.stringify(sel)), taken = {};
+        c.specs.forEach(function (e, i) { setUid(e, sel.specs[i] && sel.specs[i].uid, taken); });
+        return c;
+    }
+    /* stash (optional, kept by the caller for the session): the entries of an unticked type wait in stash[type] and come back, with
+       their picks, settings and uids, when the type is ticked again */
+    function selectionToggleType(sel, type, on, stash) {
         var has = sel.specs.some(function (e) { return e.type === type; });
         if (!!on === has) return sel;
-        return normaliseSelection({ template: sel.template, specs: on ? sel.specs.concat([{ type: type, picks: [], config: {} }]) : sel.specs.filter(function (e) { return e.type !== type; }) });
+        var back = on && stash && Array.isArray(stash[type]) && stash[type].length ? stash[type] : [{ type: type, picks: [], config: {} }];
+        if (!on && stash) stash[type] = sel.specs.filter(function (e) { return e.type === type; });
+        return normaliseSelection({ template: sel.template, specs: on ? sel.specs.concat(back) : sel.specs.filter(function (e) { return e.type !== type; }) });
     }
     /* pick: an idx string, or an action object; a pick over the limit of its widget is refused (the selection is returned as it was) */
     function selectionTogglePick(sel, i, pick, on) {
@@ -3102,13 +3146,13 @@
     }
     var CAND_KEYS = ['devices', 'scenes', 'plans', 'cameras'], candMemo = null;
     /* The things a widget type can be given: [{ idx, name, room, kind, key }] in name order (key: the idx, or kind:idx for an
-       action). slot: the position of a slot of a widget with slots. Memoised on the identity of the data arrays and the type. */
+       action). slot: the position of a slot of a widget with slots. Memoised on the identity of the data arrays (the prepared pool) and the type. */
     function customCandidates(data, type, slot) {
         data = data || {};
         var spec = Object.prototype.hasOwnProperty.call(SPEC_BY_TYPE, type) ? SPEC_BY_TYPE[type] : null;
         if (!spec) return [];
         if (!candMemo || !CAND_KEYS.every(function (k) { return candMemo.key[k] === data[k]; })) {
-            candMemo = { key: {}, by: {} };
+            candMemo = { key: {}, by: {}, prep: null };
             CAND_KEYS.forEach(function (k) { candMemo.key[k] = data[k]; });
         }
         var mk = type + (slot != null ? ':' + slot : '');
@@ -3121,7 +3165,7 @@
                 out.push({ idx: String(c.idx), name: headerText(c.Name, 'Camera ' + c.idx), room: '', kind: 'camera', key: String(c.idx) });
             });
         } else {
-            var prep = prepare(data, { compact: true });
+            var prep = candMemo.prep || (candMemo.prep = prepare(data, { compact: true }));   /* once per data, not per type */
             var filt = spec.slots && slot != null && spec.slots[slot] ? DD_FILTER[spec.slots[slot].filter] : (spec.filter ? DD_FILTER[spec.filter] : null);
             function room(it) { return it.plans.length ? prep.planById[it.plans[0]].name : ''; }
             prep.items.forEach(function (it) {
@@ -3192,9 +3236,9 @@
                 v = String(v);
                 /* one entry per type; a device that is placed again (the same chart over another period) is an entry of its own, with its settings */
                 e = (byType[w.type] = byType[w.type] || []).filter(function (x) { return x.picks.indexOf(v) < 0; })[0];
-                if (!e) { e = { type: w.type, picks: [], config: byType[w.type].length ? stripPickKeys(cfg) : {} }; byType[w.type].push(e); specs.push(e); }
+                if (!e) { e = { type: w.type, picks: [], config: byType[w.type].length ? stripPeriodKeys(stripPickKeys(cfg), w.type) : {} }; byType[w.type].push(e); specs.push(e); }
                 e.picks.push(v);
-            } else specs.push({ type: w.type, picks: configPicks(spec, cfg), config: stripPickKeys(cfg) });
+            } else specs.push({ type: w.type, picks: configPicks(spec, cfg), config: stripPeriodKeys(stripPickKeys(cfg), w.type) });
         });
         return normaliseSelection({ template: template, specs: specs });
     }
@@ -3397,8 +3441,9 @@
     /* the pieces of a pick list that change while the user types or pages: the checkboxes, the count line, whether "Show more" is wanted */
     function pickParts(st, data, i, esc) {
         var c = st.custom, e = c.selection.specs[i], spec = SPEC_BY_TYPE[e.type], ui = c.ui || {};
-        var q = (ui.q && ui.q[i]) || '', pages = 1 + (((ui.more && ui.more[i]) | 0)), max = pickMaxOf(spec), full = e.picks.length >= max;
-        var f = filterCandidates(customCandidates(data, e.type), q, e.picks, PICK_PAGE * pages), on = {};
+        var uk = entryKey(e, i), q = (ui.q && ui.q[uk]) || '', pages = 1 + (((ui.more && ui.more[uk]) | 0)), max = pickMaxOf(spec), full = e.picks.length >= max;
+        /* picked ones first, by the picks as they were at the last search or "Show more" (ui.base), so a tick does not move the row */
+        var f = filterCandidates(customCandidates(data, e.type), q, ui.base && ui.base[uk] ? ui.base[uk] : e.picks, PICK_PAGE * pages), on = {};
         e.picks.forEach(function (p) { on[pickKey(p)] = 1; });
         var list = f.items.length ? f.items.map(function (cd) {
             var checked = !!on[cd.key], off = !checked && full;
@@ -3412,6 +3457,11 @@
     function pickHeadHint(spec, n) {
         var m = instanceMode(spec);
         return (m === 'each' ? 'One per ' + PICK_NOUN[spec.needs] : (m === 'slots' ? 'One widget' : 'One widget, up to ' + spec.max + ' devices')) + ' · ' + n + ' picked';
+    }
+    /* the line under the pick lists: how many widgets, and a warning when they do not all fit */
+    function totalText(sel, cap) {
+        var n = customWidgetCount(sel), c = clamp(+cap || MAX_CAP, MIN_CAP, MAX_CAP);
+        return n + ' widget' + (n === 1 ? '' : 's') + ' to place.' + (n > c ? ' Only the first ' + c + ' fit; the rest are listed as not placed.' : '');
     }
     function devicesStepMarkup(st, data, esc) {
         var sel = st.custom.selection, h = '', any = false;
@@ -3438,7 +3488,7 @@
                     return chip('data-act="pplan" data-i="' + i + '" data-v="' + esc(cd.idx) + '" data-k="pl-' + i + '-' + esc(cd.idx) + '"', !!on[cd.idx], esc(cd.name) + ' <span class="dzw-chip-n">' + (+cd.count | 0) + '</span>');
                 }).join('') + '</div>';
             } else {
-                var parts = pickParts(st, data, i, esc), q = (st.custom.ui && st.custom.ui.q && st.custom.ui.q[i]) || '';
+                var parts = pickParts(st, data, i, esc), q = (st.custom.ui && st.custom.ui.q && st.custom.ui.q[entryKey(e, i)]) || '';
                 h += '<input type="search" class="dzw-input" data-act="psearch" data-i="' + i + '" data-k="ps-' + i + '" aria-label="' + esc('Search devices for ' + spec.label) + '" placeholder="Search" value="' + esc(q) + '">' +
                      '<div class="dzw-pick-list" id="dzw-pl-' + i + '" role="group" aria-labelledby="dzw-ph-' + i + '">' + parts.list + '</div>' +
                      '<div class="dzw-pick-more"><span class="dzw-hint" id="dzw-pc-' + i + '" aria-live="polite">' + parts.count + '</span>' +
@@ -3450,7 +3500,7 @@
         var note = customNoteText(sel);
         if (note) h += '<p class="dzw-hint" role="note">' + esc(note) + '</p>';
         return '<p class="dzw-lead">Pick what each widget shows. A widget without a pick is listed as not placed.</p>' + h +
-               '<p class="dzw-hint" id="dzw-ptotal">' + customWidgetCount(sel) + ' widget' + (customWidgetCount(sel) === 1 ? '' : 's') + ' to place.</p>';
+               '<p class="dzw-hint" id="dzw-ptotal">' + totalText(sel, st.cap) + '</p>';
     }
 
     /* ── save step markup (pure; esc escapes text for HTML) ────────── */
@@ -3523,7 +3573,7 @@
         customAvailable: customAvailable, customCandidates: customCandidates, filterCandidates: filterCandidates, customWidgetCount: customWidgetCount,
         selectionFromResult: selectionFromResult, customSections: customSections, periodCfg: periodCfg, buildCustom: buildCustom, customNoteText: customNoteText,
         widgetsStepMarkup: widgetsStepMarkup, pickHeadHint: pickHeadHint, devicesStepMarkup: devicesStepMarkup, pickParts: pickParts, genKeyOf: genKeyOf,
-        selectionToggleType: selectionToggleType, selectionTogglePick: selectionTogglePick, selectionSetSlot: selectionSetSlot, PICK_PAGE: PICK_PAGE
+        selectionToggleType: selectionToggleType, entryKey: entryKey, totalText: totalText, selectionTogglePick: selectionTogglePick, selectionSetSlot: selectionSetSlot, PICK_PAGE: PICK_PAGE
     };
     window._ngDashWizardPure = P;
     /* browser-side pieces, exposed so tests can drive them with a stubbed fetch / ngApiMutate */
@@ -3687,7 +3737,7 @@
     /* ── state ─────────────────────────────────────────────────────── */
 
     function freshState() {
-        return { step: 0, reached: 0, genKey: '', railKey: '', custom: { selection: { template: '', specs: [] }, prev: null, ui: { q: {}, more: {} } }, load: 'loading', data: null, registry: null, summary: null,
+        return { step: 0, reached: 0, genKey: '', railKey: '', custom: { selection: { template: '', specs: [] }, prev: null, ui: { q: {}, more: {}, base: {} }, removed: {} }, load: 'loading', data: null, registry: null, summary: null,
                  goal: 'overview', plans: null, unassigned: true, favoritesOnly: false,
                  period: DEFAULT_PERIOD, density: 'dense', compact: true, headers: true, hero: true, summaryLists: true, roomPanel: 'auto', panelSide: 'right', panelW: 6, cap: 48, energySettings: null, exclude: [],
                  result: null, name: '', nameTouched: false, existing: [], busy: false, msg: null,
@@ -3872,10 +3922,12 @@
     }
 
     function stepPreview() {
-        var r = S.result, n = r.layout.widgets.length, sk = r.skipped, ir = r.inRoomWidget || [];
+        var r = S.result, n = r.layout.widgets.length, ir = r.inRoomWidget || [];
+        /* a pick that is only a part of a widget that is placed (a dropped optional slot, an over-limit pick) is not a widget left out */
+        var sk = r.skipped.filter(function (s) { return !s.part; }), parts = r.skipped.filter(function (s) { return s.part; });
         var h = '<p class="dzw-lead">' + n + ' widget' + (n === 1 ? '' : 's') + ' on a 24 column grid' +
             (ir.length ? ', ' + ir.length + ' shown inside room and list widgets' : '') +
-            (sk.length ? ', ' + sk.length + ' not placed' : '') + '. This is a scaled preview.</p>';
+            (sk.length ? ', ' + sk.length + ' not placed' : '') + (parts.length ? ', ' + parts.length + ' pick' + (parts.length === 1 ? '' : 's') + ' not used' : '') + '. This is a scaled preview.</p>';
         if (P.resultEmpty(r, S.goal)) return h + '<p class="dzw-note">' + escUi(P.emptyText(S.goal)) + '</p>';
         var cn = S.goal === 'custom' ? P.customNoteText(S.custom.selection) : '';
         if (cn) h += '<p class="dzw-hint" role="note">' + escUi(cn) + '</p>';
@@ -3889,6 +3941,7 @@
         }
         if (ir.length) h += list('Shown inside room and list widgets', ir, function (s) { return s.room || ''; });
         if (sk.length) h += list('Not placed', sk, function (s) { return s.reason; });
+        if (parts.length) h += list('Picks not used', parts, function (s) { return s.reason; });
         return h;
     }
 
@@ -3980,7 +4033,12 @@
         else if (S.load === 'error') {
             body.innerHTML = '<p class="dzw-lead">' + (S.loadErr === 'auth' ? 'Could not read your devices: sign in with a user account first.'
                 : (S.loadErr === 'network' ? 'Could not read your devices: Domoticz could not be reached.' : 'Could not read your devices from Domoticz.')) + '</p><div class="dzw-actions"><button type="button" class="dzw-btn" data-act="retry" data-k="retry">Try again</button></div>';
-        } else body.innerHTML = RENDER[ids[S.step]]();
+        } else {
+            var shown = S.step + ':' + ids[S.step], keep = S.shown === shown ? body.scrollTop : 0;   /* the same step again keeps its scroll */
+            body.innerHTML = RENDER[ids[S.step]]();
+            body.scrollTop = keep;
+            S.shown = shown;
+        }
         renderStatus();
         var target = null;
         if (key) {
@@ -4001,6 +4059,7 @@
             if (nid === 'preview' || !S.result || S.genKey !== gk) { S.result = P.generate(genData(), genOpts()); S.genKey = gk; }
         }
         S.step = n;
+        S.custom.ui.base = {};   /* a pick list opens in the order of its picks as they are now */
         S.reached = Math.max(S.reached, n);
         S.msg = null;
         if (nid !== 'save') { S.confirm = false; S.done = null; }
@@ -4203,10 +4262,10 @@
             if (i >= 0) cur.splice(i, 1); else cur.push(v);
             S.plans = cur.length === all.length ? null : cur; render();
         }
-        else if (act === 'wtype') { S.custom.selection = P.selectionToggleType(S.custom.selection, v, !!t.checked); render(); }
+        else if (act === 'wtype') { S.custom.selection = P.selectionToggleType(S.custom.selection, v, !!t.checked, S.custom.removed); render(); }
         else if (act === 'wfrom') loadPreset(v);
         else if (act === 'wundo') {
-            if (S.custom.prev) { S.custom.selection = S.custom.prev; S.custom.prev = null; S.custom.ui = { q: {}, more: {} }; S.msg = { kind: 'info', text: 'Went back to your earlier selection.' }; }
+            if (S.custom.prev) { S.custom.selection = S.custom.prev; S.custom.prev = null; S.custom.ui = { q: {}, more: {}, base: {} }; S.custom.removed = {}; S.msg = { kind: 'info', text: 'Went back to your earlier selection.' }; }
             render();
         }
         else if (act === 'pick') {
@@ -4215,6 +4274,8 @@
             var cd = P.customCandidates(genData(), ent.type).filter(function (c) { return c.key === v; })[0];
             if (!cd) return;
             var pk = ent.type === 'quick-actions' ? { kind: cd.kind, idx: cd.idx, label: cd.name } : cd.idx;
+            var pu = S.custom.ui.base = S.custom.ui.base || {}, pkey = P.entryKey(ent, pi);
+            if (!pu[pkey]) pu[pkey] = ent.picks.slice();   /* the order stays as it was while the list is open */
             S.custom.selection = P.selectionTogglePick(S.custom.selection, pi, pk, !!t.checked);
             refreshPick(pi, t.getAttribute('data-k'));
         }
@@ -4225,8 +4286,9 @@
             render();
         }
         else if (act === 'pmore') {
-            var mi = +t.getAttribute('data-i');
-            S.custom.ui.more[mi] = ((S.custom.ui.more[mi] | 0) + 1);
+            var mi = +t.getAttribute('data-i'), mk = P.entryKey(S.custom.selection.specs[mi], mi);
+            S.custom.ui.more[mk] = ((S.custom.ui.more[mk] | 0) + 1);
+            (S.custom.ui.base = S.custom.ui.base || {})[mk] = (S.custom.selection.specs[mi] ? S.custom.selection.specs[mi].picks : []).slice();
             refreshPick(mi, null);
             var mb = root.querySelector('[data-k="ps-' + mi + '"]'); if (mb) mb.focus();
         }
@@ -4264,7 +4326,8 @@
         }
         S.custom.prev = S.custom.selection;
         S.custom.selection = sel;
-        S.custom.ui = { q: {}, more: {} };
+        S.custom.ui = { q: {}, more: {}, base: {} };
+        S.custom.removed = {};
         S.msg = { kind: 'info', text: t ? 'Loaded the ' + label + ' selection (' + n + ' widget' + (n === 1 ? '' : 's') + ').' : 'Started empty.' };
         render();
     }
@@ -4278,8 +4341,8 @@
         var mb = root.querySelector('[data-k="pm-' + i + '"]'); if (mb) mb.hidden = !parts.more;
         var n = root.querySelector('#dzw-pn-' + i);
         if (n) n.textContent = P.pickHeadHint(ent, ent.picks.length);
-        var tot = root.querySelector('#dzw-ptotal'), w = P.customWidgetCount(S.custom.selection);
-        if (tot) tot.textContent = w + ' widget' + (w === 1 ? '' : 's') + ' to place.';
+        var tot = root.querySelector('#dzw-ptotal');
+        if (tot) tot.textContent = P.totalText(S.custom.selection, S.cap);
         if (focusKey) { var f = root.querySelector('[data-k="' + focusKey + '"]'); if (f && !f.disabled) f.focus(); }
         renderStatus();
     }
@@ -4305,13 +4368,19 @@
         if (S && e.target.id === 'dzw-name') { S.name = e.target.value; S.nameTouched = true; }
         else if (S && e.target.getAttribute && e.target.getAttribute('data-act') === 'psearch') {
             var i = +e.target.getAttribute('data-i');
-            S.custom.ui.q[i] = e.target.value; S.custom.ui.more[i] = 0;
+            var sk2 = P.entryKey(S.custom.selection.specs[i], i);
+            S.custom.ui.q[sk2] = e.target.value; S.custom.ui.more[sk2] = 0;
+            (S.custom.ui.base = S.custom.ui.base || {})[sk2] = (S.custom.selection.specs[i] ? S.custom.selection.specs[i].picks : []).slice();
             refreshPick(i, null);
         }
     }
     function onKey(e) {
         if (!root) return;
         e.stopPropagation();
+        /* in a search box Escape clears the text first; the wizard closes on the next one */
+        if (e.key === 'Escape' && e.target && e.target.getAttribute && e.target.getAttribute('data-act') === 'psearch' && e.target.value) {
+            e.preventDefault(); e.target.value = ''; onInput({ target: e.target }); return;
+        }
         if (e.key === 'Escape') { e.preventDefault(); if (P.mayClose(S)) close(); return; }
         if (e.key !== 'Tab') return;
         var stops = Array.prototype.filter.call(root.querySelectorAll('button, [href], input, select, textarea, summary, [tabindex]:not([tabindex="-1"])'),

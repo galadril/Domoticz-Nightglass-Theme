@@ -121,6 +121,7 @@ body.dzw-open { overflow: hidden !important; }
 .dzw-btn--danger:hover { background: var(--dz-danger-hover); border-color: var(--dz-danger-hover); color: var(--dz-on-danger-hover); }
 .dzw-btn[disabled] { opacity: 0.5; cursor: default; }
 .dzw-next[hidden] { display: none; }
+.dzw-btn[hidden] { display: none; }
 
 .dzw-root :is(button, input, select, summary):focus-visible {
     outline: 2px solid var(--dz-accent);
