@@ -342,3 +342,5 @@ select.dzw-input { max-width: 100%; }
 .dzw-preview--resizing, .dzw-preview--resizing .dzw-pv { cursor: nwse-resize; }
 .dzw-pv-ph { box-sizing: border-box; min-width: 0; min-height: 0; background: var(--dz-surface-2); border: 1px dashed var(--dz-accent); border-radius: var(--dz-r-sm); pointer-events: none; }
 .dzw-pv-rh { position: relative; z-index: 1; align-self: end; justify-self: end; width: 12px; height: 12px; background: var(--dz-accent); border: 1px solid var(--dz-surface); border-radius: var(--dz-r-xs); cursor: nwse-resize; touch-action: none; }
+.dzw-names { list-style: none; margin: 0 0 var(--dz-sp-3); padding: 0; font-size: var(--dz-fs-sm); color: var(--dz-text-soft); }
+.dzw-names li { display: flex; align-items: center; justify-content: space-between; gap: var(--dz-sp-2); flex-wrap: wrap; padding: var(--dz-sp-1) 0; border-bottom: 1px solid var(--dz-border); }
