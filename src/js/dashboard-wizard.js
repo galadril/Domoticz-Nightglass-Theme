@@ -46,14 +46,14 @@
     ];
     /* What each template is: rooms (grouped by room, step 1 needs a room), panel (room side panel), summary (summary
        lists), hero (hero row), built (sections come from a builder, not from rooms), post (sections after the rooms),
-       period (period chips), forceComfortable / noHeaders (the wall panel). One table feeds the option rules below. */
+       period (period chips), forceComfortable / noHeaders (the wall panel), panelOff (no room panel unless asked for: the wall panel). One table feeds the option rules below. */
     var TEMPLATE_DEF = {
         overview:    { rooms: 1, panel: 1, summary: 1, hero: 1 },
         lights:      { rooms: 1, panel: 1 },
         energy:      { built: 1 },
         temperature: { rooms: 1, summary: 1, post: 'graphs', period: 1 },
         weather:     { built: 1, period: 1 },
-        wallpanel:   { built: 1, panel: 1, forceComfortable: 1, noHeaders: 1 },
+        wallpanel:   { built: 1, panel: 1, panelOff: 1, forceComfortable: 1, noHeaders: 1 },
         system:      { built: 1 },
         insights:    { built: 1, period: 1 },
         custom:      { built: 1, panel: 1, period: 1, custom: 1 }
@@ -78,7 +78,7 @@
         windDirection: 'direction'
     };
     var ENERGY_TYPE_LABEL = { day: 'today', week: 'last 7 days', month: 'last month', year: 'last year', compare: 'year on year' };
-    var INSIGHTS_METERS = 6, INSIGHTS_ROOMS = 3, INSIGHTS_OVERLAY = 10;
+    var INSIGHTS_METERS = 6, INSIGHTS_KPIS = 6, INSIGHTS_ROOMS = 3, INSIGHTS_OVERLAY = 10;
 
     /* Registry units (12 columns), the same numbers the widget descriptors use. */
     var FALLBACK_LIMITS = {
@@ -503,7 +503,7 @@
             summaryLists: opts.summaryLists !== false,
             cap: clamp(cap, MIN_CAP, MAX_CAP),
             /* room side panel: the templates with a panel only (overview, lights, wall panel) */
-            roomPanel: def.panel && (opts.roomPanel === 'off' || opts.roomPanel === 'all') ? opts.roomPanel : (def.panel ? 'auto' : 'off'),
+            roomPanel: def.panel && (opts.roomPanel === 'off' || opts.roomPanel === 'all' || opts.roomPanel === 'auto') ? opts.roomPanel : (def.panel && !def.panelOff ? 'auto' : 'off'),
             panelSide: opts.panelSide === 'left' ? 'left' : 'right',
             panelW: panelW === 8 ? 8 : 6,
             plans: template !== 'custom' && Array.isArray(opts.plans) ? opts.plans.map(String) : null,
@@ -636,19 +636,21 @@
         header:  { h: 1 },
         /* fill bands (see packFill): the widths come from each item's preferred width and grow to the full row, no SPLITS */
         now:     { h: 3 },              /* weather: the weather, sun, moon and forecast widgets in one row */
-        health:  { h: 4 },              /* system: system-status is at most 4 high, so the whole row is h4 in both densities */
+        health:  { h: 3 },              /* system: status, top consumers and activity (all accept h3), the same in both densities */
+        logs:    { h: 5 },              /* system: battery and timeout monitors and the Domoticz log */
         cams:    { h: 4 },              /* wall panel cameras */
         flow:    { h: 4, hDense: 3 }    /* weather charts, with the few sensor tiles that fit among them */
     };
-    var FILL_BAND = /^(now|health|cams|flow)$/;
+    var FILL_BAND = /^(now|health|logs|cams|flow)$/;
     /* preferred widths (of 24) of the widgets in a fill band; any other chart is 8, anything else 4 */
-    var PREF_W = { 'weather': 6, 'sun-info': 4, 'moon-phase': 4, 'weather-forecast': 10, 'camera-feed': 8 };
+    var PREF_W = { 'weather': 8, 'sun-info': 4, 'moon-phase': 4, 'weather-forecast': 8, 'camera-feed': 8,
+                   'system-status': 8, 'kwh-top-consumers': 8, 'activity-log': 8, 'battery-monitor': 6, 'timeout-monitor': 6, 'domoticz-log': 12 };
     /* Widgets that need the taller dense hero row. setpoint and gauge never reach the hero today (setpoints are
        paired into combo-thermostat first, the hero takes clock / outdoor / p1 / combo only); they stay so a
        future hero item of those types gets the height its limits ask for. */
     var HERO_TALL = /^(combo-thermostat|setpoint|gauge|p1-electricity)$/;
     /* bands are stacked in this order; restrictBands rebuilds a section's bands in it too */
-    var BAND_ORDER = ['now', 'health', 'cams', 'flow', 'feature', 'kpi', 'tile', 'compact', 'list', 'text', 'pair', 'chart', 'room'];   /* list before text: a text sensor fills the gap beside a narrow list */
+    var BAND_ORDER = ['now', 'health', 'logs', 'cams', 'flow', 'feature', 'kpi', 'tile', 'compact', 'list', 'text', 'pair', 'chart', 'room'];   /* list before text: a text sensor fills the gap beside a narrow list */
     /* Column edges land on the 6/12/18 family or the 4 grid (8/16 and the 4/8/12 mixes): 4 is [6,6,6,6], 3 is [8,8,8], 2 is [12,12],
        6 is the regular 4-grid and 5 is five 4-wide tiles with 4 columns left at the end (5/5/5/5/4 would sit on neither family). */
     var SPLITS = { 1: [[24]], 2: [[12, 12], [8, 16], [16, 8]], 3: [[8, 8, 8]], 4: [[6, 6, 6, 6]], 5: [[4, 4, 4, 4, 4]], 6: [[4, 4, 4, 4, 4, 4]] };
@@ -698,15 +700,16 @@
     function bandPerRow(band, o) {
         var dense = isDense(o);
         if (band === 'hero') return 4;
+        if (band === 'kpi' && o && /^(temperature|insights)$/.test(o.template)) return 6;   /* the stat-counter strip, the Insights KPI row: one row of up to 6, both densities */
+        if (band === 'chart' && o && o.template === 'insights') return 2;   /* charts in halves */
         if (band === 'kpi' || band === 'tile') return dense ? 6 : 4;
         if (band === 'compact') return 6;
         if (band === 'now') return 6;
-        if (band === 'health') return 4;
+        if (band === 'health' || band === 'logs') return 4;
         if (band === 'cams' || band === 'flow') return 3;
-        if (band === 'list' && o && o.template === 'system') return 3;   /* activity, top consumers and the log share one row */
         /* room: in comfortable mode a room is always alone in its row (only dense merges neighbouring room-only
            sections), so the 2 is never reached there; it only keeps the table total */
-        if (band === 'chart' && o && o.template === 'wallpanel') return 3;   /* up to three cameras side by side */
+        if (band === 'chart' && o && /^(wallpanel|temperature)$/.test(o.template)) return 3;   /* up to three cameras side by side; the room graphs in thirds */
         if (band === 'chart' || band === 'room' || band === 'list') return dense ? 3 : 2;
         if (band === 'text') return 2;
         return 1;
@@ -1611,16 +1614,18 @@
         return it && filter(it.dev) && K.has(widget) ? K.mk(widget, 'chart', { idx: it.idx }, config) : null;
     }
     /* one custom-chart over temperature sensors (at most INSIGHTS_OVERLAY) */
-    function tempOverlay(K, temps, title, period) {
+    function overlayConfig(temps, title, period) {
         var cc = { range: PERIOD_MAP.custom[period], title: title, showLegend: true };
         temps.slice(0, INSIGHTS_OVERLAY).forEach(function (it, i) { cc['device' + (i + 1)] = String(it.idx); cc['metric' + (i + 1)] = 'te'; });
-        return K.mk('custom-chart', 'chart', null, cc, { name: title });
+        return cc;
     }
-    /* Room temperature charts (Insights Climate, the Temperature goal's Graphs): one temperature-graph for each of the
-       first INSIGHTS_ROOMS rooms that has a temperature sensor, then one chart over the sensors. devItems: sorted
-       device items, accept(it) leaves sensors out (Temperature leaves the outdoor ones out). Entries may be null. */
-    function roomTempCharts(K, devItems, o, plans, accept) {
-        var inRoom = {}, rooms = [], temps = [], period = o.period;
+    function tempOverlay(K, temps, title, period) {
+        return K.mk('custom-chart', 'chart', null, overlayConfig(temps, title, period), { name: title });
+    }
+    /* the temperature sensors in room order (then the unassigned ones); rooms: the first INSIGHTS_ROOMS rooms with a sensor,
+       { plan, it } each. accept(it) leaves sensors out. */
+    function indoorTemps(devItems, o, plans, accept, maxRooms) {
+        var inRoom = {}, rooms = [], temps = [];
         devItems.forEach(function (it) {
             if (!DD_FILTER.temp(it.dev) || !accept(it)) return;
             var sec = sectionOf(it, o);
@@ -1631,15 +1636,22 @@
             var list = inRoom[p.idx];
             if (!list) return;
             list.forEach(function (it) { temps.push(it); });
-            if (rooms.length < INSIGHTS_ROOMS) rooms.push({ plan: p, it: list[0] });
+            if (rooms.length < (maxRooms || INSIGHTS_ROOMS)) rooms.push({ plan: p, it: list[0] });
         });
         (inRoom.unassigned || []).forEach(function (it) { temps.push(it); });
+        return { temps: temps, rooms: rooms };
+    }
+    /* Room temperature charts (Insights Climate, the Temperature goal's Graphs): one temperature-graph for each of the
+       first INSIGHTS_ROOMS rooms that has a temperature sensor, then one chart over the sensors. devItems: sorted
+       device items, accept(it) leaves sensors out (Temperature leaves the outdoor ones out). Entries may be null. */
+    function roomTempCharts(K, devItems, o, plans, accept, noOverlay, maxRooms) {
+        var period = o.period, ir = indoorTemps(devItems, o, plans, accept, maxRooms), rooms = ir.rooms, temps = ir.temps;
         var out = rooms.map(function (rm) {
             return devChart(K, rm.it, 'temperature-graph', DD_FILTER.temp,
                             { deviceIdx: rm.it.idx, chartType: PERIOD_MAP.temp[period], title: headerText(rm.plan.name, 'Room') });
         });
         temps = temps.slice(0, INSIGHTS_OVERLAY);
-        if (temps.length >= 2 && K.has('custom-chart')) out.push(tempOverlay(K, temps, 'Temperatures', period));
+        if (!noOverlay && temps.length >= 2 && K.has('custom-chart')) out.push(tempOverlay(K, temps, 'Temperatures', period));
         return out;
     }
 
@@ -1650,9 +1662,9 @@
     }
     /* Temperature template, post section "Graphs": a temperature-graph for the first rooms with an indoor sensor and one
        chart over the sensors. src is the device list before the combo pairing; returns sections (maybe none). */
-    function temperatureGraphs(src, o, registry, plans, outdoor) {
+    function temperatureGraphs(src, o, registry, plans, outdoor, noOverlay) {
         var K = baseKit(src, o, registry), devItems = K.devItems.slice().sort(cmpItems);
-        var items = roomTempCharts(K, devItems, o, plans, function (it) { return !outdoor[it.idx]; }).filter(Boolean);
+        var items = roomTempCharts(K, devItems, o, plans, function (it) { return !outdoor[it.idx]; }, noOverlay).filter(Boolean);
         if (items.length) K.section('temperature-graphs', 'Graphs', [{ band: 'chart', items: items }]);
         return K.secs.map(function (s) { s.energy = true; return s; });
     }
@@ -1697,9 +1709,10 @@
         });
         var outside = K.live('outside');
         if (outside && DD_FILTER.temp(outside.dev) && DD_FILTER.numeric(outside.dev) && has('stat-counter')) {
-            today.push(mk('stat-counter', 'temp', outside, { deviceIdx: outside.idx, label: 'Outside', showGraph: true }));
+            if (today.filter(Boolean).length < INSIGHTS_KPIS) today.push(mk('stat-counter', 'temp', outside, { deviceIdx: outside.idx, label: 'Outside', showGraph: true }));
+            else skipped.push({ idx: outside.idx, name: outside.name, reason: 'Over the KPI row limit (' + INSIGHTS_KPIS + ')' });
         }
-        section('insights-today', 'Today', assignBands(today.filter(Boolean), 'insights', o, true));
+        var kpis = assignBands(today.filter(Boolean), 'insights', o, true);
 
         /* Energy history: the picked period for every meter, the next longer one and the year comparison for the first */
         var types = PERIOD_MAP.energy[period], hist = [], longer = [];
@@ -1716,10 +1729,12 @@
                 longer.push(energyChart(m, PERIOD_MAP.energyCompare));
             }
         });
-        section('insights-energy', 'Energy history', charts(hist.concat(longer)));
+        /* the KPI row and the history charts share one section (and one header) */
+        section('insights-energy', 'Today and history', kpis.concat(charts(hist.concat(longer))));
+        if (secs.length && secs[secs.length - 1].key === 'insights-energy') secs[secs.length - 1].cap = INSIGHTS_KPIS + INSIGHTS_METERS + 3;   /* the KPI row and the charts: what two sections held before */
 
-        /* Climate: one temperature graph for each of the first rooms that has a temperature sensor, then one chart over the sensors */
-        section('insights-climate', 'Climate', charts(roomTempCharts(K, devItems, o, plans, always)));
+        /* Climate: the temperature graph of the first room that has a sensor, then one chart over the sensors (12 | 12) */
+        var climate = roomTempCharts(K, devItems, o, plans, always, false, 1);
 
         /* Weather: rain, wind (and its direction), barometer with its 24 hour graph */
         function first(filter) { return devItems.filter(function (it) { return filter(it.dev); })[0] || null; }
@@ -1728,7 +1743,7 @@
         weather.push(dev(wind, 'wind-chart', DD_FILTER.wind, wind && { deviceIdx: wind.idx, chartType: PERIOD_MAP.wind[period], title: 'Wind' }));
         weather.push(dev(wind, 'wind-chart', DD_FILTER.wind, wind && { deviceIdx: wind.idx, chartType: PERIOD_MAP.windDirection, title: 'Wind direction' }));
         weather.push(dev(baro, 'baro', DD_FILTER.baro, baro && { deviceIdx: baro.idx, showGraph: true }));
-        section('insights-weather', 'Weather', charts(weather));
+        section('insights-climate', 'Climate and weather', charts(climate.concat(weather)));
         return secs;
     }
 
@@ -1765,10 +1780,11 @@
         var K = baseKit(pool, o, registry), has = K.has, mk = K.mk, period = o.period, section = K.section;
         var devItems = K.devItems.slice().sort(cmpItems), pk = weatherPick(devItems, ctx.outdoor, esettings);
         function dev(it, widget, filter, config) { return devChart(K, it, widget, filter, config); }
+        /* weather 8 | forecast 8 | sun 4 | moon 4 (the 4 column family: sun and moon are at least 2 wide, but 3 would leave it) */
         var now = [weatherNow(K, pk)];
+        if (ctx.location && has('weather-forecast')) now.push(mk('weather-forecast', 'forecast', null, nowSpec('weather-forecast').build([], { days: 7 }), { name: 'Forecast' }));
         if (ctx.location && has('sun-info')) now.push(mk('sun-info', 'sun', null, nowSpec('sun-info').build([], {}), { name: 'Sun' }));
         if (has('moon-phase')) now.push(mk('moon-phase', 'moon', null, nowSpec('moon-phase').build([], {}), { name: 'Moon' }));
-        if (ctx.location && has('weather-forecast')) now.push(mk('weather-forecast', 'forecast', null, nowSpec('weather-forecast').build([], { days: 7 }), { name: 'Forecast' }));
         now = now.filter(Boolean);
         /* the other outdoor sensors as tiles: temperature, humidity, UV, lux, visibility (wind and rain have their charts) */
         var others = devItems.filter(function (it) {
@@ -1808,6 +1824,9 @@
             var fc = mk('weather-forecast', 'forecast', null, nowSpec('weather-forecast').build([], { days: 7 }), { name: 'Forecast' });
             fc.hero = 'item'; hero.push(fc);
         }
+        /* the power meter: the grid reading belongs on a wall panel; with it the hero row is four 6 wide widgets */
+        var pw = energyKit(pool, o, registry, esettings, []).summary('p1');
+        if (pw) { pw.hero = 'item'; hero.push(pw); }
         var cams = [];
         if (has('camera-feed')) {
             ctx.cameras.forEach(function (c, i) {
@@ -1836,9 +1855,11 @@
         }
         /* the cameras and the favourites are one section: a camera row that cannot reach the full width (one camera is at most
            12 wide) takes favourite tiles, and the scenes block (a section of its own, before it) joins a favourites row */
-        var favs = pool.filter(function (it) { return it.kind === 'device' && it.fav; }).concat(tiles);
+        var favs = pool.filter(function (it) { return it.kind === 'device' && it.fav && !(pw && it.idx === pw.idx); }).concat(tiles);
         /* a single tile and nothing beside it (no camera, no block) joins the hero row instead of standing alone */
         if (favs.length === 1 && !cams.length && !act && hero.length) { favs[0].hero = 'item'; hero.push(favs.pop()); }
+        /* a lone camera is at most 12 wide: with nothing to share its row (no favourite, no scenes block) it joins the hero row */
+        if (cams.length === 1 && !favs.length && !act && hero.length && hero.length < 4) { cams[0].hero = 'item'; hero.push(cams.pop()); }
         section('wall-main', 'Cameras', (cams.length ? [{ band: 'cams', items: cams }] : []).concat(assignBands(favs, 'wallpanel', o, false)));
         if (ctx.rooms && has('dz-room')) {
             var cnt = {};
@@ -1854,24 +1875,23 @@
         return { hero: hero, secs: secs, alt: alt, scenes: act ? shown : [], actionsAt: at };
     }
 
-    /* System template: one section, two rows. Health: status, low batteries and timeouts (all h4: system-status is at most
-       4 high, in both densities). Below: Activity, the top consumers and the Domoticz log (admin accounts only; the log
-       widget needs the rights, for whoever views the dashboard too) side by side. A lone Activity (an activity-log is at
-       most 16 wide) goes into the Health row, so no row has a gap. */
+    /* System template: one section, two rows. At a glance (h3): status, the top consumers and Activity. Below (h5): the low
+       batteries, the timeouts and the Domoticz log (admin accounts only; the log widget needs the rights, for whoever views the
+       dashboard too), 6 / 6 / 12 wide. A lone widget in the second row moves up to the first, so no row has a gap. */
     function buildSystem(pool, o, registry, skipped, ctx) {
         var K = baseKit(pool, o, registry), has = K.has, mk = K.mk, section = K.section;
         function syn(type, role, name, o2) { return has(type) ? mk(type, role, null, nowSpec(type).build([], o2 || {}), { name: name }) : null; }
-        var health = [syn('system-status', 'monitor', 'System'), syn('battery-monitor', 'monitor', 'Batteries', { threshold: 40, sortBy: 'level' }),
-                      syn('timeout-monitor', 'monitor', 'Timeouts', { sortBy: 'lastUpdate' })].filter(Boolean);
-        var act = [syn('activity-log', 'log', 'Activity', { maxItems: 15 })];
-        if (has('kwh-top-consumers') && K.devItems.filter(function (it) { return topConsumerOk(it.dev); }).length >= 2) act.push(syn('kwh-top-consumers', 'consumers', 'Top consumers'));
+        var glance = [syn('system-status', 'monitor', 'System'), syn('kwh-top-consumers', 'consumers', 'Top consumers'), syn('activity-log', 'log', 'Activity', { maxItems: 15 })];
+        if (glance[1] && K.devItems.filter(function (it) { return topConsumerOk(it.dev); }).length < 2) glance[1] = null;
+        var logs = [syn('battery-monitor', 'monitor', 'Batteries', { threshold: 40, sortBy: 'level' }), syn('timeout-monitor', 'monitor', 'Timeouts', { sortBy: 'lastUpdate' })];
         if (has('domoticz-log')) {
-            if (ctx.isAdmin) act.push(syn('domoticz-log', 'log', 'Domoticz log', { maxEntries: 50 }));
+            if (ctx.isAdmin) logs.push(syn('domoticz-log', 'log', 'Domoticz log', { maxEntries: 50 }));
             else skipped.push({ idx: '', name: 'Domoticz log', reason: 'Needs an admin account' });
         }
-        act = act.filter(Boolean);
-        if (act.length === 1 && act[0].widget === 'activity-log' && health.length) health.push(act.pop());
-        section('system', 'System', [{ band: 'health', items: health }, { band: 'list', items: act }].filter(function (b) { return b.items.length; }));
+        glance = glance.filter(Boolean); logs = logs.filter(Boolean);
+        /* a lone widget in the second row goes up to the first one: no row is left with a gap */
+        if (logs.length === 1 && glance.length) glance.push(logs.pop());
+        section('system', 'System', [{ band: 'health', items: glance }, { band: 'logs', items: logs }].filter(function (b) { return b.items.length; }));
         return K.secs;
     }
 
@@ -2137,7 +2157,7 @@
         var heroKeep = hero.slice(0, budget);
         hero.slice(budget).forEach(function (it) { dropped.push({ item: it, section: 'hero' }); });
         budget -= heroKeep.length;
-        if (heroKeep.length) emitBands([{ band: 'hero', items: heroKeep }], 'hero');
+        if (heroKeep.length) { emitBands([{ band: 'hero', items: heroKeep }], 'hero'); prevEmitted = true; }   /* a headerless section (the "At a glance" list) follows the hero without a header */
 
         /* with a panel the room-only sections leave the main flow; they take their budget before the main sections */
         var panelRooms = [];
@@ -2300,7 +2320,7 @@
     /* ── summary lists ─────────────────────────────────────────────── */
 
     var READ_ONLY_SW = /^(Contact|Door Contact|Motion Sensor)$/i;
-    var STAT_MIN_OVERVIEW = 3, STAT_MIN_TEMP = 4, ACTIONS_MIN = 2;
+    var STAT_MIN_OVERVIEW = 3, STAT_MIN_TEMP = 4, STAT_MIN_STRIP = 3, ACTIONS_MIN = 2;
     /* a sensor that only reports (the overview list); the temperature list is temperature and humidity sensors only */
     function isReadOnlySensor(it) {
         if (it.kind !== 'device' || it.widget !== 'dz-device') return false;
@@ -2377,14 +2397,25 @@
             if (statCfg) {
                 /* in the stat list's row (the list takes the other columns) */
                 var st = mkStat('summary-stat'), shared = mkActs('summary-stat', list, cfg);
-                out.push({ pool: without(sensors.concat(list)), sections: [{ key: 'summary-stat', title: statTitle, items: [st, shared], bands: [{ band: 'list', items: [st] }], side: shared }] });
+                out.push({ pool: without(sensors.concat(list)), sections: [{ key: 'summary-stat', title: statTitle, items: [st, shared], bands: [{ band: 'list', items: [st] }], side: shared, headerless: true }] });
                 /* or in the first row of whatever follows the stat list */
-                out.push({ pool: without(sensors.concat(list)), sections: [sec('summary-stat', statTitle, mkStat('summary-stat'), 'list'), sideSec(mkActs('summary-actions', list, cfg))] });
+                out.push({ pool: without(sensors.concat(list)), sections: [sec('summary-stat', statTitle, mkStat('summary-stat'), 'list', true), sideSec(mkActs('summary-actions', list, cfg))] });
             }
         }
         function actOnly(list, cfg) { if (!tempTpl) out.push({ pool: without(list), sections: [sideSec(mkActs('summary-actions', list, cfg))] }); }
         if (actCfg) actCandidates(scenes, actCfg);
-        if (statCfg) out.push({ pool: without(sensors), sections: [sec('summary-stat', statTitle, mkStat('summary-stat'), 'list')] });
+        /* Temperature: a stat-counter with a trend graph for each room's sensor, in one strip (from 3 sensors, so a row of
+           stat-counters, at most 8 wide, is never left with a wide gap); it replaces the quick-stat list */
+        var strip = [];
+        if (tempTpl && eligible.length >= STAT_MIN_STRIP && hasType('stat-counter', registry)) {
+            strip = sensors.slice(0, ROOM_CAP).map(function (it) {
+                return Object.assign({}, it, { widget: 'stat-counter', compact: false, wide: false, limits: null, section: 'summary-temps',
+                                               config: { deviceIdx: it.idx, label: it.name, showGraph: true } });
+            });
+            var stripSec = { key: 'summary-temps', title: statTitle, items: strip, bands: [{ band: 'kpi', items: strip }], energy: true };
+            var kept = sensors.slice(0, ROOM_CAP);
+            out.push({ pool: without(kept), sections: [stripSec] });
+        } else if (statCfg) out.push({ pool: without(sensors), sections: [sec('summary-stat', statTitle, mkStat('summary-stat'), 'list', true)] });
         if (actCfg) {
             actOnly(scenes, actCfg);
             var seenM = {};
@@ -2501,6 +2532,25 @@
             }
         }
 
+        /* Temperature: the hero row is a combo thermostat beside one chart of every room's temperature (the room graphs below it
+           are then three, side by side) */
+        var tempHero = false;
+        if (o.template === 'temperature' && o.hero && hasType('custom-chart', registry)) {
+            var tcombo = pool.filter(function (it) { return it.role === 'combo' && it.widget === 'combo-thermostat'; })
+                .sort(function (a, b) {
+                    var pa = a.plans.length ? planById[a.plans[0]].rank : 1e9, pb = b.plans.length ? planById[b.plans[0]].rank : 1e9;
+                    return (pa - pb) || cmpItems(a, b);
+                })[0];
+            var tall = indoorTemps((graphSrc || []).slice().sort(cmpItems), o, prep.plans, function (it) { return !outdoor[it.idx]; }).temps;
+            if (tcombo && tall.length >= 2) {
+                var tchart = synthItem('custom-chart', 'chart', 'Temperatures', overlayConfig(tall, 'Temperatures', o.period), 'hero');
+                tcombo.hero = 'item'; tcombo.compact = false; tchart.hero = 'item';
+                hero = [tcombo, tchart];
+                pool = pool.filter(function (it) { return it !== tcombo; });
+                tempHero = true;
+            }
+        }
+
         /* template filter */
         var ROLES = {
             lights: { light: 1, dimmer: 1, color: 1, scene: 1 },
@@ -2556,7 +2606,7 @@
             if (built) {
                 (secsV || energySecs).forEach(function (s) {
                     var keep = s.items.filter(function (it) { return poolV.indexOf(it) >= 0; });
-                    if (keep.length) sections.push({ key: s.key, title: s.title, items: keep, bands: s.bands, energy: true, headerless: s.headerless, side: s.side, custom: s.custom });
+                    if (keep.length) sections.push({ key: s.key, title: s.title, items: keep, bands: s.bands, energy: true, headerless: s.headerless, side: s.side, custom: s.custom, cap: s.cap });
                 });
             } else {
                 (pre || []).forEach(function (ps) { sections.push(ps); });
@@ -2575,7 +2625,8 @@
                 s.items.sort(cmpItems);
                 if (s.custom) return;   /* custom: the user chose these; only the widget cap applies */
                 var forced = allRooms && s.key !== 'unassigned' && !s.energy && s.plan && hasType('dz-room', registry);
-                if (s.items.length <= ROOM_CAP && !forced) return;
+                var secCap = s.cap || ROOM_CAP;
+                if (s.items.length <= secCap && !forced) return;
                 if (s.key !== 'unassigned' && !s.energy && hasType('dz-room', registry)) {
                     s.items.forEach(function (it) {
                         inRoom.push({ idx: it.idx, name: it.name, kind: it.kind, section: s.key, room: s.planName || s.title });
@@ -2584,10 +2635,10 @@
                                  config: o.density === 'dense' ? { planIdx: s.key, layout: true } : { planIdx: s.key }, rank: RANK.room, section: s.key,
                                  count: forced ? Math.max(roomCount[s.key] || 0, s.items.length) : s.items.length }];
                 } else {
-                    s.items.slice(ROOM_CAP).forEach(function (it) {
-                        addSkipped.push({ idx: it.idx, name: it.name, reason: 'Over the section limit (' + ROOM_CAP + ')' });
+                    s.items.slice(secCap).forEach(function (it) {
+                        addSkipped.push({ idx: it.idx, name: it.name, reason: 'Over the section limit (' + secCap + ')' });
                     });
-                    s.items = s.items.slice(0, ROOM_CAP);
+                    s.items = s.items.slice(0, secCap);
                 }
             });
 
@@ -2632,7 +2683,7 @@
            plain layout stays unless one is strictly shorter. */
         var chosen = null, post = null;
         if (def.post === 'graphs' && hasType('temperature-graph', registry)) {
-            post = temperatureGraphs(graphSrc, o, registry, prep.plans, outdoor);
+            post = temperatureGraphs(graphSrc, o, registry, prep.plans, outdoor, tempHero);
         }
         if (!built && o.summaryLists && def.summary) {
             var cands = summaryCandidates(pool, o, registry, prep);
@@ -4615,7 +4666,7 @@
         else if (act === 'back') go(S.step - 1);
         else if (act === 'next') go(S.step + 1);
         else if (act === 'retry') loadData();
-        else if (act === 'goal') { if (t.getAttribute('data-off') === '1' || P.goalAvailable(v, genData())) return; S.goal = v; S.nameTouched = false; render(); }
+        else if (act === 'goal') { if (t.getAttribute('data-off') === '1' || P.goalAvailable(v, genData())) return; S.goal = v; S.nameTouched = false; if (!S.rpanTouched) S.roomPanel = v === 'wallpanel' ? 'off' : 'auto'; render(); }
         else if (act === 'plan') {
             var all = allPlanIdx(), cur = S.plans ? S.plans.slice() : all.slice(), i = cur.indexOf(v);
             if (i >= 0) cur.splice(i, 1); else cur.push(v);
@@ -4655,7 +4706,7 @@
         else if (act === 'fav') { S.favoritesOnly = !S.favoritesOnly; refreshSummary(); render(); }
         else if (act === 'period') { S.period = PERIODS.indexOf(v) >= 0 ? v : DEFAULT_PERIOD; render(); }
         else if (act === 'density') { S.density = v === 'dense' ? 'dense' : 'comfortable'; render(); }
-        else if (act === 'rpanel') { S.roomPanel = v === 'off' || v === 'all' ? v : 'auto'; render(); }
+        else if (act === 'rpanel') { S.roomPanel = v === 'off' || v === 'all' ? v : 'auto'; S.rpanTouched = true; render(); }
         else if (act === 'pside') { S.panelSide = v === 'left' ? 'left' : 'right'; render(); }
         else if (act === 'pwidth') { S.panelW = v === '8' ? 8 : 6; render(); }
         else if (act === 'savemode') {

@@ -1748,8 +1748,8 @@ eq(P.pruneExclude(null, ['p1']), []);
 
     /* owner-like energy fixture, month, dense: layout */
     var ro = gen('ownerish', {}, REG, ES);
-    eq(heads(ro), ['Today', 'Energy history']);
-    eq(ro.sections.map(function (s) { return s.key; }), ['insights-today', 'insights-energy', 'insights-climate', 'insights-weather']);
+    eq(heads(ro), ['Today and history']);   /* design cycle 2: the KPI row and the history charts share one header; at most two headers */
+    eq(ro.sections.map(function (s) { return s.key; }), ['insights-energy', 'insights-climate']);
     var eh = byType(ro, 'energy-chart').map(function (w) { return w.config.deviceIdx + ':' + w.config.chartType; });
     eq(eh, ['1417:month', '1661:month', '1434:month', '1536:month', '1417:year', '1417:compare']);   /* grid, solar, gas, water; the first meter gets the longer period and the comparison */
     ok(byType(ro, 'kwh-summary').length === 1 && byType(ro, 'gas-summary').length === 1, 'kwh and gas kpis');
@@ -1831,7 +1831,7 @@ eq(P.pruneExclude(null, ['p1']), []);
     var todayIdx = rm.layout.widgets.filter(function (w) { return /summary$|^stat-counter$|^p1-electricity$/.test(w.type); }).map(function (w) { return w.config.deviceIdx; }).sort();
     eq(todayIdx, ['1', '2', '3', '4', '5'], 'every meter with a SwitchType is in Today');
     ok(byType(rm, 'stat-counter').some(function (w) { return w.config.deviceIdx === '3'; }), 'water meter is a stat-counter kpi');
-    ok(rm.sections.filter(function (x) { return x.key === 'insights-today'; })[0].count >= 5);
+    ok(rm.sections.filter(function (x) { return x.key === 'insights-energy'; })[0].count >= 5);
 
     /* meter cap: chartable meters first (role order kept), the rest listed as skipped */
     var capDevs = [dev(10, 'Heater', 'Usage', 'Electric', null, [0])];
@@ -1851,7 +1851,7 @@ eq(P.pruneExclude(null, ['p1']), []);
     /* step 1: Insights needs no room; without rooms Climate is dropped */
     ok(P.roomsRequired('overview') && P.roomsRequired('lights') && P.roomsRequired('temperature') && !P.roomsRequired('energy') && !P.roomsRequired('insights'));
     var rnr = P.generate({ plans: FIXTURES.house.plans, devices: FIXTURES.house.devices, scenes: [], registry: REG }, { template: 'insights', plans: [], unassigned: false });
-    ok(rnr.sections.every(function (x) { return x.key !== 'insights-climate'; }) && rnr.layout.widgets.length > 0, 'no rooms: Climate dropped, the rest stays');
+    ok(rnr.layout.widgets.length > 0, 'no rooms: the room charts are dropped, the rest stays');
     ok(byType(rnr, 'temperature-graph').length === 0 && byType(rnr, 'custom-chart').length === 0);
 
     /* energy roles list: Insights shows only the meters and outside temperature, with its own heading */
@@ -1872,14 +1872,14 @@ eq(P.pruneExclude(null, ['p1']), []);
 
     /* house fixture: rooms and weather */
     var rh = gen('house', {});
-    eq(heads(rh), ['Today · Energy history', 'Climate']);
+    eq(heads(rh), ['Today and history', 'Climate and weather']);
     var tg = byType(rh, 'temperature-graph');
-    ok(tg.length === 3 && tg.map(function (w) { return w.config.title; }).join() === 'Living,Kitchen,Bedroom', 'three rooms at most: ' + tg.map(function (w) { return w.config.title; }));
+    ok(tg.length === 1 && tg.map(function (w) { return w.config.title; }).join() === 'Living', 'design cycle 2: one room graph beside the overlay (12 | 12): ' + tg.map(function (w) { return w.config.title; }));
     var cc = byType(rh, 'custom-chart')[0];
     eq([cc.config.device1, cc.config.device2, cc.config.device3, cc.config.device4], ['9', '16', '20', '21'], 'overlay lists every temperature sensor, in room order');
     ok(byType(rh, 'rain-chart').length === 1 && byType(rh, 'wind-chart').length === 2 && byType(rh, 'baro').length === 0);
     var nm = P.generate({ plans: FIXTURES.house.plans, devices: FIXTURES.house.devices.filter(function (d) { return d.Type !== 'P1 Smart Meter'; }), scenes: [], registry: REG }, { template: 'insights' });
-    eq(nm.sections.map(function (x) { return x.key; }), ['insights-today', 'insights-climate', 'insights-weather'], 'a house without meters has no Energy section (Today keeps the outside temperature)');
+    eq(nm.sections.map(function (x) { return x.key; }), ['insights-energy', 'insights-climate'], 'a house without meters has no history charts (the first section keeps the outside temperature)');
     /* room selection limits the room charts */
     var rk = P.generate({ plans: FIXTURES.house.plans, devices: FIXTURES.house.devices, scenes: [], registry: REG }, { template: 'insights', plans: ['3'], unassigned: false });
     eq(byType(rk, 'temperature-graph').map(function (w) { return w.config.title; }), ['Kitchen']);
@@ -2109,7 +2109,8 @@ eq(P.pruneExclude(null, ['p1']), []);
     eq([stat.length, acts.length], [1, 1], 'At a glance and the scenes block');
     ok(stat[0].config.devices.length >= 3 && stat[0].config.devices.length <= 16, 'stat list size');
     eq(acts[0].config.actions.map(function (a) { return a.type; }), ['scene', 'scene']);
-    ok(Object.keys(on.labels).some(function (k) { return on.labels[k] === 'At a glance'; }), 'header');
+    var heroUp = on.layout.widgets.some(function (w) { return w.type === 'clock' && w.y === 0; });
+    ok(Object.keys(on.labels).some(function (k) { return on.labels[k] === 'At a glance'; }) === !heroUp, 'header (design cycle 2: the list follows the hero row without one)');
     ok(rowsOf(on) <= 24 && rowsOf(on) < rowsOf(off), 'summary lowers the rows: ' + rowsOf(on) + ' vs ' + rowsOf(off));
     eq(rowsOf(off), 26);
     /* a sensor listed in the summary is no longer a tile */
@@ -2206,16 +2207,18 @@ eq(P.pruneExclude(null, ['p1']), []);
     eq(t2.config, {}); ok(t2.h >= 3 && t2.h <= 5, 'list band height: ' + t2.h);
     eq(tops(P.generate({ plans: PLANS, devices: ownerDevices().concat([plug(901, '1 kWh'), plug(902, '1 kWh')]), scenes: [], registry: registryOf({}, ['kwh-top-consumers']) }, { template: 'energy' })).length, 0, 'registry without it');
 
-    /* Climate: four temperature / humidity sensors become one Temperatures list */
+    /* Climate: from three temperature sensors they become one Temperatures strip of stat-counters with a trend graph (design cycle 2) */
     var PLANS4 = [2, 3, 4, 5].map(function (i) { return { idx: String(i), Name: 'R' + i, Order: String(i) }; });
     function cl(devs, o) { return P.generate({ plans: (o && o.p4) || PLANS, devices: devs, scenes: [], registry: REG }, Object.assign({ template: 'temperature' }, o || {})); }
     var temps = [1, 2, 3, 4].map(function (i) { return dev(i, 'T' + i, 'Temp', 'x', null, [1 + i]); });   /* spread over rooms: the list is shorter */
-    var cw = cl(temps, { p4: PLANS4 }), cs = cw.layout.widgets.filter(function (w) { return w.type === 'quick-stat'; });
-    eq(cs.length, 1); eq(cs[0].config.devices.map(function (d) { return d.idx; }).sort(), ['1', '2', '3', '4']);
+    var cw = cl(temps, { p4: PLANS4 }), cs = cw.layout.widgets.filter(function (w) { return w.type === 'stat-counter'; });
+    eq(cs.length, 4); eq(cs.map(function (w) { return w.config.deviceIdx; }).sort(), ['1', '2', '3', '4']);
+    ok(cs.every(function (w) { return w.config.showGraph === true && w.y === cs[0].y && w.w >= 4 && w.w <= 8; }), 'one row of stat-counters with a graph');
+    ok(!cw.layout.widgets.some(function (w) { return w.type === 'quick-stat'; }), 'the strip replaces the quick-stat list');
     ok(Object.keys(cw.labels).some(function (k) { return cw.labels[k] === 'Temperatures'; }), 'titled Temperatures');
     ok(!cw.layout.widgets.some(function (w) { return w.type === 'dz-device'; }), 'it replaces the compact tiles');
-    ok(!cl(temps, { summaryLists: false }).layout.widgets.some(function (w) { return w.type === 'quick-stat'; }), 'option off');
-    ok(!cl(temps.slice(0, 3)).layout.widgets.some(function (w) { return w.type === 'quick-stat'; }), 'three sensors stay tiles');
+    ok(!cl(temps, { summaryLists: false }).layout.widgets.some(function (w) { return w.type === 'stat-counter'; }), 'option off');
+    ok(cl(temps.slice(0, 2), { p4: PLANS4 }).layout.widgets.every(function (w) { return w.type !== 'stat-counter'; }), 'two sensors stay tiles (a row of two stat-counters would leave a wide gap)');
     var oneRoom = [1, 2, 3, 4].map(function (i) { return dev(i, 'T' + i, 'Temp', 'x', null, [2]); }), c1 = cl(oneRoom), c0 = cl(oneRoom, { summaryLists: false });
     eq(totalRows(c1), totalRows(c0), 'four sensors in one room: both layouts are equally long');
     ok(!c1.layout.widgets.some(function (w) { return w.type === 'quick-stat'; }), 'equal length keeps the plain layout');
@@ -2229,9 +2232,9 @@ eq(P.pruneExclude(null, ['p1']), []);
        fixture has a lone setpoint or a Thermostat 6, so they are not part of this comparison. */
     var OFF_ES = { idP1: 1417, idSolar: '1661', idGas: 1434, idWater: 1536, idOutsideTempSensor: 1452, idBatterySoc: 2170, idBatteryWatt: 2169, idBatteryEnergyIn: -1, idBatteryEnergyOut: 0, idBatteryVolt: '' };
     var OFF_GOLD = {
-        'temperature/house/comfortable/hero': 3341323613,
+        'temperature/house/comfortable/hero': 3771156488,
         'temperature/house/comfortable/nohero': 3341323613,
-        'temperature/house/dense/hero': 3161696075,
+        'temperature/house/dense/hero': 2999916997,
         'temperature/house/dense/nohero': 3161696075,
         'temperature/mixed/comfortable/hero': 4040103572,
         'temperature/mixed/comfortable/nohero': 4040103572,
@@ -2249,18 +2252,18 @@ eq(P.pruneExclude(null, ['p1']), []);
         'energy/mixed/comfortable/nohero': 2756446523,
         'energy/mixed/dense/hero': 3797992713,
         'energy/mixed/dense/nohero': 3797992713,
-        'insights/house/comfortable/hero': 2466344870,
-        'insights/house/comfortable/nohero': 2466344870,
-        'insights/house/dense/hero': 951867778,
-        'insights/house/dense/nohero': 951867778,
-        'insights/mixed/comfortable/hero': 3561708236,
-        'insights/mixed/comfortable/nohero': 3561708236,
-        'insights/mixed/dense/hero': 662022651,
-        'insights/mixed/dense/nohero': 662022651,
-        'insights/ownerish/comfortable/hero': 327216585,
-        'insights/ownerish/comfortable/nohero': 327216585,
-        'insights/ownerish/dense/hero': 1978520347,
-        'insights/ownerish/dense/nohero': 1978520347,
+        'insights/house/comfortable/hero': 2140799129,
+        'insights/house/comfortable/nohero': 2140799129,
+        'insights/house/dense/hero': 423810151,
+        'insights/house/dense/nohero': 423810151,
+        'insights/mixed/comfortable/hero': 3459363771,
+        'insights/mixed/comfortable/nohero': 3459363771,
+        'insights/mixed/dense/hero': 3646561566,
+        'insights/mixed/dense/nohero': 3646561566,
+        'insights/ownerish/comfortable/hero': 3598435640,
+        'insights/ownerish/comfortable/nohero': 3598435640,
+        'insights/ownerish/dense/hero': 3978252042,
+        'insights/ownerish/dense/nohero': 3978252042,
         'lights/house/comfortable/hero': 1881516155,
         'lights/house/comfortable/nohero': 1881516155,
         'lights/house/dense/hero': 2931963127,
@@ -2299,8 +2302,8 @@ eq(P.pruneExclude(null, ['p1']), []);
     var bigIn = { plans: FIXTURES.big.plans, devices: FIXTURES.big.devices, scenes: FIXTURES.big.scenes, registry: REG };
     var bigOn = P.generate(bigIn, { template: 'temperature', density: 'dense' }), bigOff = P.generate(bigIn, { template: 'temperature', density: 'dense', summaryLists: false });
     ok(rowsMax(bigOn) <= rowsMax(bigOff), 'temperature big: ' + rowsMax(bigOn) + ' vs ' + rowsMax(bigOff));
-    eq([rowsMax(bigOn), rowsMax(bigOff)], [15, 18], 'temperature big: the list is shorter, so it wins (the graphs add the same rows to both)');
-    ok(bigOn.layout.widgets.some(function (w) { return w.type === 'quick-stat'; }), 'the list is taken when strictly shorter');
+    eq([rowsMax(bigOn), rowsMax(bigOff)], [15, 18], 'temperature big: the strip is shorter, so it wins (the graphs add the same rows to both)');
+    ok(bigOn.layout.widgets.some(function (w) { return w.type === 'stat-counter'; }), 'the stat-counter strip is taken when strictly shorter');
 
     /* sensors and scenes folded into a list are reported, with the list named; the invariant holds */
     var fh = FIXTURES.house, fin = { plans: fh.plans, devices: fh.devices, scenes: fh.scenes, registry: REG };
@@ -2317,7 +2320,7 @@ eq(P.pruneExclude(null, ['p1']), []);
     ok(Object.keys(seenIdx).every(function (i) { return seenIdx[i] === 1; }), 'each device appears once across placed, in-list and skipped');
     eq(P.generate(fin, { summaryLists: false }).inRoomWidget.filter(function (e) { return /^in /.test(e.room); }), [], 'nothing folded with the option off');
     var cwF = P.generate({ plans: PLANS4, devices: temps, scenes: [], registry: REG }, { template: 'temperature' });
-    ok(cwF.inRoomWidget.length === 4 && cwF.inRoomWidget.every(function (e) { return e.room === 'in Temperatures'; }), 'temperature list members reported');
+    ok(cwF.inRoomWidget.length === 0 && cwF.placed.filter(function (p) { return p.type === 'stat-counter'; }).length === 4, 'the strip stat-counters are placed widgets of their own, nothing is folded');
 
     /* getcameras: sorted by Name client-side, a bad reply is no cameras */
     eq(P.camerasFrom([{ Name: 'b', idx: '2' }, { Name: 'A', idx: '1' }, null, 5]).map(function (c) { return c.idx; }), ['1', '2']);
@@ -2803,15 +2806,15 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
 
     /* ── Weather ── */
     var wx = gen(OX, { template: 'weather' });
-    /* one header; weather, sun, moon and forecast in one row; the charts and the one sensor tile in full rows (10 rows, was 18) */
+    /* one header; weather 8 | forecast 8 | sun 4 | moon 4 in one row (design cycle 2: the 4 column family); the charts and the one sensor tile in full rows (10 rows, was 18) */
     eq(boxes(wx), [
-        ['text-note', 0, 0, 24, 1], ['weather', 0, 1, 4, 3], ['sun-info', 4, 1, 4, 3], ['moon-phase', 8, 1, 4, 3], ['weather-forecast', 12, 1, 12, 3],
+        ['text-note', 0, 0, 24, 1], ['weather', 0, 1, 8, 3], ['weather-forecast', 8, 1, 8, 3], ['sun-info', 16, 1, 4, 3], ['moon-phase', 20, 1, 4, 3],
         ['temperature-graph', 0, 4, 8, 3], ['rain-chart', 8, 4, 8, 3], ['wind-chart', 16, 4, 8, 3],
         ['baro', 0, 7, 12, 3], ['dz-device', 12, 7, 12, 3]
     ], 'weather layout (dense, the default)');
     /* comfortable: the same rows, the chart rows h4 (12 rows, was 21) */
     eq(boxes(gen(OX, { template: 'weather', density: 'comfortable' })), [
-        ['text-note', 0, 0, 24, 1], ['weather', 0, 1, 4, 3], ['sun-info', 4, 1, 4, 3], ['moon-phase', 8, 1, 4, 3], ['weather-forecast', 12, 1, 12, 3],
+        ['text-note', 0, 0, 24, 1], ['weather', 0, 1, 8, 3], ['weather-forecast', 8, 1, 8, 3], ['sun-info', 16, 1, 4, 3], ['moon-phase', 20, 1, 4, 3],
         ['temperature-graph', 0, 4, 8, 4], ['rain-chart', 8, 4, 8, 4], ['wind-chart', 16, 4, 8, 4],
         ['baro', 0, 8, 12, 4], ['dz-device', 12, 8, 12, 4]
     ], 'weather layout (comfortable)');
@@ -2844,7 +2847,7 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     eq(of(gen(OX, { template: 'weather', period: 'year' }), 'rain-chart')[0].config.chartType, P.PERIOD_MAP.rain.year);
 
     /* ── Wall panel ── */
-    var wp = gen(OX, { template: 'wallpanel' });
+    var wp = gen(OX, { template: 'wallpanel', roomPanel: 'auto' });
     eq(boxes(wp), [
         ['clock', 0, 0, 6, 3], ['weather', 6, 0, 6, 3], ['weather-forecast', 12, 0, 6, 3],
         ['camera-feed', 0, 3, 6, 4], ['camera-feed', 6, 3, 6, 4], ['camera-feed', 12, 3, 6, 4],
@@ -2856,17 +2859,17 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     ok(wp.skipped.some(function (s) { return s.name === 'Zed' && s.reason === 'Over the camera limit (3)'; }) && !wp.skipped.some(function (s) { return s.name === 'Old'; }), 'the fourth camera is over the limit, the disabled one is not offered');
     eq(wp.layout.widgets.filter(function (w) { return w.type !== 'dz-room'; }).map(function (w) { return w.h; }).filter(function (h) { return h < 3; }), [], 'big tiles');
     /* comfortable whatever the density, no headers whatever the option */
-    eq(gen(OX, { template: 'wallpanel', density: 'dense', headers: true }), wp);
-    eq(gen(OX, { template: 'wallpanel', density: 'comfortable', headers: false }), wp);
+    eq(gen(OX, { template: 'wallpanel', roomPanel: 'auto', density: 'dense', headers: true }), wp);
+    eq(gen(OX, { template: 'wallpanel', roomPanel: 'auto', density: 'comfortable', headers: false }), wp);
     /* one camera (a camera is at most 12 wide): the row takes a favourite tile, no gap */
-    var c1 = gen(Object.assign({}, OX, { cameras: OX.cameras.slice(0, 1) }), { template: 'wallpanel' });
+    var c1 = gen(Object.assign({}, OX, { cameras: OX.cameras.slice(0, 1) }), { template: 'wallpanel', roomPanel: 'auto' });
     eq(boxes(c1).slice(3, 5), [['camera-feed', 0, 3, 12, 4], ['dz-device', 12, 3, 6, 4]], 'a lone camera shares its row with a favourite');
     ok(!c1.warnings.some(function (w) { return w.gap >= 6; }), 'no gap beside a lone camera');
-    eq(boxes(gen(Object.assign({}, OX, { cameras: OX.cameras.slice(0, 2) }), { template: 'wallpanel' })).slice(3, 5), [['camera-feed', 0, 3, 9, 4], ['camera-feed', 9, 3, 9, 4]], 'two cameras fill the row, equal weight: 9/9');
+    eq(boxes(gen(Object.assign({}, OX, { cameras: OX.cameras.slice(0, 2) }), { template: 'wallpanel', roomPanel: 'auto' })).slice(3, 5), [['camera-feed', 0, 3, 9, 4], ['camera-feed', 9, 3, 9, 4]], 'two cameras fill the row, equal weight: 9/9');
     eq(boxes(gen(Object.assign({}, OX, { cameras: OX.cameras.slice(0, 1) }), { template: 'wallpanel', roomPanel: 'off' })).slice(3, 5), [['camera-feed', 0, 3, 12, 4], ['dz-device', 12, 3, 12, 4]], 'without the panel');
     /* a lone camera and nothing to put beside it: the gap stays (the registry caps a camera at 12 columns) and is reported */
     var c1n = gen(Object.assign({}, OX, { devices: OX.devices.map(function (d) { return Object.assign({}, d, { Favorite: 0 }); }), cameras: OX.cameras.slice(0, 1), scenes: [] }), { template: 'wallpanel', roomPanel: 'off' });
-    ok(c1n.warnings.some(function (w) { return w.gap === 12; }), 'an unfillable camera row is a warning');
+    ok(!c1n.warnings.some(function (w) { return w.gap; }), 'a lone camera joins the hero row, no gap');
     /* the panel overflow is the rooms' minimum height (4 each) against a main area that is shorter: two rooms against hero + camera row (7) is 1 row over */
     var two2 = gen(Object.assign({}, OX, { plans: OX.plans.slice(0, 2), devices: OX.devices.map(function (d) { return Object.assign({}, d, { Favorite: 0 }); }), cameras: OX.cameras.slice(0, 2), scenes: [] }), { template: 'wallpanel', roomPanel: 'all' });
     eq(two2.warnings.filter(function (w) { return w.panel; }), [], 'two rooms (8) over a 7 row main area: the main area grows a row, no overflow');
@@ -2877,12 +2880,12 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     ok(count(wn, 'dz-room') === 0 && wn.panel === null, 'no rooms with the panel off');
     eq(wn.layout.widgets.length, wp.layout.widgets.length - 3);
     /* no location, no cameras, no admin: the hero is a clock and the weather */
-    var bare = gen(Object.assign({}, OX, { forecastLocation: false, cameras: [] }), { template: 'wallpanel' });
+    var bare = gen(Object.assign({}, OX, { forecastLocation: false, cameras: [] }), { template: 'wallpanel', roomPanel: 'auto' });
     ok(count(bare, 'weather-forecast') === 0 && count(bare, 'camera-feed') === 0 && count(bare, 'clock') === 1 && count(bare, 'weather') === 1);
-    eq(count(gen(OX, { template: 'wallpanel' }, registryOf({}, ['camera-feed'])), 'camera-feed'), 0);
+    eq(count(gen(OX, { template: 'wallpanel', roomPanel: 'auto' }, registryOf({}, ['camera-feed'])), 'camera-feed'), 0);
     /* the scenes block is placed on a row of favourites, never alone, at most 6 wide; two scenes are enough, one is not */
     eq(of(wp, 'quick-actions').map(function (w) { return w.config.actions.length; }), [3]);
-    var s2 = gen(Object.assign({}, OX, { scenes: OX.scenes.slice(0, 1) }), { template: 'wallpanel' });
+    var s2 = gen(Object.assign({}, OX, { scenes: OX.scenes.slice(0, 1) }), { template: 'wallpanel', roomPanel: 'auto' });
     eq(count(s2, 'quick-actions'), 0, 'one scene is not a block');
     /* scenes and no favourites: the block has no row to join and its scenes are reported */
     var nf = gen({ plans: OX.plans, devices: OX.devices.map(function (d) { return Object.assign({}, d, { Favorite: 0 }); }), scenes: OX.scenes, cameras: [], forecastLocation: false, isAdmin: false }, { template: 'wallpanel', roomPanel: 'off' });
@@ -2906,11 +2909,11 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
         eq(rooms.length, 3, 'panel ' + panel + ' all three rooms');
         eq(rooms.reduce(function (a, w) { return a + w.h; }, 0), rest.reduce(function (a, w) { return Math.max(a, w.y + w.h); }, 0), 'panel ' + panel + ' ends where the main area ends (no empty cells)');
     });
-    var wpPanel = gen(OX, { template: 'wallpanel' });
+    var wpPanel = gen(OX, { template: 'wallpanel', roomPanel: 'auto' });
     eq(wpPanel.layout.widgets.reduce(function (a, w) { return Math.max(a, w.y + w.h); }, 0), 12, 'wall panel: 12 rows (was 10 main rows beside a 12 row panel with 2 rows of empty cells)');
     /* scenes: all in one block while a row holds it, then a block in a camera row plus tiles, the cap only as the last resort */
     function scs(n) { var l = []; for (var i = 0; i < n; i++) l.push({ idx: String(300 + i), Name: 'Sc' + (i < 10 ? '0' : '') + i, Type: 'Scene' }); return l; }
-    function wpScenes(n) { return gen(Object.assign({}, OX, { scenes: scs(n) }), { template: 'wallpanel' }); }
+    function wpScenes(n) { return gen(Object.assign({}, OX, { scenes: scs(n) }), { template: 'wallpanel', roomPanel: 'auto' }); }
     function sceneSkips(r) { return r.skipped.filter(function (x) { return /^Sc\d/.test(x.name); }); }
     [[5, 5, 0, 0, 12], [6, 6, 0, 0, 12], [12, 7, 5, 0, 13], [30, 7, 6, 17, 15]].forEach(function (c) {
         var r = wpScenes(c[0]), q = of(r, 'quick-actions');
@@ -2948,7 +2951,7 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
 
     /* comfortable row counts of the outdoor fixture */
     function rowsOfGen(t) { return gen(OX, { template: t, density: 'comfortable' }).layout.widgets.reduce(function (a, w) { return Math.max(a, w.y + w.h); }, 0); }
-    eq(rowsOfGen('system'), 10, 'System: 10 rows (comfortable)'); eq(rowsOfGen('weather'), 12, 'Weather: 12 rows (comfortable)');
+    eq(rowsOfGen('system'), 9, 'System: 9 rows (comfortable)'); eq(rowsOfGen('weather'), 12, 'Weather: 12 rows (comfortable)');
 
     /* the location read failed: the options say why the sun and forecast are missing */
     var wizSrc2 = fs.readFileSync(path.join(__dirname, '..', 'src', 'js', 'dashboard-wizard.js'), 'utf8');
@@ -2984,19 +2987,19 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     var sy = gen(OX, { template: 'system' });
     /* one header; Health h4, then Activity, top consumers and the log side by side (9 rows dense, was 15) */
     eq(boxes(sy), [
-        ['text-note', 0, 0, 24, 1], ['system-status', 0, 1, 8, 4], ['battery-monitor', 8, 1, 8, 4], ['timeout-monitor', 16, 1, 8, 4],
-        ['activity-log', 0, 5, 8, 4], ['kwh-top-consumers', 8, 5, 8, 4], ['domoticz-log', 16, 5, 8, 4]
+        ['text-note', 0, 0, 24, 1], ['system-status', 0, 1, 8, 3], ['kwh-top-consumers', 8, 1, 8, 3], ['activity-log', 16, 1, 8, 3],
+        ['battery-monitor', 0, 4, 6, 5], ['timeout-monitor', 6, 4, 6, 5], ['domoticz-log', 12, 4, 12, 5]
     ], 'system layout (dense)');
     /* comfortable: the Health row is h4 as well (system-status is at most 4 high), the second row h5 (10 rows, was 22, with an empty half) */
     eq(boxes(gen(OX, { template: 'system', density: 'comfortable' })), [
-        ['text-note', 0, 0, 24, 1], ['system-status', 0, 1, 8, 4], ['battery-monitor', 8, 1, 8, 4], ['timeout-monitor', 16, 1, 8, 4],
-        ['activity-log', 0, 5, 8, 5], ['kwh-top-consumers', 8, 5, 8, 5], ['domoticz-log', 16, 5, 8, 5]
+        ['text-note', 0, 0, 24, 1], ['system-status', 0, 1, 8, 3], ['kwh-top-consumers', 8, 1, 8, 3], ['activity-log', 16, 1, 8, 3],
+        ['battery-monitor', 0, 4, 6, 5], ['timeout-monitor', 6, 4, 6, 5], ['domoticz-log', 12, 4, 12, 5]
     ], 'system layout (comfortable)');
     /* non-admin: Activity and the consumers share the row; no consumers either: Activity joins the Health row */
-    eq(boxes(gen(Object.assign({}, OX, { isAdmin: false }), { template: 'system' })).slice(4), [['activity-log', 0, 5, 12, 4], ['kwh-top-consumers', 12, 5, 12, 4]], 'non-admin');
+    eq(boxes(gen(Object.assign({}, OX, { isAdmin: false }), { template: 'system' })).slice(4), [['battery-monitor', 0, 4, 12, 5], ['timeout-monitor', 12, 4, 12, 5]], 'non-admin');
     var nc = gen(Object.assign({}, OX, { isAdmin: false, devices: OX.devices.filter(function (d) { return d.idx !== '711'; }) }), { template: 'system' });
-    eq(boxes(nc), [['text-note', 0, 0, 24, 1], ['system-status', 0, 1, 6, 4], ['battery-monitor', 6, 1, 6, 4], ['timeout-monitor', 12, 1, 6, 4], ['activity-log', 18, 1, 6, 4]], 'a lone Activity joins the Health row');
-    eq(boxes(gen(Object.assign({}, OX, { devices: OX.devices.filter(function (d) { return d.idx !== '711'; }) }), { template: 'system' })).slice(4), [['activity-log', 0, 5, 12, 4], ['domoticz-log', 12, 5, 12, 4]], 'admin without consumers: Activity and the log');
+    eq(boxes(nc), [['text-note', 0, 0, 24, 1], ['system-status', 0, 1, 12, 3], ['activity-log', 12, 1, 12, 3], ['battery-monitor', 0, 4, 12, 5], ['timeout-monitor', 12, 4, 12, 5]], 'a lone Activity joins the Health row');
+    eq(boxes(gen(Object.assign({}, OX, { devices: OX.devices.filter(function (d) { return d.idx !== '711'; }) }), { template: 'system' })).slice(3), [['battery-monitor', 0, 4, 6, 5], ['timeout-monitor', 6, 4, 6, 5], ['domoticz-log', 12, 4, 12, 5]], 'admin without consumers: Activity and the log');
     eq(of(sy, 'battery-monitor')[0].config, { threshold: 40, sortBy: 'level' });
     eq(of(sy, 'timeout-monitor')[0].config, { sortBy: 'lastUpdate' });
     eq(of(sy, 'activity-log')[0].config, { maxItems: 15 });
@@ -3044,22 +3047,22 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
         });
     });
     var GOLD_NEW = {
-        'temperature/outdoor/comfortable': 2069849737,
+        'temperature/outdoor/comfortable': 3903973400,
         'temperature/outdoorES/comfortable': 264189814,
         'temperature/outdoor/dense': 3406393071,
         'temperature/outdoorES/dense': 1422454299,
-        'weather/outdoor/comfortable': 1168176243,
+        'weather/outdoor/comfortable': 2179350298,
         'weather/outdoorES/comfortable': 3306359628,
-        'weather/outdoor/dense': 1290186254,
+        'weather/outdoor/dense': 2485852639,
         'weather/outdoorES/dense': 2940931551,
-        'wallpanel/outdoor/comfortable': 814163680,
-        'wallpanel/outdoorES/comfortable': 1100429819,
-        'wallpanel/outdoor/dense': 814163680,
-        'wallpanel/outdoorES/dense': 1100429819,
-        'system/outdoor/comfortable': 4055838082,
-        'system/outdoorES/comfortable': 3994817563,
-        'system/outdoor/dense': 3290756371,
-        'system/outdoorES/dense': 574049717
+        'wallpanel/outdoor/comfortable': 746016185,
+        'wallpanel/outdoorES/comfortable': 2914747339,
+        'wallpanel/outdoor/dense': 746016185,
+        'wallpanel/outdoorES/dense': 2914747339,
+        'system/outdoor/comfortable': 1020216008,
+        'system/outdoorES/comfortable': 4076744474,
+        'system/outdoor/dense': 1020216008,
+        'system/outdoorES/dense': 4076744474
     };
     Object.keys(GOLD_NEW).forEach(function (k) { eq(rec[k], GOLD_NEW[k], 'golden ' + k); });
     eq(Object.keys(rec).sort(), Object.keys(GOLD_NEW).sort());
@@ -3085,11 +3088,11 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
         'dz-scene:12x3': 6,                         /* big lights: the one scene above full-width room widgets (a scene is at most 12 wide) */
         'kwh-top-consumers:12x4': 3,                /* outdoor energy: the list is at most 12 wide, the plugs below stay in their rows */
         'kwh-top-consumers:12x5': 3,
-        'stat-counter:8x2 stat-counter:8x2': 6,     /* insights, comfortable: two counters (8 wide at most) left over from a row of three, a 12x4 chart pair below (a counter is at most h3) */
+        'stat-counter:8x2 stat-counter:8x2': 3,     /* insights, comfortable: two counters (8 wide at most) left over from a row of three, a 12x4 chart pair below (a counter is at most h3) */
         'kwh-summary:8x2 kwh-summary:8x2': 3        /* the same for two kWh summaries (outdoor insights, comfortable) */
     };
     var FUZZ_ALLOW = { 'clock:12x3': 1 };   /* the wall panel's clock alone (no location, no favourites): a clock is at most 12 wide */
-    var GAP_ALLOW_TOTAL = 27;   /* of 240 runs; a page of one widget is not counted (nothing can share its row) */
+    var GAP_ALLOW_TOTAL = 24;   /* of 240 runs; a page of one widget is not counted (nothing can share its row) */
     var H5_OK = /^(dz-room|quick-stat|quick-actions|kwh-top-consumers|activity-log|domoticz-log|battery-monitor|timeout-monitor|google-calendar|rss-feed|html-widget|iframe-embed|image-widget)$/;
     function lint(res, label, tpl, allow) {
         var R = regionsOf(res), rowsEnd = 0, ys = {}, rowsAt = [];
