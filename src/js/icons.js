@@ -597,6 +597,9 @@
         var src = getSVGHref(el);
         if (!src || src.indexOf('{{') !== -1) return false;
 
+        /* "Device Icons" off: leave Domoticz's own plan icons untouched (#318). */
+        if (!nativeDecorEnabled()) return false;
+
         if (shouldSkip(src)) {
             el.setAttribute('data-dz-skipped', 'true');
             return false;
@@ -2240,7 +2243,8 @@
     window._dzWindPure = { windGlyphTransform: windGlyphTransform,
                            windRotationFromStr: windRotationFromStr,
                            windTransformForIcon: windTransformForIcon,
-                           resolveIcon: resolveIcon };
+                           resolveIcon: resolveIcon,
+                           processSVGImageEl: processSVGImageEl };
 
     function nativeWindRotation(device) {
         if (!device) return null;

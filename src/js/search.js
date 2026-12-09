@@ -1439,6 +1439,10 @@
                 devIconStyle.id = 'dz-ng-devicon-style';
                 devIconStyle.textContent =
                     'i.dz-fa-device, i.dz-wind { display: none !important; }' +
+                    /* Floorplan: the PNG replacement hides the SVG <image> (opacity:0) and
+                       draws a foreignObject; undo both so the plan shows Domoticz's icons (#318). */
+                    'image[data-dz-replaced] { opacity: 1 !important; }' +
+                    '.dz-fp-icon-wrap { display: none !important; }' +
                     'body table[id^="itemtable"] img.dz-icon-replaced:not([data-dz-src*="favorite"]) { display: inline !important; opacity: 1 !important; pointer-events: auto !important; }' +
                     'body table[id^="itemtable"] img[src*="48"]:not([src*="favorite"]) { opacity: 1 !important; pointer-events: auto !important; }';
                 document.head.appendChild(devIconStyle);
