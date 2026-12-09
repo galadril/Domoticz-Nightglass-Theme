@@ -9,9 +9,12 @@ var css = fs.readFileSync(path.join(__dirname, '..', 'src/css/cards.css'), 'utf8
 function spec(sel) {
     var ids = (sel.match(/#[\w-]+/g) || []).length;
     var cls = (sel.match(/\.[\w-]+|\[[^\]]*\]|:(?!:)[\w-]+/g) || []).length;
-    return [ids, cls];
+    var stripped = sel.replace(/\[[^\]]*\]|[#.:][\w-]+/g, ' ');
+    var els = (stripped.match(/(^|[\s>+~])[a-zA-Z][\w-]*/g) || []).length;
+    return [ids, cls, els];
 }
-var DOMOTICZ = [0, 3]; /* html.dz-icons-glyph .dimslider.dimslidersmalltripple */
+var DOMOTICZ = [0, 3, 1]; /* html.dz-icons-glyph .dimslider.dimslidersmalltripple */
+function beats(a, b) { for (var i = 0; i < 3; i++) { if (a[i] !== b[i]) return a[i] > b[i]; } return false; }
 var re = /([^{}]+)\{([^{}]*margin-left:\s*0\s*!important[^{}]*)\}/g, m, found = {};
 while ((m = re.exec(css))) {
     m[1].replace(/\/\*[\s\S]*?\*\//g, '').split(',').forEach(function (s) {
@@ -19,7 +22,7 @@ while ((m = re.exec(css))) {
         ['dimslidersmalldouble', 'dimslidersmalltripple'].forEach(function (c) {
             if (s.indexOf('.' + c) !== -1 && s.indexOf('td.input') !== -1) {
                 var sp = spec(s);
-                if (sp[0] > DOMOTICZ[0] || (sp[0] === DOMOTICZ[0] && sp[1] > DOMOTICZ[1])) found[c] = s;
+                if (beats(sp, DOMOTICZ)) found[c] = s;
             }
         });
     });

@@ -15,6 +15,18 @@ win.setTimeout = noop; win.setInterval = noop; win.clearTimeout = noop;
 win.localStorage = { getItem: function () { return null; }, setItem: noop };
 win.ngWhenAngular = noop; win.jQuery = win.$ = undefined;
 win.navigator = { language: 'en-US' };
+var made = [];
+function fakeEl(tag) {
+    var a = {};
+    var e = { nodeName: tag, style: {}, attrs: a, className: '', children: [], parentNode: null,
+        setAttribute: function (k, v) { a[k] = String(v); }, getAttribute: function (k) { return Object.prototype.hasOwnProperty.call(a, k) ? a[k] : null; },
+        removeAttribute: function (k) { delete a[k]; }, appendChild: function (c) { c.parentNode = e; e.children.push(c); return c; },
+        classList: { add: noop, remove: noop, contains: function () { return false; } } };
+    made.push(e);
+    return e;
+}
+doc.createElementNS = function (ns, tag) { return fakeEl(tag); };
+doc.createElement = function (tag) { return fakeEl(tag); };
 win.window = win; win.document = doc;
 var ctx = vm.createContext(win);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'src', 'js', 'icons.js'), 'utf8'), ctx);
@@ -24,7 +36,8 @@ assert.ok(proc, 'processSVGImageEl exposed');
 function fakeImage(href) {
     var attrs = { href: href, width: '32', height: '32' };
     return {
-        nodeName: 'image', style: {}, attrs: attrs,
+        nodeName: 'image', style: {}, attrs: attrs, nextSibling: null,
+        parentNode: { insertBefore: function (n) { n.parentNode = this; } },
         getAttribute: function (k) { return Object.prototype.hasOwnProperty.call(attrs, k) ? attrs[k] : null; },
         getAttributeNS: function () { return null; },
         setAttribute: function (k, v) { attrs[k] = String(v); }
@@ -37,6 +50,20 @@ assert.strictEqual(proc(off), false);
 assert.strictEqual(off.style.opacity, undefined, 'original <image> not hidden');
 assert.strictEqual(off.attrs['data-dz-replaced'], undefined);
 assert.strictEqual(off.attrs['data-dz-skipped'], undefined, 'not marked skipped, so turning the setting on later still replaces it');
+
+/* turning the setting on afterwards re-processes the same (unmarked) image */
+var on = true;
+win.dzNightglassSettings = { get: function (k) { return k === 'deviceIcons' ? on : undefined; } };
+assert.strictEqual(proc(off), true, 'on again: the unmarked image is replaced');
+assert.strictEqual(off.attrs['data-dz-replaced'], 'true');
+assert.strictEqual(off.style.opacity, '0');
+assert.strictEqual(proc(off), false, 'a replaced image is not processed twice');
+
+/* positive control: with the setting on, a fresh SVG image is replaced */
+var fresh = fakeImage('images/Light48_On.png');
+assert.strictEqual(proc(fresh), true);
+assert.strictEqual(fresh.attrs['data-dz-replaced'], 'true');
+assert.ok(made.some(function (e) { return e.nodeName === 'foreignObject'; }), 'a foreignObject was created');
 
 /* the injected off-state CSS also undoes an already replaced <image> */
 var search = fs.readFileSync(path.join(__dirname, '..', 'src', 'js', 'search.js'), 'utf8');

@@ -4397,6 +4397,42 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     var cut = function (o) { return JSON.stringify(run(many, Object.assign({ template: 'temperature', hero: false }, o)).layout.widgets).indexOf('"119"') >= 0; };
     ok(cut({ order: 'usage' }), 'the favourite is kept by the cap in usage order');
     ok(!cut({ order: 'name' }), 'name order drops it (the last by name)');
+
+    /* exact boundaries: 24 h and 7 d are inclusive, one second more drops a tier */
+    var ref = Date.UTC(2026, 11, 6, 8, 0, 0), SEC = 1000, DAY = 864e5;
+    function stampAt(ms) { var d = new Date(ms), p2 = function (n) { return (n < 10 ? '0' : '') + n; };
+        return d.getUTCFullYear() + '-' + p2(d.getUTCMonth() + 1) + '-' + p2(d.getUTCDate()) + ' ' + p2(d.getUTCHours()) + ':' + p2(d.getUTCMinutes()) + ':' + p2(d.getUTCSeconds()); }
+    function tierAt(age, extra) { return P.useTier(Object.assign({ role: 'dimmer', fav: false, dev: { LastUpdate: stampAt(ref - age) } }, extra || {}), ref); }
+    eq(tierAt(0), 1, 'newest is tier 1');
+    eq(tierAt(DAY), 1, 'exactly 24 h is still tier 1');
+    eq(tierAt(DAY + SEC), 0.5, '24 h and 1 s is 0.5');
+    eq(tierAt(7 * DAY), 0.5, 'exactly 7 d is still 0.5');
+    eq(tierAt(7 * DAY + SEC), 0, '7 d and 1 s is 0');
+    /* favourite with a timeout nets -1 and sorts below a plain device; a timed-out device is last in its room */
+    eq(P.useTier({ role: 'dimmer', fav: true, dev: { HaveTimeout: true } }, null), -1, 'favourite + timeout = -1');
+    var fto = run([dim(1, 'A', { Favorite: 1, HaveTimeout: true }), dim(2, 'B')], { template: 'lights', order: 'usage' });
+    eq(idxs(fto), ['2', '1'], 'a favourite with a timeout sorts below a plain device');
+    eq(idxs(run([dim(1, 'A', { HaveTimeout: true }), dim(2, 'B'), dim(3, 'C')], { template: 'lights', order: 'usage' })), ['2', '3', '1'], 'a timed-out device is last');
+    /* Custom has tier 0 */
+    var cu = function (o) { return run(useD, Object.assign({ template: 'custom' }, o)); };
+    eq(cu({ order: 'usage' }), cu({ order: 'name' }), 'custom ignores usage');
+    /* a door lock is an actuator; a door contact is not */
+    var lock = { role: 'light', fav: false, dev: { SwitchType: 'Door Lock', LastUpdate: stampAt(ref) } };
+    eq(P.useTier(lock, ref), 1, 'door lock counts as an actuator');
+    eq(P.useTier({ role: 'light', fav: false, dev: { SwitchType: 'Door Contact', LastUpdate: stampAt(ref) } }, ref), 0, 'door contact does not');
+    eq(P.useTier({ role: 'light', fav: false, dev: { SwitchType: 'Doorbell', LastUpdate: stampAt(ref) } }, ref), 0, 'doorbell does not');
+    /* an outlier stamp does not zero the tiers */
+    var odd = []; for (var oi = 0; oi < 10; oi++) odd.push(dim(10 + oi, 'N' + oi, { LastUpdate: '2026-12-06 0' + oi + ':00:00' }));
+    var oddItems = function (extra) { return odd.concat(extra || []).map(function (d) { return { dev: d }; }); };
+    eq(P.newestRef(oddItems()), Date.UTC(2026, 11, 6, 9, 0, 0), 'ten devices: the newest is the reference');
+    eq(P.newestRef(oddItems([dim(99, 'Z', { LastUpdate: '2031-01-01 00:00:00' })])), Date.UTC(2026, 11, 6, 9, 0, 0), 'a future stamp is ignored by the reference');
+    ok(P.useTier({ role: 'dimmer', fav: false, dev: odd[0] }, P.newestRef(oddItems([dim(99, 'Z', { LastUpdate: '2031-01-01 00:00:00' })]))) === 1, 'an outlier does not zero the tiers');
+    eq(P.newestRef([{ dev: dim(1, 'A', { LastUpdate: '2031-01-01 00:00:00' }) }]), Date.UTC(2031, 0, 1), 'a single stamp is the reference');
+    /* temperature hero prefers a live thermostat */
+    function thermo(t, sp, plan, extra) { return [dev(t, 'T' + t, 'Temp', 'x', null, [plan], extra), dev(sp, 'SP' + sp, 'Setpoint', 'SetPoint', null, [plan], extra)]; }
+    var tl = P.generate({ plans: PLANS, devices: thermo(1, 2, 2, { HaveTimeout: true }).concat(thermo(3, 4, 3)), scenes: [], registry: REG }, { template: 'temperature' });
+    var combos = tl.layout.widgets.filter(function (w) { return w.type === 'combo-thermostat'; });
+    ok(combos.length >= 1 && combos[0].y === 0 && combos[0].config.setpointDeviceIdx === '4', 'the hero thermostat is the live one: ' + JSON.stringify(combos.map(function (w) { return w.config; })));
 })();
 
 /* ── one dashboard per room (batch save, summary, ngWizard stamp) ── */
@@ -4535,6 +4571,10 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
     ok(/Not saved: B/.test(sm) && /Not tried: C/.test(sm) && /Delete unwanted ones from the Dynamic Dashboard menu/.test(sm));
     var sv = P.batchSaveMarkup({ names: ['A', 'B'], prefix: 'P"' }, win.ngEsc);
     ok(/Save 2 new dashboards/.test(sv) && !/data-act="(replace|download|undo)"/.test(sv) && !/Save and edit/.test(sv) && /P&quot;/.test(sv) && /no undo/i.test(sv), 'batch save step: only Save N');
+    var sv0 = P.batchSaveMarkup({ names: [], prefix: 'P' }, win.ngEsc);
+    ok(/No room has enough devices for its own dashboard/.test(sv0) && /data-act="saveall"[^>]*data-off="1"[^>]*disabled/.test(sv0) && /aria-describedby="dzw-nosave"/.test(sv0) && /id="dzw-nosave"/.test(sv0), 'zero rooms: the Save button is disabled and a hint says why');
+    ok(!/<button[^>]*data-act="saveall"(?![^>]*disabled)/.test(sv0), 'zero rooms: no live save button');
+    ok(!/disabled/.test(sv), 'one or more rooms: the Save button is live');
     ok(/aria-pressed="true"[^>]*data-act="prroom" data-v="0"/.test(P.roomChipsMarkup(pr, 0, win.ngEsc)), 'room chips are toggle buttons');
 
     /* the stamp: single saves, the read-back, replace/undo, export, and Custom ignores it */

@@ -186,12 +186,24 @@
        within 7 days +0.5 (sensors report readings, not switching, so they never count); a timed-out device -3. Pure: no Date.now. */
     var RE_STAMP = /^(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)$/;
     var ACTUATOR_ROLES = { dimmer: 1, color: 1, selector: 1, blinds: 1, scene: 1, light: 1, trigger: 1 };
-    var RE_SENSOR_SWITCH = /motion|contact|doorbell|door|dusk|smoke|x10secu/i;
+    var RE_SENSOR_SWITCH = /motion|contact|doorbell|dusk|smoke|x10secu/i;   /* not /door/: the Door Lock SwitchType is an actuator */
     function stampMs(v) {
         var m = typeof v === 'string' ? RE_STAMP.exec(v) : null;
         if (!m) return null;
         var t = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
         return isFinite(t) ? t : null;
+    }
+    /* The "now" reference of the recency tiers: the newest LastUpdate, robust against outliers. With n stamps the newest
+       floor(n/10) are candidates (so under 10 devices nothing is ever dropped); the reference is the newest stamp, unless
+       that stamp is more than 1 day newer than the highest stamp outside the candidates (about the 90th percentile), in which
+       case it is a future or skewed stamp and the 90th-percentile stamp is used. A genuinely fresh device stays the reference. */
+    function newestRef(items) {
+        var all = [];
+        items.forEach(function (it) { var ms = stampMs(it.dev && it.dev.LastUpdate); if (ms != null) all.push(ms); });
+        if (!all.length) return null;
+        all.sort(function (a, b) { return a - b; });
+        var top = all[all.length - 1], base = all[all.length - 1 - Math.floor(all.length / 10)];
+        return top - base > 864e5 ? base : top;
     }
     function useTier(it, newest) {
         var d = it.dev, t = 0;
@@ -609,8 +621,7 @@
                          compact: o.compact !== false && c.compact,   /* the one place the compact option applies */
                          wide: c.wide, config: c.config });
         });
-        var newest = null;
-        items.forEach(function (it) { var ms = stampMs(it.dev && it.dev.LastUpdate); if (ms != null && (newest == null || ms > newest)) newest = ms; });
+        var newest = newestRef(items);
         items.forEach(function (it) { it.tier = o.order === 'name' || o.template === 'custom' ? 0 : useTier(it, newest); });
         return { plans: plans, planById: planById, items: items, skipped: skipped };
     }
@@ -3206,6 +3217,10 @@
     /* The Save step of the per-room mode. v: { names, prefix } */
     function batchSaveMarkup(v, esc) {
         var n = v.names.length;
+        if (!n) return '<p class="dzw-lead">No room has enough devices for its own dashboard.</p>' +
+            '<div class="dzw-actions"><button type="button" class="dzw-btn" data-act="saveall" data-k="saveall" data-off="1" disabled aria-describedby="dzw-nosave">' +
+            '<i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> Save 0 new dashboards</button></div>' +
+            '<p class="dzw-hint" id="dzw-nosave" role="note">No room has enough devices for its own dashboard. Pick other rooms or another template.</p>';
         return '<p class="dzw-lead">' + n + ' new dashboard' + (n === 1 ? '' : 's') + ' will be created, one per room. Existing dashboards are not touched and none is made your default.</p>' +
             '<div class="dzw-field"><label class="dzw-label" for="dzw-prefix">Name prefix</label>' +
             '<input type="text" id="dzw-prefix" class="dzw-input" maxlength="40" value="' + esc(v.prefix) + '" data-k="prefix"></div>' +
@@ -4557,7 +4572,7 @@
         uniqueName: uniqueName, defaultName: defaultName, headerText: headerText, makeId: makeId, fnv1a: fnv1a,
         buildExport: buildExport, previewHtml: previewHtml, previewCardHtml: previewCardHtml, previewLegendHtml: previewLegendHtml, familyOf: familyOf, categoryOf: categoryOf, valueText: valueText, fractionOf: fractionOf, ariaLabel: ariaLabel, saveFlow: saveFlow, classifyError: classifyError,
         generatePerRoom: generatePerRoom, perRoomAllowed: perRoomAllowed, perRoomOpts: perRoomOpts, emptyResult: emptyResult, batchNames: batchNames, batchEntries: batchEntries, saveBatchFlow: saveBatchFlow,
-        wizardStamp: wizardStamp, stampLayout: stampLayout, batchSaveMarkup: batchSaveMarkup, batchSummaryMarkup: batchSummaryMarkup, batchNamesMarkup: batchNamesMarkup, roomChipsMarkup: roomChipsMarkup, ROOMS_MAX: ROOMS_MAX, DEFAULT_PREFIX: DEFAULT_PREFIX,
+        newestRef: newestRef, useTier: useTier, wizardStamp: wizardStamp, stampLayout: stampLayout, batchSaveMarkup: batchSaveMarkup, batchSummaryMarkup: batchSummaryMarkup, batchNamesMarkup: batchNamesMarkup, roomChipsMarkup: roomChipsMarkup, ROOMS_MAX: ROOMS_MAX, DEFAULT_PREFIX: DEFAULT_PREFIX,
         guessKwhToken: guessKwhToken, energyKwhToken: energyKwhToken, DD_FILTER: DD_FILTER, energyLoadState: energyLoadState, pruneExclude: pruneExclude, energyRolesMarkup: energyRolesMarkup, failureText: failureText, revisionFrom: revisionFrom, mayClose: mayClose,
         makeLeaveEdit: makeLeaveEdit, makeOpenEditor: makeOpenEditor, saveActionsMarkup: saveActionsMarkup, reasonOf: reasonOf, updateFlow: updateFlow, undoFlow: undoFlow, canon: canon, sameBase: sameBase, replaceAvail: replaceAvail, saveModeOf: saveModeOf,
         saveChoicesMarkup: saveChoicesMarkup, replaceConfirmMarkup: replaceConfirmMarkup, undoBlockMarkup: undoBlockMarkup, widgetCount: widgetCount,

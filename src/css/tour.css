@@ -827,7 +827,9 @@ body.dz-light .dzt-card { box-shadow: 0 2px 8px rgba(24, 28, 40, 0.08); }
     .dzt-hand,
     .dzt-stop,
     .dzt-key,
-    .dzt-preset {
+    .dzt-preset,
+    .dzt-card--filtered,
+    .dzt-pill {
         transition: none !important;
     }
     .dzt-card--flash,
