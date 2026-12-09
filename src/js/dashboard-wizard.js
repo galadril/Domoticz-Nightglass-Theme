@@ -531,8 +531,11 @@
         var template = TEMPLATES.indexOf(templateId(opts.template)) >= 0 ? templateId(opts.template) : 'overview';
         var def = TEMPLATE_DEF[template];
         var panelW = parseInt(opts.panelW, 10);
+        /* the phone target: not for the wall panel (a fixed tablet screen) */
+        var phone = opts.target === 'phone' && template !== 'wallpanel';
         return {
             template: template,
+            target: phone ? 'phone' : 'desktop',
             period: PERIODS.indexOf(opts.period) >= 0 ? opts.period : DEFAULT_PERIOD,
             density: def.forceComfortable || opts.density === 'comfortable' ? 'comfortable' : 'dense',
             compact: opts.compact !== false,
@@ -543,7 +546,7 @@
             /* per-room dashboards: a section may hold more than ROOM_CAP items before it collapses into a room widget */
             roomCap: isFinite(parseInt(opts.roomCap, 10)) ? clamp(parseInt(opts.roomCap, 10), ROOM_CAP, MAX_CAP) : null,
             /* room side panel: the templates with a panel only (overview, lights, wall panel) */
-            roomPanel: def.panel && (opts.roomPanel === 'off' || opts.roomPanel === 'all' || opts.roomPanel === 'auto') ? opts.roomPanel : (def.panel && !def.panelOff ? 'auto' : 'off'),
+            roomPanel: phone ? 'off' : def.panel && (opts.roomPanel === 'off' || opts.roomPanel === 'all' || opts.roomPanel === 'auto') ? opts.roomPanel : (def.panel && !def.panelOff ? 'auto' : 'off'),
             panelSide: opts.panelSide === 'left' ? 'left' : 'right',
             panelW: panelW === 8 ? 8 : 6,
             plans: template !== 'custom' && Array.isArray(opts.plans) ? opts.plans.map(String) : null,
@@ -731,6 +734,61 @@
         if (Array.isArray(list)) return list.map(function (sp) { return scaleSplit(sp, cols); });
         var out = {};
         Object.keys(list).forEach(function (n) { out[n] = splitsFor(list[n], cols); });
+        return out;
+    }
+    /* ── phone target ──────────────────────────────────────────────────
+       The layout is packed for the 600 px design width of a phone (DD zooms a wider grid down to 0.6 on a narrower screen): rows
+       of one or two cells on the column edges 0 / 12 / 24. The desktop packers run as before; phoneRows regroups their rows
+       afterwards, so every band, height and widget limit is the desktop's. A widget wants the full width (24) when it is a chart, list,
+       room, feature or text widget or was 12 or wider on the desktop, half (12) otherwise. A widget whose registry maxW is under 12
+       cannot take half and is packed on the 4 grid (three of 8 per row, the gap at the row end is its own maxW); one whose maxW is
+       under 24 and that wants the full width takes half. A widget whose minW is over 12 always goes full width. */
+    var PHONE_DESIGN_W = 600;
+    var PHONE_FULL_BANDS = /^(chart|list|room|feature|text)$/;
+    function phoneRows(rows, registry) {
+        var out = [], i = 0;
+        function lim(it) { return limitsFor(it.widget, !!it.compact, registry) || itemLimits(it); }
+        function kindOf(c, band) {
+            var L = lim(c.item);
+            if (L.minW > 12) return 'full';
+            var want = PHONE_FULL_BANDS.test(band) || c.w >= 12 || (band === 'pair' && bandOf(c.item) === 'chart');
+            if (want && L.maxW >= COLS) return 'full';
+            return L.maxW >= 12 ? 'half' : 'narrow';
+        }
+        function emitRow(band, h, items, widths) {
+            var x = 0;
+            out.push({ band: band, h: h, cells: items.map(function (it, k) { var c = { item: it, x: x, w: widths[k] }; x += widths[k]; return c; }) });
+        }
+        function flush(band, h, halves, narrows) {
+            for (var a = 0; a < halves.length; a += 2) {
+                var pair = halves.slice(a, a + 2);
+                /* a lone one takes the most it may (its maxW is under 24, or it would not be half) */
+                emitRow(band, h, pair, pair.length === 1 ? [Math.min(COLS, lim(pair[0]).maxW)] : pair.map(function () { return 12; }));
+            }
+            /* narrow: three per row, a remainder of one after at least four goes two and two */
+            var n = narrows.length, k = 0;
+            while (k < n) {
+                var left = n - k, take = left === 4 ? 2 : Math.min(3, left);
+                var part = narrows.slice(k, k + take);
+                emitRow(band, h, part, part.map(function (it) { return Math.min(8, lim(it).maxW); }));
+                k += take;
+            }
+        }
+        while (i < rows.length) {
+            var r = rows[i], j = i + 1;
+            if (r.band !== 'pair') while (j < rows.length && rows[j].band === r.band && rows[j].h === r.h) j++;
+            var halves = [], narrows = [], cells = [];
+            rows.slice(i, j).forEach(function (rw) { rw.cells.forEach(function (c) { cells.push(c); }); });
+            cells.forEach(function (c) {
+                var kd = kindOf(c, r.band);
+                if (kd === 'full') {
+                    flush(r.band, r.h, halves, narrows); halves = []; narrows = [];
+                    emitRow(r.band, r.h, [c.item], [COLS]);
+                } else (kd === 'half' ? halves : narrows).push(c.item);
+            });
+            flush(r.band, r.h, halves, narrows);
+            i = j;
+        }
         return out;
     }
     var FEATURE_MIN_H = 4;   /* the energy-dashboard is never laid out below this height */
@@ -967,7 +1025,7 @@
     /* bands: [{ band, items }] in the order to stack. Returns { rows: [{ band, h, cells: [{ item, x, w }] }], warnings }.
        Every row has one height, widths sum to 24 or the gap is at the row end (and in warnings). */
     function packBands(bands, registry, o, side) {
-        var rows = [], warnings = [], cols = (o && o.cols) || COLS, sideDone = false;
+        var rows = [], warnings = [], cols = (o && o.cols) || COLS, sideDone = false, phone = !!(o && o.target === 'phone');
         function SP(list) { return splitsFor(list, cols); }
         var SZ = sizesFor(cols), NR = NARROW[cols] || null;
         function pairSplits() { return NR ? NR.pair : SP(PAIR_SPLITS); }
@@ -1251,7 +1309,19 @@
             } else { plain(b.band, b.items); if (/^(tile|compact)$/.test(b.band)) absorbLone(); }
         }
         healGaps();
-        if (side) { sideDone = attachSide(side); if (!sideDone) plain(side.rowH ? 'list' : 'kpi', [side]); }
+        if (side) { sideDone = !phone && attachSide(side); if (!sideDone) plain(side.rowH ? 'list' : 'kpi', [side]); if (phone) sideDone = true; }
+        if (phone) {
+            var degraded = warnings.filter(function (w) { return w.degraded; });
+            rows = phoneRows(rows, registry); warnings = [];
+            rows.forEach(function (rw, ri) {
+                var sum = rw.cells.reduce(function (a, c) { return a + c.w; }, 0);
+                if (sum < COLS) warnings.push({ row: ri, band: rw.band, gap: COLS - sum, items: rw.cells.map(function (c) { return c.item.idx; }) });
+                rw.cells.forEach(function (c) {
+                    if (degraded.some(function (d) { return d.items && d.items.indexOf(c.item.idx) >= 0; }) && !warnings.some(function (w) { return w.row === ri && w.degraded; }))
+                        warnings.push({ row: ri, band: rw.band, degraded: true, items: [c.item.idx] });
+                });
+            });
+        }
         return { rows: rows, warnings: warnings, sideDone: sideDone };
     }
 
@@ -2773,7 +2843,7 @@
         function byName(a, b) { return String(a.name).localeCompare(String(b.name)) || cmpIdx(a.idx, b.idx); }
         skipped.sort(byName); inRoom.sort(byName);
         var out = {
-            layout: { version: 2, columns: COLS, rowHeight: ROW_HEIGHT, margin: 8, animate: true, widgets: widgets },
+            layout: Object.assign({ version: 2, columns: COLS, rowHeight: ROW_HEIGHT, margin: 8, animate: true, widgets: widgets }, o.target === 'phone' ? { designWidth: PHONE_DESIGN_W } : {}),
             placed: placed, skipped: skipped, inRoomWidget: inRoom, labels: labels,
             sections: lay.sections, warnings: lay.warnings, kinds: lay.kinds, bands: lay.bands, panel: lay.panel
         };
@@ -3172,7 +3242,7 @@
     /* What the wizard saved a layout from, kept in the layout under ngWizard (DD keeps unknown layout keys): only
        settings, no device lists. Added at save time; generate() never returns it. */
     var STAMP_KEYS = ['period', 'density', 'compact', 'headers', 'hero', 'summaryLists', 'roomPanel', 'panelSide', 'panelW', 'cap', 'plans', 'unassigned',
-                      'favoritesOnly', 'order', 'energyExclude', 'roomCap', 'perRoom'];
+                      'favoritesOnly', 'order', 'energyExclude', 'roomCap', 'perRoom', 'target'];
     function wizardStamp(template, opts, planIdx) {
         var o = planIdx != null ? Object.assign({}, perRoomOpts(opts, planIdx), { perRoom: true }) : (opts || {}), out = {};
         STAMP_KEYS.forEach(function (k) { if (o[k] !== undefined && o[k] !== null) out[k] = JSON.parse(JSON.stringify(o[k])); });
@@ -4565,7 +4635,7 @@
     }
 
     var P = {
-        BAND_SPEC: BAND_SPEC, SPLITS: SPLITS, SPLIT_SIZES: SPLIT_SIZES, scaleSplit: scaleSplit, splitsFor: splitsFor, panelHeights: panelHeights, panelHintText: panelHintText, roomNaturalH: roomNaturalH, rowCounts: rowCounts, fitRow: fitRow, packBands: packBands, bandOf: bandOf, camerasFrom: camerasFrom,
+        normaliseOpts: normaliseOpts, phoneRows: phoneRows, PHONE_DESIGN_W: PHONE_DESIGN_W, BAND_SPEC: BAND_SPEC, SPLITS: SPLITS, SPLIT_SIZES: SPLIT_SIZES, scaleSplit: scaleSplit, splitsFor: splitsFor, panelHeights: panelHeights, panelHintText: panelHintText, roomNaturalH: roomNaturalH, rowCounts: rowCounts, fitRow: fitRow, packBands: packBands, bandOf: bandOf, camerasFrom: camerasFrom,
         assignBands: assignBands, layoutSections: layoutSections, COLS: COLS, MIN_CAP: MIN_CAP, MAX_CAP: MAX_CAP, ROW_HEIGHT: ROW_HEIGHT, ROOM_CAP: ROOM_CAP, GOALS: GOALS, FALLBACK_LIMITS: FALLBACK_LIMITS,
         MESSAGES: MESSAGES, resolveEnergyRoles: resolveEnergyRoles, energyRoles: energyRoles, isUnsetId: isUnsetId,
         classify: classify, generate: generate, summarize: summarize, limitsFor: limitsFor, scaleW: scaleW,
@@ -4756,7 +4826,7 @@
 
     function freshState() {
         return { step: 0, reached: 0, genKey: '', railKey: '', custom: { selection: { template: '', specs: [] }, prev: null, ui: { q: {}, more: {}, base: {} }, removed: {} }, load: 'loading', data: null, registry: null, summary: null,
-                 goal: 'overview', plans: null, unassigned: true, favoritesOnly: false, order: 'usage',
+                 goal: 'overview', layoutTarget: 'desktop', plans: null, unassigned: true, favoritesOnly: false, order: 'usage',
                  period: DEFAULT_PERIOD, density: 'dense', compact: true, headers: true, heroByGoal: {}, summaryLists: true, roomPanel: 'auto', panelSide: 'right', panelW: 6, cap: 48, energySettings: null, exclude: [],
                  result: null, genRev: -1, dataRev: 0, edit: null, editStash: null, name: '', nameTouched: false, existing: [], busy: false, msg: null,
                  perRoom: false, prSel: 0, batchRes: null, batch: null, prefix: DEFAULT_PREFIX,
@@ -4780,7 +4850,7 @@
         return o;
     }
     function genOptsBase() {
-        return { template: S.goal, period: S.period, density: S.density, compact: S.compact, headers: S.headers, hero: heroOn(S.goal), summaryLists: S.summaryLists,
+        return { template: S.goal, target: S.layoutTarget === 'phone' && S.goal !== 'wallpanel' ? 'phone' : 'desktop', period: S.period, density: S.density, compact: S.compact, headers: S.headers, hero: heroOn(S.goal), summaryLists: S.summaryLists,
                  roomPanel: S.roomPanel, panelSide: S.panelSide, panelW: S.panelW, cap: S.cap, plans: S.plans, unassigned: S.unassigned, favoritesOnly: S.favoritesOnly, order: S.order,
                  energyExclude: S.exclude, selection: S.custom.selection };
     }
@@ -4931,8 +5001,12 @@
             return '<label class="dzw-check"><input type="checkbox" data-opt="' + key + '" data-k="opt-' + key + '"' + (on ? ' checked' : '') +
                    (disabled ? ' disabled' : '') + '> <span>' + label + '</span></label>';
         }
-        var wall = S.goal === 'wallpanel';
-        var h = '<div class="dzw-field"><span class="dzw-label" id="dzw-dens">Density</span><div class="dzw-chips" role="group" aria-labelledby="dzw-dens">' +
+        var wall = S.goal === 'wallpanel', phone = !wall && S.layoutTarget === 'phone';
+        var h = (wall ? '' : '<div class="dzw-field"><span class="dzw-label" id="dzw-target">Target</span><div class="dzw-chips" role="group" aria-labelledby="dzw-target">' +
+            chip('data-act="target" data-v="desktop" data-k="target-d"', !phone, 'Desktop') +
+            chip('data-act="target" data-v="phone" data-k="target-p"', phone, 'Phone') + '</div>' +
+            '<span class="dzw-hint">Phone packs one or two widgets per row for a 600 px wide design. Dynamic Dashboard zooms it to fit a narrower screen, and a wider one shows it stretched. It has no room side panel.</span></div>') +
+            '<div class="dzw-field"><span class="dzw-label" id="dzw-dens">Density</span><div class="dzw-chips" role="group" aria-labelledby="dzw-dens">' +
             chip('data-act="density" data-v="comfortable" data-k="dens-c"', S.density === 'comfortable' || wall, 'Comfortable', wall) +
             chip('data-act="density" data-v="dense" data-k="dens-d"', S.density === 'dense' && !wall, 'Dense', wall) + '</div></div>' +
             (S.goal === 'custom' ? '' : '<div class="dzw-field"><span class="dzw-label" id="dzw-order">Order in rooms</span><div class="dzw-chips" role="group" aria-labelledby="dzw-order">' +
@@ -4944,7 +5018,7 @@
             check('headers', 'Section headers (room names)', S.headers && !wall, wall) +
             P.heroFieldMarkup({ goal: S.goal, on: heroOn(S.goal), note: heroNote() }, escUi) +
             check('summaryLists', 'Summary lists (a list of sensors and a scenes block; Overview and Temperature only)', S.summaryLists, !P.summaryOptionApplies(S.goal)) +
-            '</div>' + panelOptionsHtml(S) +
+            '</div>' + (phone ? '' : panelOptionsHtml(S)) +
             '<div class="dzw-field"><label class="dzw-label" for="dzw-cap">Widget limit (24 to 48)</label>' +
             '<input type="number" id="dzw-cap" class="dzw-input dzw-input--num" min="' + P.MIN_CAP + '" max="' + P.MAX_CAP + '" step="1" value="' + (+S.cap | 0) + '" data-opt="cap" data-k="opt-cap">' +
             '<span class="dzw-hint">A dashboard never has more than ' + P.MAX_CAP + ' widgets and a section never more than ' + P.ROOM_CAP + '. A room over that becomes one room widget; anything else over a limit is listed as not placed.</span></div>';
@@ -5336,7 +5410,8 @@
         if (ph) h += '<p class="dzw-hint" role="note">' + escUi(ph) + '</p>';
         var ed = S.edit && S.edit.key === editKey();
         h += P.previewLegendHtml({ esc: escUi }) + (ed ? '<div class="dzw-edbar-host">' + editBarHtml() + '</div>' : '') +
-            '<div class="dzw-preview-wrap" tabindex="0" role="region" aria-label="Dashboard preview"><div class="dzw-preview' + (ed && !S.edit.off ? ' dzw-preview--edit' : '') + '">' + previewInner() +
+            (r.layout.designWidth ? '<p class="dzw-hint dzw-pvl-note" role="note">Phone (' + (+r.layout.designWidth | 0) + 'px design width), shown narrower.</p>' : '') +
+            '<div class="dzw-preview-wrap" tabindex="0" role="region" aria-label="Dashboard preview"><div class="dzw-preview' + (r.layout.designWidth ? ' dzw-preview--phone' : '') + (ed && !S.edit.off ? ' dzw-preview--edit' : '') + '">' + previewInner() +
             '</div></div>' + (n === 0 ? '<p class="dzw-note" role="note">Every widget was removed. Undo, or start over with the generated layout.</p>' : '');
         function list(title, items, note) {
             return '<details class="dzw-skipped"><summary>' + title + ' (' + items.length + ')</summary><ul>' + items.slice(0, 60).map(function (s) {
@@ -5775,6 +5850,7 @@
         else if (act === 'fav') { S.favoritesOnly = !S.favoritesOnly; refreshSummary(); render(); }
         else if (act === 'period') { S.period = PERIODS.indexOf(v) >= 0 ? v : DEFAULT_PERIOD; render(); }
         else if (act === 'order') { S.order = v === 'name' ? 'name' : 'usage'; render(); }
+        else if (act === 'target') { S.layoutTarget = v === 'phone' ? 'phone' : 'desktop'; render(); }
         else if (act === 'density') { S.density = v === 'dense' ? 'dense' : 'comfortable'; render(); }
         else if (act === 'rpanel') { S.roomPanel = v === 'off' || v === 'all' ? v : 'auto'; S.rpanTouched = true; render(); }
         else if (act === 'pside') { S.panelSide = v === 'left' ? 'left' : 'right'; render(); }

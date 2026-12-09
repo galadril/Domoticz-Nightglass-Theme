@@ -1552,7 +1552,7 @@ later('message table', function () {
     ok(/isDefault: 'false', layout: JSON\.stringify\(layout\)/.test(code), 'create sends isDefault false');
     ok(/isDefault: meta\.isDefault \? 'true' : 'false'/.test(code), 'replace sends the server isDefault');
     ok((code.match(/param: 'savedashboardlayout'/g) || []).length === 2, 'exactly two savedashboardlayout call sites');
-    ok(!/designWidth/.test(code), 'designWidth left unset');
+    ok(!/designWidth\s*[:=](?!=)/.test(code.replace(/designWidth: PHONE_DESIGN_W/g, '')) && /o\.target === 'phone' \? \{ designWidth: PHONE_DESIGN_W \}/.test(code), 'designWidth is set only for the phone target');
     ok(!/svc\.saveLayout|\.saveLayout\(/.test(code.replace(/env\.saveLayout\(meta, layout\)/g, '')), 'the DD service is not used to save');
     /* every close path goes through mayClose */
     ok(/act === 'close'\) \{ if \(P\.mayClose\(S\)\)/.test(code), 'close button guarded');
@@ -3511,6 +3511,21 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
         });
     });
     ok(rt > 40, 'round trips ran: ' + rt);
+    /* the phone target: the same round trip, and the widgets built from the selection are the ones the template placed */
+    var rtp = 0;
+    ['mixed', 'big', 'house'].forEach(function (fx) {
+        ALL.forEach(function (t) {
+            if (t === 'wallpanel') return;
+            var d = cd(FIXTURES[fx], { forecastLocation: true, isAdmin: true }), o = { cap: 48, headers: true, target: 'phone' }, orig = P.generate(d, Object.assign({ template: t }, o));
+            var s = P.selectionFromResult(orig, t), again = P.buildCustom(d, s, Object.assign({}, o)), lab = fx + '/' + t;
+            if (orig.layout.widgets.filter(function (w) { return w.type !== 'text-note'; }).length >= 48) return;
+            eq(multiset(again, d), multiset(orig, d), 'phone round trip ' + lab);
+            eq(again.layout.designWidth, 600, 'phone custom build carries designWidth ' + lab);
+            invariants(again, REG, { cap: 48 }, 'phone custom round trip ' + lab);
+            rtp++;
+        });
+    });
+    ok(rtp > 10, 'phone round trips ran: ' + rtp);
     eq(P.selectionFromResult(null, 'overview'), { template: 'overview', specs: [] });
     eq(P.selectionFromResult({ layout: { widgets: [{ type: 'text-note', config: {} }, { type: 'nope', config: {} }] } }, 'x').specs, []);
     /* a title the user set on a gauge, a custom chart or a favourites list survives Start from; a title made from a device or room name does not */
@@ -4597,6 +4612,96 @@ later('readLayout: the real Domoticz reply shape (result is an object, layout a 
             return P.undoFlow(env, r.backup, r.written, r.sent).then(function (u) { ok(u.ok, 'undo ok: ' + u.reason); eq(env.server.layout, OLD_LAYOUT); });
         });
     });
+})();
+
+/* ── phone target (two-column packing, designWidth 600) ── */
+(function () {
+    var TPLS = ['overview', 'lights', 'energy', 'temperature', 'weather', 'system', 'insights', 'custom'];
+    var ES_L = { idP1: 1417, idSolar: '1661', idGas: 1434, idWater: 1536, idOutsideTempSensor: 1452, idBatterySoc: 2170, idBatteryWatt: 2169, idBatteryEnergyIn: -1, idBatteryEnergyOut: 0, idBatteryVolt: '', idExtra1: 2174, Extra1Icon: 'car', idExtra2: 1685, Extra2Icon: 'heater', idExtra3: -1, idTextSensor: 1672, idAirco: [] };
+    var H5_OK = /^(dz-room|quick-stat|quick-actions|kwh-top-consumers|activity-log|domoticz-log|battery-monitor|timeout-monitor|google-calendar|rss-feed|html-widget|iframe-embed|image-widget|dz-favorites)$/;
+    function dataOf(fx) { var f = FIXTURES[fx]; return { plans: f.plans, devices: JSON.parse(JSON.stringify(f.devices)), scenes: f.scenes || [], registry: REG, cameras: f.cameras, forecastLocation: f.forecastLocation, isAdmin: f.isAdmin, energySettings: fx === 'ownerish' ? ES_L : f.energySettings }; }
+    function rowsOf(res) {
+        var ys = {};
+        res.layout.widgets.forEach(function (w) { (ys[w.y] = ys[w.y] || []).push(w); });
+        return Object.keys(ys).map(Number).sort(function (a, b) { return a - b; }).map(function (y) { return ys[y].sort(function (a, b) { return a.x - b.x; }); });
+    }
+    function height(res) { return res.layout.widgets.reduce(function (a, w) { return Math.max(a, w.y + w.h); }, 0); }
+    var runs = 0, rowTotal = 0, forced = 0;
+    function lint(res, label, tpl) {
+        var rows = rowsOf(res), hdr = 0, content = 0;
+        ok(!res.panel, label + ' no side panel');
+        eq(res.layout.designWidth, 600, label + ' designWidth');
+        invariants(res, REG, { cap: 200 }, label);
+        rows.forEach(function (row, ri) {
+            var isHdr = row.length === 1 && row[0].type === 'text-note' && row[0].h === 1;
+            if (isHdr) { hdr++; eq(row[0].w, 24, label + ' header is full width'); return; }
+            content++; rowTotal++;
+            var atMax = row.every(function (w) { var L = P.limitsFor(w.type, !!(w.config && w.config.compact), REG); return w.w === L.maxW; });
+            var edges = [], e = 0, sum = 0;
+            row.forEach(function (w) { e += w.w; edges.push(e); sum += w.w; });
+            var okEdges = row.length <= 2 && edges.every(function (v) { return v === 12 || v === 24; });
+            if (!okEdges) { ok(atMax, label + ' row ' + ri + ' is 1-2 cells on 0/12/24 or every cell at its maxW: ' + row.map(function (w) { return w.type + ':' + w.w; }).join(' ')); forced++; }
+            if (24 - sum >= 6) ok(atMax, label + ' gap ' + (24 - sum) + ' only where every cell is at its maxW: ' + row.map(function (w) { return w.type + ':' + w.w; }).join(' '));
+            row.forEach(function (w) {
+                var L = P.limitsFor(w.type, !!(w.config && w.config.compact), REG);
+                if (L.minW > 12) eq(w.w, Math.min(24, Math.max(L.minW, w.w)), label + ' minW-forced');
+                ok((w.h >= 2 && w.h <= 4) || H5_OK.test(w.type), label + ' height ' + w.h + ' of ' + w.type);
+            });
+        });
+        ok(hdr * 6 <= height(res) - hdr + 6, label + ' header ratio ' + hdr + ' headers over ' + (height(res) - hdr));
+        runs++;
+    }
+    var tallies = {};
+    ['mixed', 'big', 'house', 'ownerish', 'outdoor'].forEach(function (fx) {
+        TPLS.forEach(function (t) {
+            if (t === 'custom') return;
+            var hs = {};
+            ['dense', 'comfortable'].forEach(function (d) {
+                var ph = P.generate(dataOf(fx), { template: t, density: d, target: 'phone' }), de = P.generate(dataOf(fx), { template: t, density: d });
+                lint(ph, fx + '/' + t + '/' + d, t);
+                /* the desktop output is untouched by the option: an explicit desktop target, an unknown one and none are the same layout */
+                eq(P.generate(dataOf(fx), { template: t, density: d, target: 'desktop' }), de, fx + '/' + t + '/' + d + ' desktop target is the default');
+                eq(P.generate(dataOf(fx), { template: t, density: d, target: 'tablet' }), de, fx + '/' + t + '/' + d + ' unknown target is desktop');
+                ok(!('designWidth' in de.layout), 'no designWidth on the desktop');
+                eq(ph.placed.length, de.placed.length, fx + '/' + t + '/' + d + ' the same widgets are placed');
+                hs[d] = height(ph);
+                tallies[fx + '/' + t + '/' + d] = [rowsOf(ph).length, rowsOf(de).length];
+            });
+            ok(hs.dense <= hs.comfortable, fx + '/' + t + ' phone: dense is not taller than comfortable (' + hs.dense + ' vs ' + hs.comfortable + ')');
+        });
+    });
+    ok(runs >= 70, 'phone lint ran: ' + runs);
+    ok(rowTotal > 300, 'phone rows checked: ' + rowTotal);
+    /* a phone layout has more rows than the desktop one */
+    ok(tallies['mixed/overview/dense'][0] > tallies['mixed/overview/dense'][1], 'overview: more rows on the phone ' + JSON.stringify(tallies['mixed/overview/dense']));
+    /* the wall panel has no phone target; the room panel is off whatever the option says */
+    var wp = P.generate(dataOf('mixed'), { template: 'wallpanel', target: 'phone' });
+    ok(!('designWidth' in wp.layout), 'wall panel ignores the phone target');
+    eq(wp, P.generate(dataOf('mixed'), { template: 'wallpanel' }), 'wall panel is the same with the phone target');
+    eq(P.normaliseOpts({ template: 'overview', target: 'phone', roomPanel: 'all' }).roomPanel, 'off', 'phone forces the room panel off');
+    eq(P.normaliseOpts({ template: 'overview', target: 'phone' }).target, 'phone');
+    eq(P.normaliseOpts({ template: 'wallpanel', target: 'phone' }).target, 'desktop');
+    eq(P.normaliseOpts({}).target, 'desktop');
+    var big = P.generate(dataOf('big'), { template: 'overview', target: 'phone', roomPanel: 'all' });
+    ok(!big.panel && big.layout.widgets.every(function (w) { return w.x + w.w <= 24; }), 'phone with the panel option: no side panel');
+    /* a widget whose minW is over 12 goes full width; one with a maxW under 12 stays within it */
+    var one = P.generate({ plans: [], devices: [{ idx: '1', Name: 'Lamp', Type: 'Lighting 2', SubType: 'AC', SwitchType: 'On/Off', Used: 1, Status: 'On' }, { idx: '2', Name: 'Lamp 2', Type: 'Lighting 2', SubType: 'AC', SwitchType: 'On/Off', Used: 1, Status: 'On' }], scenes: [], registry: REG }, { template: 'lights', target: 'phone', hero: false, headers: false });
+    eq(one.layout.widgets.map(function (w) { return w.x + ':' + w.w; }), ['0:12', '12:12'], 'two tiles are [12,12]');
+    var wide = P.generate({ plans: [], devices: [{ idx: '1', Name: 'Lamp', Type: 'Lighting 2', SubType: 'AC', SwitchType: 'On/Off', Used: 1, Status: 'On' }], scenes: [], registry: REG }, { template: 'lights', target: 'phone', hero: false, headers: false });
+    eq(wide.layout.widgets.length, 1); ok(wide.layout.widgets[0].w <= 24);
+    var tallMin = { get: function (t) { var d = REG.get(t); return t === 'dz-device' ? Object.assign({}, d, { minW: 7, maxW: 12 }) : d; } };
+    var forcedRes = P.generate({ plans: [], devices: one.placed.length ? [{ idx: '1', Name: 'Lamp', Type: 'Lighting 2', SubType: 'AC', SwitchType: 'On/Off', Used: 1, Status: 'On' }, { idx: '2', Name: 'Lamp 2', Type: 'Lighting 2', SubType: 'AC', SwitchType: 'On/Off', Used: 1, Status: 'On' }] : [], scenes: [], registry: tallMin }, { template: 'lights', target: 'phone', hero: false, headers: false });
+    eq(forcedRes.layout.widgets.map(function (w) { return w.x + ':' + w.w; }), ['0:24', '0:24'], 'a widget with minW over 12 goes full width');
+    /* the options reach the saved stamp and the generate key */
+    eq(P.wizardStamp('overview', { template: 'overview', target: 'phone' }).opts.target, 'phone', 'the stamp carries the target');
+    ok(P.genKeyOf({ target: 'phone' }, null) !== P.genKeyOf({ target: 'desktop' }, null), 'the generate key covers the target');
+    /* per room: every room's dashboard is a phone layout */
+    var pr = P.generatePerRoom(dataOf('big'), { template: 'overview', target: 'phone', cap: 48 });
+    ok(pr.rooms.length > 0 && pr.rooms.every(function (r) { return r.result.layout.designWidth === 600 && !r.result.panel; }), 'per room: phone layouts');
+    var stp = P.batchEntries(pr, { prefix: 'P', existing: [], template: 'overview', opts: { template: 'overview', target: 'phone' } });
+    ok(stp.every(function (e) { return e.layout.ngWizard.opts.target === 'phone'; }), 'per room: the stamp carries the target');
+    /* a sample, for the report */
+    if (process.env.DZW_SAMPLE) console.log(JSON.stringify(P.generate(dataOf('mixed'), { template: process.env.DZW_SAMPLE, density: 'dense', target: 'phone' }).layout.widgets.map(function (w) { return [w.type, w.x, w.y, w.w, w.h].join(' '); }), null, 1), JSON.stringify(tallies));
 })();
 
 console.log('dashboard-wizard tests passed: ' + checks + ' checks');
