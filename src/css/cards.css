@@ -735,6 +735,16 @@ body table[id^="itemtable"] tr .dimsmall3 {
     overflow: visible !important;
 }
 
+/* Dashboard / room view: Domoticz's glyph icon style pins the blinds sliders
+   with html.dz-icons-glyph .dimslider.dimslidersmalldouble|tripple
+   { margin-left: 126/160px !important } (specificity 0,3,1), which beats the
+   reset above (0,2,3) and pushes the slider track out of the card (#322).
+   td.input plus the two slider classes lifts this reset to 0,4,4. */
+body table[id^="itemtable"] tr td.input .dimslider.dimslidersmalldouble,
+body table[id^="itemtable"] tr td.input .dimslider.dimslidersmalltripple {
+    margin-left: 0 !important;
+}
+
 /* Tab view: Domoticz gives percentage blinds an inline 120/144px left
    margin in td#type. Use the exact table/cell IDs so the track starts at
    the card content edge and its right end stays inside the card. */

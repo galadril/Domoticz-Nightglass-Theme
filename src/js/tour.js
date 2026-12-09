@@ -798,7 +798,7 @@
 
             var held = false;
             /* 0: plain dashboard, 1: Edit pressed (Wizard appears),
-               2: Wizard pressed (widgets arrive one by one) */
+               2: Wizard pressed (all the widgets appear at once) */
             function show(step) {
                 edit.classList.toggle('dzt-pill--on', step >= 1);
                 wiz.style.display = step >= 1 ? '' : 'none';

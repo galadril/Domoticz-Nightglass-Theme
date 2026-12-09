@@ -211,6 +211,8 @@ input.dzw-input[type="text"] { width: 100%; }
     padding: var(--dz-sp-2);
     box-sizing: border-box;
 }
+/* the phone target: 24 columns in a phone-like width (the design width is 600 px) */
+.dzw-preview--phone { min-width: 0; max-width: 420px; margin: 0 auto; }
 .dzw-pv--c-energy { --dzw-cat: var(--dz-warning); }
 .dzw-pv--c-climate { --dzw-cat: var(--dz-accent); }
 .dzw-pv--c-light { --dzw-cat: var(--dz-success); }
