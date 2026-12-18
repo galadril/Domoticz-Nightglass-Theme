@@ -193,5 +193,17 @@ function interactive(el) {
 
     /* 8. only read calls were made */
     assert.strictEqual(fetchCalls.every(function (u) { return /^json\.htm\?type=command&param=get/.test(u); }), true, 'only read calls');
+    /* 9. a hung energy request is not stacked on, and forced light reloads are throttled (#325) */
+    var realFetch = global.fetch, hung = 0;
+    global.fetch = function () { hung++; return new Promise(function () {}); };
+    es.idOutsideTempSensor = 16;
+    for (var n = 0; n < 12; n++) {
+        window.ngStatusBarUpdate({ idx: '11' });
+        timers.pop()();
+    }
+    await flush();
+    assert.ok(hung <= 8, 'requests started while the first energy fetch hangs: ' + hung);
+    global.fetch = realFetch;
+
     console.log('statusbar tests passed');
 }()).catch(function (e) { console.error(e); process.exit(1); });

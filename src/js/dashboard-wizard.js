@@ -18,6 +18,9 @@
 (function () {
     'use strict';
 
+    /* Bounded fetch (core.js ngFetch: aborts after ~15 s); plain fetch if core.js is absent. */
+    function ngFetch(u, o) { return window.ngFetch ? window.ngFetch(u, o) : fetch(u, o); }
+
     var COLS = 24;
     var ROW_HEIGHT = 60;
     var HIDDEN_PLAN = '$Hidden Devices';
@@ -4702,7 +4705,7 @@
     /* Resolves the parsed reply; a non-JSON or non-2xx reply becomes { status: 'ERR', error, httpStatus }
        so a 403 (no identity) can be told from a network failure (the fetch itself rejects). */
     function getJson(query) {
-        return fetch(window.ngApiUrl ? window.ngApiUrl(query) : 'json.htm?' + query,
+        return ngFetch(window.ngApiUrl ? window.ngApiUrl(query) : 'json.htm?' + query,
                      { credentials: 'same-origin', cache: 'no-store', headers: { 'X-Requested-With': 'XMLHttpRequest' } })
             .then(function (r) {
                 return r.text().then(function (t) {

@@ -1318,14 +1318,8 @@ document.addEventListener('DOMContentLoaded', function () {
                 window.ngLog('[Cards]', 'state flash:', nameEl ? nameEl.textContent.trim() : card.id,
                     '→', newState);
 
-                // Flash ring
-                card.classList.remove('dz-flash-on', 'dz-flash-off');
-                void card.offsetWidth; // force reflow to restart animation
-                card.classList.add(newState === 'on' ? 'dz-flash-on' : 'dz-flash-off');
-                card.addEventListener('animationend', function rm() {
-                    card.removeEventListener('animationend', rm);
-                    card.classList.remove('dz-flash-on', 'dz-flash-off');
-                });
+                // Flash ring (shared single-listener implementation, core.js)
+                if (window.ngFlashCard) window.ngFlashCard(card, newState === 'on' ? 'dz-flash-on' : 'dz-flash-off');
             });
         });
 

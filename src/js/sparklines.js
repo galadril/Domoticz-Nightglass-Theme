@@ -1,6 +1,9 @@
 (function () {
     'use strict';
 
+    /* Bounded fetch (core.js ngFetch: aborts after ~15 s); plain fetch if core.js is absent. */
+    function ngFetch(u, o) { return window.ngFetch ? window.ngFetch(u, o) : fetch(u, o); }
+
     var SENSORS    = ['temp', 'counter', 'Percentage', 'uv', 'rain', 'wind'];
     var VALUE_KEYS = ['v', 'v_max', 'te', 'hu', 'ba', 'sp', 'u', 'lux', 'mm', 'baro'];
     var cache      = {}; // idx → values[]
@@ -103,7 +106,7 @@
             _queue.push(function () {
                 var url = apiUrl('type=command&param=graph&sensor=' + sensor +
                                  '&idx=' + idx + '&range=' + range);
-                fetch(url, { credentials: 'same-origin', cache: 'no-store' })
+                ngFetch(url, { credentials: 'same-origin', cache: 'no-store' })
                     .then(function (r) { return r.json(); })
                     .then(function (d) { _active--; pump(); resolve(d); },
                           function (e) { _active--; pump(); reject(e); });
@@ -518,19 +521,9 @@
             }
             if (!flashEl) return;
 
-            flashEl.classList.remove('dz-flash-on', 'dz-flash-off');
-            void flashEl.offsetWidth; // reflow so animation restarts if already playing
-            flashEl.classList.add(cls);
-            /* One cleanup listener per card: if the animation never ends
-               (reduced motion, card hidden) the next flash replaces it
-               instead of stacking another (#325). */
-            if (flashEl._dzFlashRm) flashEl.removeEventListener('animationend', flashEl._dzFlashRm);
-            flashEl._dzFlashRm = function rm() {
-                flashEl.removeEventListener('animationend', rm);
-                flashEl._dzFlashRm = null;
-                flashEl.classList.remove('dz-flash-on', 'dz-flash-off');
-            };
-            flashEl.addEventListener('animationend', flashEl._dzFlashRm);
+            /* One cleanup listener per card, hidden-tab and own-animation
+               checks: all in core.js ngFlashCard (#325). */
+            if (window.ngFlashCard) window.ngFlashCard(flashEl, cls);
         }, 0);
     }
 

@@ -1593,6 +1593,7 @@
         if (_safetyTimer) return;
         _safetyTimer = setTimeout(function () {
             _safetyTimer = null;
+            if (document.hidden) return;   /* visibilitychange runs a full burst on return */
             replaceIcons(document.body);
             var extras = window._dzExtraProcessors;
             if (extras) for (var p = 0; p < extras.length; p++) extras[p]();
@@ -1606,6 +1607,7 @@
         _burstTimers = [];
         for (var d = 0; d < BURST_DELAYS.length; d++) {
             _burstTimers.push(setTimeout(function () {
+                if (document.hidden) return;   /* visibilitychange runs a full burst on return */
                 replaceIcons(document.body);
                 /* Run co-processors (status→bigtext, card footer) in the same
                    tick so all DOM changes land in one batch, not three.        */
@@ -1707,6 +1709,16 @@
     }
     window._dzMarkCardDirty = markCardDirty;
 
+    /* Markup the theme itself injects into cards.  Adding or redrawing it must
+       not start another burst (sparkline redraws and footer updates would
+       otherwise re-run the whole icon pass on every live update; #325). */
+    var OWN_UI = '.dz-sparkline-wrap, .dz-card-footer, .dz-text-msg, .dz-zero-indicator, .dz-fa-device, .dz-moon-fa';
+    function isOwnUi(n) {
+        var el = n && (n.nodeType === 1 ? n : n.parentNode);
+        return !!(el && el.closest && el.closest(OWN_UI));
+    }
+    window._dzIsOwnUi = isOwnUi;
+
     var iconObserver = new MutationObserver(function (mutations) {
         var needsBurst = false;
 
@@ -1744,11 +1756,14 @@
                 for (var r = 0; r < m.removedNodes.length; r++) {
                     cleanupOrphan(m.removedNodes[r]);
                 }
+                /* Only element nodes count: Angular text updates add text nodes. */
+                if (isOwnUi(m.target)) continue;
                 for (var a = 0; a < m.addedNodes.length; a++) {
                     var added = m.addedNodes[a];
-                    if (added && added.nodeType === 1) scheduleQuickReplace(added);
+                    if (!added || added.nodeType !== 1 || isOwnUi(added)) continue;
+                    scheduleQuickReplace(added);
+                    needsBurst = true;
                 }
-                if (m.addedNodes.length > 0) needsBurst = true;
             }
         }
 

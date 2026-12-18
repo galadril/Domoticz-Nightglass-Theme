@@ -18,6 +18,9 @@
 (function () {
     'use strict';
 
+    /* Bounded fetch (core.js ngFetch: aborts after ~15 s); plain fetch if core.js is absent. */
+    function ngFetch(u, o) { return window.ngFetch ? window.ngFetch(u, o) : fetch(u, o); }
+
     /* Domoticz root-aware API URL (core.js ngApiUrl); relative fallback if it is not loaded. */
     function apiUrl(q) { return window.ngApiUrl ? window.ngApiUrl(q) : 'json.htm?' + q; }
 
@@ -216,7 +219,7 @@
     function purgeSceneOverrides(settings) {
         if (settings.get(PURGED_KEY)) return;
 
-        fetch(apiUrl('type=command&param=getdevices&filter=all&used=true'),
+        ngFetch(apiUrl('type=command&param=getdevices&filter=all&used=true'),
               { credentials: 'same-origin' })
             .then(function (r) { return r.json(); })
             .then(function (data) {

@@ -76,11 +76,12 @@
             if (relevant) setTimeout(stampLangClasses, 150);
         });
 
+        var hookTries = 0;
         function hookTree() {
             var tree = document.querySelector('.events-editor-tree');
             if (tree) {
                 treeObserver.observe(tree, { childList: true, subtree: true });
-            } else {
+            } else if (++hookTries < 60) {   /* bounded: not an endless 1 s poll (#325) */
                 setTimeout(hookTree, 1000);
             }
         }

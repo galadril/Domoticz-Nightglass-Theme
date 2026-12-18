@@ -10,6 +10,9 @@
 (function () {
     'use strict';
 
+    /* Bounded fetch (core.js ngFetch: aborts after ~15 s); plain fetch if core.js is absent. */
+    function ngFetch(u, o) { return window.ngFetch ? window.ngFetch(u, o) : fetch(u, o); }
+
     /* Domoticz root-aware API URL (core.js ngApiUrl); relative fallback if it is not loaded. */
     function apiUrl(q) { return window.ngApiUrl ? window.ngApiUrl(q) : 'json.htm?' + q; }
 
@@ -258,6 +261,8 @@
     }
 
     function fetchLights(force) {
+        /* A forced reload is a full getdevices: at most one a minute (#325). */
+        if (force && Date.now() - _lightsAt < FORCE_LIGHTS_MIN_MS) force = false;
         if (_lightsBusy || (!force && Date.now() - _lightsAt < LIGHTS_TTL_MS)) return;
         _lightsBusy = true;
         getJson(apiUrl('type=command&param=getdevices&filter=all&used=true&order=Name'))
@@ -317,6 +322,7 @@
        or fails, the slots stay hidden and the legacy guesses above apply. */
 
     var ENERGY_POLL_MS = 60 * 1000;
+    var FORCE_LIGHTS_MIN_MS = 60 * 1000;
     var _es         = null;   /* ESettings, or false when unavailable */
     var _energyOn   = false;  /* grid power slot is driven by the dashboard */
     var _energyTemp = false;  /* temp slot is driven by the outside sensor */
@@ -324,7 +330,7 @@
     var _energyTimer = null;
 
     function getJson(url) {
-        return fetch(url, { credentials: 'same-origin' }).then(function (r) {
+        return ngFetch(url, { credentials: 'same-origin' }).then(function (r) {
             if (!r.ok) throw new Error('HTTP ' + r.status);
             return r.json();
         });
@@ -432,8 +438,10 @@
         syncLinks();
     }
 
+    var _energyBusy = false;
     function fetchEnergy() {
-        if (document.hidden || !_bar) return;
+        if (document.hidden || !_bar || _energyBusy) return;
+        _energyBusy = true;
         fetchLights(true);
         var ready = _es !== null ? Promise.resolve(_es) :
             getJson(apiUrl('type=command&param=getenergydashboarddevices')).then(function (j) {
@@ -449,16 +457,22 @@
             ]).then(function (r) {
                 applyEnergy(es, { p1: r[0], solar: r[1], soc: r[2], bat: r[3], gas: r[4], water: r[5], out: r[6] });
             });
-        });
+        }).catch(function () { /* keep the last values */ })
+          .then(function () { _energyBusy = false; });
     }
 
+    /* Coalesce: the first update arms the timer, later ones ride on it. */
     function scheduleEnergy() {
-        clearTimeout(_energyTimer);
-        _energyTimer = setTimeout(fetchEnergy, 1000);
+        if (_energyTimer) return;
+        _energyTimer = setTimeout(function () { _energyTimer = null; fetchEnergy(); }, 1000);
     }
 
     setInterval(fetchEnergy, ENERGY_POLL_MS);
-    document.addEventListener('visibilitychange', function () { if (!document.hidden) fetchEnergy(); });
+    document.addEventListener('visibilitychange', function () {
+        if (document.hidden) return;
+        if (_dirtyWhileHidden) { _dirtyWhileHidden = false; scheduleRefresh(); }
+        fetchEnergy();
+    });
 
     /* ── Collapse ──────────────────────────────────────────────── */
 
@@ -486,9 +500,18 @@
                 _lights[idx] = m;
             }
         }
-        if (idx && _energyIds[idx]) scheduleEnergy();
+        if (document.hidden) { _dirtyWhileHidden = true; return; }
         pulse();
-        refresh();
+        scheduleRefresh();
+        if (idx && _energyIds[idx]) scheduleEnergy();
+    }
+
+    /* One refresh per burst of updates; nothing while the tab is hidden
+       (the visibilitychange handler catches up). */
+    var _refreshTimer = null, _dirtyWhileHidden = false;
+    function scheduleRefresh() {
+        if (_refreshTimer) return;
+        _refreshTimer = setTimeout(function () { _refreshTimer = null; if (!document.hidden) refresh(); }, 150);
     }
 
     /* Expose so demo pages can simulate live data */

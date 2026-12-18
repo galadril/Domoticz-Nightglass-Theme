@@ -527,6 +527,9 @@
 (function () {
     'use strict';
 
+    /* Bounded fetch (core.js ngFetch: aborts after ~15 s); plain fetch if core.js is absent. */
+    function ngFetch(u, o) { return window.ngFetch ? window.ngFetch(u, o) : fetch(u, o); }
+
     var THEME_NAME = 'Nightglass';
 
     // The key of _settings that holds the user-saved colour presets (a JSON
@@ -697,7 +700,7 @@
         var url = window.ngApiUrl(Object.keys(params).map(function (k) {
             return encodeURIComponent(k) + '=' + encodeURIComponent(params[k]);
         }).join('&'));
-        return fetch(url, {
+        return ngFetch(url, {
             credentials: 'same-origin',
             headers: { 'X-Requested-With': 'XMLHttpRequest' }
         }).then(function (r) { return r.json(); });
@@ -708,7 +711,7 @@
         var body = Object.keys(params).map(function (k) {
             return encodeURIComponent(k) + '=' + encodeURIComponent(params[k]);
         }).join('&');
-        return fetch(window.ngApiUrl(''), {
+        return ngFetch(window.ngApiUrl(''), {
             method: 'POST',
             credentials: 'same-origin',
             headers: {
@@ -2347,7 +2350,7 @@
         })();
 
         var promises = PRESET_FILES.map(function (name) {
-            return fetch(themePath + name + '.json', { credentials: 'same-origin' })
+            return ngFetch(themePath + name + '.json', { credentials: 'same-origin' })
                 .then(function (r) { return r.json(); })
                 .catch(function () { return null; });
         });
@@ -2797,7 +2800,7 @@
         });
 
         // Fetch devices from Domoticz
-        fetch(window.ngApiUrl('type=command&param=getdevices&filter=all&used=true&order=Name'), { credentials: 'same-origin' })
+        ngFetch(window.ngApiUrl('type=command&param=getdevices&filter=all&used=true&order=Name'), { credentials: 'same-origin' })
             .then(function (r) { return r.json(); })
             .then(function (data) { renderDevices(data.result || []); })
             .catch(function () {
@@ -4240,7 +4243,7 @@
 
         /* Fetch devices — window.__ngDemoDevices can be set by demo pages as a fallback */
         function loadDevices() {
-          fetch(window.ngApiUrl('type=command&param=getdevices&filter=all&used=true&order=Name'), { credentials: 'same-origin' })
+          ngFetch(window.ngApiUrl('type=command&param=getdevices&filter=all&used=true&order=Name'), { credentials: 'same-origin' })
             .then(function (r) { return r.json(); })
             .then(function (data) { renderDevices((data.result || []).filter(iconEditable)); })
             .catch(function () {

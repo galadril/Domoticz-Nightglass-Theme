@@ -1,6 +1,9 @@
 (function () {
     'use strict';
 
+    /* Bounded fetch (core.js ngFetch: aborts after ~15 s); plain fetch if core.js is absent. */
+    function ngFetch(u, o) { return window.ngFetch ? window.ngFetch(u, o) : fetch(u, o); }
+
     /* ── Overlay / modal management ────────────────────────────────── */
 
     var _activePopupId = null;
@@ -310,7 +313,7 @@
     function fetchDeviceUnit(idx) {
         if (!idx) return;
         // Correct Domoticz API: type=command&param=getdevices&rid=<idx>
-        fetch(window.ngApiUrl('type=command&param=getdevices&rid=' + encodeURIComponent(idx)),
+        ngFetch(window.ngApiUrl('type=command&param=getdevices&rid=' + encodeURIComponent(idx)),
               { credentials: 'same-origin' })
             .then(function (r) { return r.json(); })
             .then(function (data) {
@@ -1242,7 +1245,7 @@
         }
 
         function send(url) {
-            fetch(url + auth()).catch(function () {});
+            ngFetch(url + auth()).catch(function () {});
         }
 
         function sendRGBW() {

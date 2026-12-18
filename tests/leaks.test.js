@@ -140,7 +140,7 @@ function sandbox(opts) {
 test('sparklines: 200 device updates add at most one animationend listener per card', function () {
     var card = fakeEl();
     card.classList = { add: function () {}, remove: function () {}, contains: function (c) { return c === 'itemBlock'; } };
-    var sb = sandbox({ modules: ['sparklines'], globals: { _dzFindCard: undefined } });
+    var sb = sandbox({ modules: ['core', 'sparklines'], globals: { _dzFindCard: undefined } });
     sb.win._dzFindCard = function () { return card; };
     for (var i = 0; i < 200; i++) {
         sb.emit('device_update', { idx: 7, Name: 'x', Status: 'On', SwitchType: 'On/Off', Data: 'On' });
@@ -273,6 +273,121 @@ test('search.js: the settings sub-tab click handler is bound once per element', 
     var sb = sandbox({ modules: ['core', 'search'], readyState: 'loading', elements: { settingscontent: content } });
     for (var i = 0; i < 20; i++) sb.win._ngSettingsPure._state.hookOtherTabs();
     assert.strictEqual(subTabs._l.count('click'), 1, 'click handlers: ' + subTabs._l.count('click'));
+});
+
+/* ── popups: the real RGBW build (colour wheel + white warmth bar) ─ */
+test('popups: 40 real RGBW popup opens keep the document listener count bounded', function () {
+    var elements = {};
+    var p = fakeEl({ querySelector: function () { return null; }, querySelectorAll: function () { return []; },
+                     appendChild: function () {}, set innerHTML(v) {}, get innerHTML() { return ''; } });
+    elements.rgbw_popup = p;
+    var sb = sandbox({ modules: [], readyState: 'complete', elements: elements,
+                       globals: { ShowRGBWPopup: function () {} } });
+    function canvas() {
+        return fakeEl({ width: 200, height: 200,
+            getBoundingClientRect: function () { return { left: 0, top: 0, width: 200, height: 200 }; },
+            getContext: function () { return stub(); } });
+    }
+    vm.runInContext(fs.readFileSync(path.join(SRC, 'popups.js'), 'utf8'), vm.createContext(sb.win), { filename: 'popups.js' });
+    assert.ok(sb.win.ShowRGBWPopup && sb.win.ShowRGBWPopup._ngHooked, 'ShowRGBWPopup hooked');
+    var types = ['mousemove', 'mouseup', 'touchmove', 'touchend'];
+    function drag() { return types.reduce(function (n, t) { return n + sb.docL.count(t); }, 0); }
+    var prev = [];
+    for (var i = 0; i < 40; i++) {
+        prev.forEach(function (c) { c.isConnected = false; });      /* the rebuild replaced the old canvases */
+        var wheel = canvas(), warm = canvas();
+        elements['ng-rgbw-canvas'] = wheel;
+        elements['ng-rgbw-warmth-canvas'] = warm;
+        prev = [wheel, warm];
+        sb.win.ShowRGBWPopup({}, 5, 0, 100, 50, '{"m":3,"r":255,"g":0,"b":0}', i % 2 ? 'RGBW' : 'RGBWW', 'x');
+        /* pointer activity after each open lets stale handlers unbind themselves */
+        types.forEach(function (t) { sb.docL.fire(t, { clientX: 1, clientY: 1 }); });
+    }
+    assert.ok(drag() > 0, 'the build did bind its drag handlers (test drives the real code path)');
+    assert.ok(drag() <= 2 * types.length * 2, 'document drag listeners after 40 opens: ' + drag());
+});
+
+/* ── icons.js: the icon observer must not turn every update into a burst ─ */
+function iconsSandbox() {
+    var captured = null;
+    var sb = sandbox({ modules: [], readyState: 'complete', globals: {} });
+    sb.doc.documentElement.classList.add = function () {};
+    sb.doc.documentElement.classList.remove = function () {};
+    sb.win.MutationObserver = function (cb) { captured = cb; this.observe = function () {}; this.disconnect = function () {}; };
+    vm.runInContext(fs.readFileSync(path.join(SRC, 'icons.js'), 'utf8'), vm.createContext(sb.win), { filename: 'icons.js' });
+    return { sb: sb, fire: function (muts) { captured(muts); } };
+}
+function node(type, ownUi) {
+    return { nodeType: type, parentNode: null, closest: function () { return ownUi ? {} : null; },
+             classList: { contains: function () { return false; } } };
+}
+test('icons: text nodes and own-UI redraws start no burst; real elements still do', function () {
+    var t = iconsSandbox();
+    t.sb.flush();                                   /* settle the init timers */
+    var base = t.sb.timers();
+    var el = node(1, false), wrap = node(1, true);
+    t.fire([{ type: 'childList', target: el, addedNodes: [node(3, false)], removedNodes: [] }]);
+    t.fire([{ type: 'childList', target: wrap, addedNodes: [node(1, false)], removedNodes: [] }]);  /* sparkline svg in its wrap */
+    t.fire([{ type: 'childList', target: el, addedNodes: [node(1, true)], removedNodes: [] }]);     /* footer added */
+    assert.strictEqual(t.sb.timers(), base, 'no burst timers: ' + (t.sb.timers() - base));
+    t.fire([{ type: 'childList', target: el, addedNodes: [node(1, false)], removedNodes: [] }]);
+    assert.ok(t.sb.timers() > base, 'a real added element still schedules a burst');
+});
+
+test('icons: burst and safety timers do nothing in a hidden tab', function () {
+    var t = iconsSandbox();
+    var work = 0;
+    t.sb.win._dzExtraProcessors = [function () { work++; }];
+    t.sb.doc.hidden = true;
+    t.fire([{ type: 'childList', target: node(1, false), addedNodes: [node(1, false)], removedNodes: [] }]);
+    t.sb.flush();
+    assert.strictEqual(work, 0, 'extra processors ran while hidden');
+    t.sb.doc.hidden = false;
+    t.fire([{ type: 'childList', target: node(1, false), addedNodes: [node(1, false)], removedNodes: [] }]);
+    t.sb.flush();
+    assert.ok(work > 0, 'and run when visible');
+});
+
+/* ── core.js ngFetch ─────────────────────────────────────────────── */
+test('core: ngFetch aborts a hung request and frees the caller', function () {
+    var aborted = false;
+    var sb = sandbox({ modules: [], globals: {
+        AbortController: function () { this.signal = {}; this.abort = function () { aborted = true; }; },
+        fetch: function () { return new Promise(function () {}); } } });
+    vm.runInContext(fs.readFileSync(path.join(SRC, 'core.js'), 'utf8'), vm.createContext(sb.win), { filename: 'core.js' });
+    var rejected = null;
+    sb.win.ngFetch('x').catch(function (e) { rejected = e; });
+    sb.flush();                                    /* fire the timeout */
+    return Promise.resolve().then(function () {}).then(function () {
+        assert.ok(aborted, 'AbortController.abort called');
+        assert.ok(rejected && /timeout/.test(rejected.message), 'rejected with a timeout');
+    });
+});
+
+/* ── one state-flash implementation (core.js ngFlashCard) ─────────── */
+test('core: ngFlashCard keeps one listener, ignores child animations, skips hidden tabs', function () {
+    var sb = sandbox({ modules: ['core'] });
+    var cls = {};
+    var card = fakeEl();
+    card.classList = { add: function (c) { cls[c] = 1; }, remove: function () { for (var i = 0; i < arguments.length; i++) delete cls[arguments[i]]; }, contains: function (c) { return !!cls[c]; } };
+    for (var i = 0; i < 100; i++) sb.win.ngFlashCard(card, i % 2 ? 'dz-flash-on' : 'dz-flash-off');
+    assert.strictEqual(card._l.count('animationend'), 1, 'listeners: ' + card._l.count('animationend'));
+    card._l.fire('animationend', { target: {} });                   /* a child's animation bubbling up */
+    assert.ok(cls['dz-flash-on'] || cls['dz-flash-off'], 'child animation does not end the flash');
+    card._l.fire('animationend', { target: card });
+    assert.ok(!cls['dz-flash-on'] && !cls['dz-flash-off'], 'own animationend clears it');
+    assert.strictEqual(card._l.count('animationend'), 0);
+    sb.doc.hidden = true;
+    sb.win.ngFlashCard(card, 'dz-flash-on');
+    assert.strictEqual(card._l.count('animationend'), 0, 'hidden: nothing bound');
+});
+
+/* ── command-palette / attention: per-update work is coalesced ────── */
+test('notifications: the injectButton retry chain is capped', function () {
+    var sb = sandbox({ modules: [], readyState: 'complete' });
+    vm.runInContext(fs.readFileSync(path.join(SRC, 'notifications.js'), 'utf8'), vm.createContext(sb.win), { filename: 'notifications.js' });
+    for (var r = 0; r < 200 && sb.timersAt(150) > 0; r++) sb.flush();
+    assert.strictEqual(sb.timersAt(150), 0, '150 ms injectButton retry still running after 200 rounds');
 });
 
 if (!process.exitCode) console.log('leak tests passed (' + passed + ')');

@@ -224,6 +224,9 @@
     function isDeviceVisible(idx) {
         var s = String(idx || '');
         if (!s) return false;
+        /* Fast path: the card table is addressable by id; the scan below (with
+           an Angular .scope() per card) only runs for cards that lack it. */
+        if (document.getElementById('itemtable' + s)) return true;
         var cards = document.querySelectorAll('div.item.itemBlock, .itemBlock > div.item');
         for (var i = 0; i < cards.length; i++) {
             if (window.angular) {

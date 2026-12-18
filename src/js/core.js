@@ -40,6 +40,59 @@
         return root + 'json.htm' + (query ? '?' + query : '');
     };
     window._ngApiRootFromSrc = rootFromSrc; /* exposed for tests */
+
+    /* Bounded fetch for every theme request (#325).  A request that hangs
+       (laptop sleep, dropped Wi-Fi, a stalled Domoticz) otherwise keeps one of
+       the browser's few connections per host forever and starves Domoticz's
+       own loads.  Aborts after opts.timeout ms (default 15 s; 0 disables).
+       Without AbortController the returned promise still settles on time
+       (the request itself cannot be cancelled there).  */
+    window.NG_FETCH_TIMEOUT = 15000;
+    window.ngFetch = function (url, opts) {
+        opts = opts || {};
+        var ms = opts.timeout === undefined ? window.NG_FETCH_TIMEOUT : opts.timeout;
+        var init = {};
+        Object.keys(opts).forEach(function (k) { if (k !== 'timeout') init[k] = opts[k]; });
+        if (!(ms > 0)) return fetch(url, init);
+        var ctl = typeof AbortController === 'function' ? new AbortController() : null;
+        if (ctl && !init.signal) init.signal = ctl.signal;
+        return new Promise(function (resolve, reject) {
+            var done = false;
+            var t = setTimeout(function () {
+                if (done) return;
+                done = true;
+                if (ctl) { try { ctl.abort(); } catch (e) { /* already settled */ } }
+                reject(new Error('ngFetch timeout after ' + ms + ' ms'));
+            }, ms);
+            fetch(url, init).then(function (r) {
+                if (done) return;
+                done = true; clearTimeout(t); resolve(r);
+            }, function (e) {
+                if (done) return;
+                done = true; clearTimeout(t); reject(e);
+            });
+        });
+    };
+
+    /* The one state-flash implementation (card-features.js observer and the
+       sparklines.js device_update hook both call it).  One cleanup listener per
+       card, replaced by the next flash; it only reacts to the card's own
+       animation (child animations bubble up); nothing runs in a hidden tab,
+       where animationend would never fire.  */
+    window.ngFlashCard = function (card, cls) {
+        if (!card || document.hidden) return;
+        card.classList.remove('dz-flash-on', 'dz-flash-off');
+        void card.offsetWidth; /* reflow so the animation restarts */
+        card.classList.add(cls);
+        if (card._dzFlashRm) card.removeEventListener('animationend', card._dzFlashRm);
+        card._dzFlashRm = function rm(e) {
+            if (e && e.target !== card) return;
+            card.removeEventListener('animationend', rm);
+            card._dzFlashRm = null;
+            card.classList.remove('dz-flash-on', 'dz-flash-off');
+        };
+        card.addEventListener('animationend', card._dzFlashRm);
+    };
 }());
 
 /* -- Shared security helpers --------------------------------------
