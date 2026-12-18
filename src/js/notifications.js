@@ -10,6 +10,9 @@
 (function () {
     'use strict';
 
+    /* Bounded fetch (core.js ngFetch: aborts after ~15 s); plain fetch if core.js is absent. */
+    function ngFetch(u, o) { return window.ngFetch ? window.ngFetch(u, o) : fetch(u, o); }
+
     /* Domoticz root-aware API URL (core.js ngApiUrl); relative fallback if it is not loaded. */
     function apiUrl(q) { return window.ngApiUrl ? window.ngApiUrl(q) : 'json.htm?' + q; }
 
@@ -309,7 +312,7 @@
         // filter=all&used=true — Domoticz's API already scopes the result to
         // devices the logged-in user has permission to access.
         var url = apiUrl('type=command&param=getdevices&filter=all&used=true&order=Name');
-        fetch(url, { credentials: 'same-origin', cache: 'no-store' })
+        ngFetch(url, { credentials: 'same-origin', cache: 'no-store' })
             .then(function (r) { return r.json(); })
             .then(function (data) {
                 _allowedIdxs = {};
@@ -388,11 +391,12 @@
 
     /* ── Navbar button injection ───────────────────────────────── */
 
+    var _injectTries = 0;
     function injectButton() {
         if (document.getElementById('ng-notif-btn')) return;
-        /* Wait for core.js dark/light toggle to be present first */
+        /* Wait for core.js dark/light toggle to be present first (bounded: ~60 tries) */
         var themeNav = document.getElementById('dz-theme-style-nav');
-        if (!themeNav) { setTimeout(injectButton, 150); return; }
+        if (!themeNav) { if (++_injectTries < 60) setTimeout(injectButton, 150); return; }
 
         var btn = document.createElement('a');
         btn.id   = 'ng-notif-btn';
@@ -447,7 +451,7 @@
         fetchAllowedDevices();
         // Fetch tab config if command-palette.js hasn't done it yet
         if (!window._dzTabConfig) {
-            fetch(apiUrl('type=command&param=getconfig'), { credentials: 'same-origin', cache: 'no-store' })
+            ngFetch(apiUrl('type=command&param=getconfig'), { credentials: 'same-origin', cache: 'no-store' })
                 .then(function (r) { return r.json(); })
                 .then(function (data) {
                     if (!window._dzTabConfig) {

@@ -46,6 +46,9 @@
 (function () {
     'use strict';
 
+    /* Bounded fetch (core.js ngFetch: aborts after ~15 s); plain fetch if core.js is absent. */
+    function ngFetch(u, o) { return window.ngFetch ? window.ngFetch(u, o) : fetch(u, o); }
+
     /* Domoticz root-aware API URL (core.js ngApiUrl); relative fallback if it is not loaded. */
     function apiUrl(q) { return window.ngApiUrl ? window.ngApiUrl(q) : 'json.htm?' + q; }
 
@@ -185,7 +188,7 @@
 
     function fetchNativeLibraries(force) {
         if (_nativeFetch && !force) return _nativeFetch;
-        var job = fetch(apiUrl('type=command&param=getwebassets'),
+        var job = ngFetch(apiUrl('type=command&param=getwebassets'),
                         { credentials: 'same-origin' })
             .then(function (r) { if (!r.ok) throw 0; return r.json(); })
             .then(function (d) {
@@ -401,7 +404,7 @@
         (list || []).forEach(function (entry) {
             var src = entry && entry.src;
             if (!src || _imgData[src]) return;
-            fetch(src, { credentials: 'same-origin' })
+            ngFetch(src, { credentials: 'same-origin' })
                 .then(function (r) { return r.ok ? r.blob() : null; })
                 .then(function (blob) {
                     if (!blob) return;
@@ -417,7 +420,7 @@
 
     function fetchCustomImages(force) {
         if (_imgFetch && !force) return _imgFetch;
-        var job = fetch(apiUrl('type=command&param=getcustomiconset'),
+        var job = ngFetch(apiUrl('type=command&param=getcustomiconset'),
                         { credentials: 'same-origin' })
             .then(function (r) { if (!r.ok) throw 0; return r.json(); })
             .then(function (d) {

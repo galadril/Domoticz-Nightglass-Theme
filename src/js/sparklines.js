@@ -1,6 +1,9 @@
 (function () {
     'use strict';
 
+    /* Bounded fetch (core.js ngFetch: aborts after ~15 s); plain fetch if core.js is absent. */
+    function ngFetch(u, o) { return window.ngFetch ? window.ngFetch(u, o) : fetch(u, o); }
+
     var SENSORS    = ['temp', 'counter', 'Percentage', 'uv', 'rain', 'wind'];
     var VALUE_KEYS = ['v', 'v_max', 'te', 'hu', 'ba', 'sp', 'u', 'lux', 'mm', 'baro'];
     var cache      = {}; // idx → values[]
@@ -103,7 +106,7 @@
             _queue.push(function () {
                 var url = apiUrl('type=command&param=graph&sensor=' + sensor +
                                  '&idx=' + idx + '&range=' + range);
-                fetch(url, { credentials: 'same-origin', cache: 'no-store' })
+                ngFetch(url, { credentials: 'same-origin', cache: 'no-store' })
                     .then(function (r) { return r.json(); })
                     .then(function (d) { _active--; pump(); resolve(d); },
                           function (e) { _active--; pump(); reject(e); });
@@ -490,6 +493,9 @@
         if (!device) return;
         var st = window.dzNightglassSettings;
         if (st && st.get('stateFlash') === false) return;
+        /* A hidden tab runs no CSS animations, so animationend never fires
+           there: flashing would only pile up listeners and timers (#325). */
+        if (document.hidden) return;
         var idx = String(device.idx || device.ID || '');
         if (!idx) return;
         var now = Date.now();
@@ -515,13 +521,9 @@
             }
             if (!flashEl) return;
 
-            flashEl.classList.remove('dz-flash-on', 'dz-flash-off');
-            void flashEl.offsetWidth; // reflow so animation restarts if already playing
-            flashEl.classList.add(cls);
-            flashEl.addEventListener('animationend', function rm() {
-                flashEl.removeEventListener('animationend', rm);
-                flashEl.classList.remove('dz-flash-on', 'dz-flash-off');
-            });
+            /* One cleanup listener per card, hidden-tab and own-animation
+               checks: all in core.js ngFlashCard (#325). */
+            if (window.ngFlashCard) window.ngFlashCard(flashEl, cls);
         }, 0);
     }
 

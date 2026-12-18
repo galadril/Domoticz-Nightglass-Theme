@@ -1,6 +1,9 @@
 (function () {
     'use strict';
 
+    /* Bounded fetch (core.js ngFetch: aborts after ~15 s); plain fetch if core.js is absent. */
+    function ngFetch(u, o) { return window.ngFetch ? window.ngFetch(u, o) : fetch(u, o); }
+
     /* ── Overlay / modal management ────────────────────────────────── */
 
     var _activePopupId = null;
@@ -13,6 +16,30 @@
     var _closeHooks = {};
 
     function onPopupClose(id, fn) { _closeHooks[id] = fn; }
+
+    /* Drag handlers have to listen on the document (the pointer leaves the
+       canvas while dragging), and the popups rebuild their canvas on every
+       open.  Bound plainly, each open left four or six listeners on the
+       document, each holding a detached canvas, for the life of the page
+       (#325).  docDrag() binds them and unbinds all of them the first time
+       one fires after `owner` has left the document.
+       list: [[type, fn, options?], ...] */
+    function docDrag(owner, list) {
+        var bound = list.map(function (d) {
+            var fn = d[1];
+            var wrapped = function (e) {
+                if (owner.isConnected === false) { unbind(); return; }
+                return fn(e);
+            };
+            return { type: d[0], fn: wrapped, opts: d[2] };
+        });
+        function unbind() {
+            bound.forEach(function (b) { document.removeEventListener(b.type, b.fn, b.opts); });
+        }
+        bound.forEach(function (b) { document.addEventListener(b.type, b.fn, b.opts); });
+        return unbind;
+    }
+    window._dzDocDrag = docDrag;   // exposed for tests/leaks.test.js
 
     function getOrCreateOverlay() {
         var ov = document.getElementById('ng-popup-overlay');
@@ -286,7 +313,7 @@
     function fetchDeviceUnit(idx) {
         if (!idx) return;
         // Correct Domoticz API: type=command&param=getdevices&rid=<idx>
-        fetch(window.ngApiUrl('type=command&param=getdevices&rid=' + encodeURIComponent(idx)),
+        ngFetch(window.ngApiUrl('type=command&param=getdevices&rid=' + encodeURIComponent(idx)),
               { credentials: 'same-origin' })
             .then(function (r) { return r.json(); })
             .then(function (data) {
@@ -354,11 +381,13 @@
         }
 
         svg.addEventListener('mousedown',  function (e) { dragging = true;  applyAngle(e); });
-        document.addEventListener('mousemove',  function (e) { if (dragging) applyAngle(e); });
-        document.addEventListener('mouseup',    function ()  { dragging = false; });
         svg.addEventListener('touchstart', function (e) { dragging = true;  applyAngle(e); e.preventDefault(); }, { passive: false });
-        document.addEventListener('touchmove',  function (e) { if (dragging) { applyAngle(e); e.preventDefault(); } }, { passive: false });
-        document.addEventListener('touchend',   function ()  { dragging = false; });
+        docDrag(svg, [
+            ['mousemove', function (e) { if (dragging) applyAngle(e); }],
+            ['mouseup',   function ()  { dragging = false; }],
+            ['touchmove', function (e) { if (dragging) { applyAngle(e); e.preventDefault(); } }, { passive: false }],
+            ['touchend',  function ()  { dragging = false; }]
+        ]);
     }
 
     /* ── Popup redesigns ───────────────────────────────────────────── */
@@ -1136,11 +1165,13 @@
             }
             function release() { if (dragging) { dragging = false; commitNow(); } }
             canvas.addEventListener('mousedown', function(e) { dragging=true; pick(e); });
-            document.addEventListener('mousemove', function(e) { if (dragging) pick(e); });
-            document.addEventListener('mouseup', release);
             canvas.addEventListener('touchstart', function(e) { dragging=true; pick(e); e.preventDefault(); }, { passive:false });
-            document.addEventListener('touchmove', function(e) { if (dragging) { pick(e); e.preventDefault(); } }, { passive:false });
-            document.addEventListener('touchend', release);
+            docDrag(canvas, [
+                ['mousemove', function(e) { if (dragging) pick(e); }],
+                ['mouseup', release],
+                ['touchmove', function(e) { if (dragging) { pick(e); e.preventDefault(); } }, { passive:false }],
+                ['touchend', release]
+            ]);
         }
 
         /* ── Wheel interaction ───────────────────────────────────────── */
@@ -1163,11 +1194,13 @@
             }
             function release() { if (dragging) { dragging = false; commitNow(); } }
             canvas.addEventListener('mousedown', function(e) { dragging=true; pick(e); });
-            document.addEventListener('mousemove', function(e) { if (dragging) pick(e); });
-            document.addEventListener('mouseup', release);
             canvas.addEventListener('touchstart', function(e) { dragging=true; pick(e); e.preventDefault(); }, { passive:false });
-            document.addEventListener('touchmove', function(e) { if (dragging) { pick(e); e.preventDefault(); } }, { passive:false });
-            document.addEventListener('touchend', release);
+            docDrag(canvas, [
+                ['mousemove', function(e) { if (dragging) pick(e); }],
+                ['mouseup', release],
+                ['touchmove', function(e) { if (dragging) { pick(e); e.preventDefault(); } }, { passive:false }],
+                ['touchend', release]
+            ]);
         }
 
         /* ── Global functions (bound via onclick) ────────────────────── */
@@ -1212,7 +1245,7 @@
         }
 
         function send(url) {
-            fetch(url + auth()).catch(function () {});
+            ngFetch(url + auth()).catch(function () {});
         }
 
         function sendRGBW() {

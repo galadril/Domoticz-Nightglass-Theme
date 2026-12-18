@@ -30,6 +30,9 @@
 (function () {
     'use strict';
 
+    /* Bounded fetch (core.js ngFetch: aborts after ~15 s); plain fetch if core.js is absent. */
+    function ngFetch(u, o) { return window.ngFetch ? window.ngFetch(u, o) : fetch(u, o); }
+
     /* Domoticz root-aware API URL (core.js ngApiUrl); relative fallback if it is not loaded. */
     function apiUrl(q) { return window.ngApiUrl ? window.ngApiUrl(q) : 'json.htm?' + q; }
 
@@ -173,9 +176,9 @@
     }
 
     function fetchDevices(force) {
-        if (!force && _devPromise) return _devPromise;
+        if (_devPromise) return _devPromise;        // never stack requests, forced or not
         if (!force && _devTs && (Date.now() - _devTs) < CACHE_MS) return Promise.resolve();
-        _devPromise = fetch(apiUrl('type=command&param=getdevices&filter=all&used=true&order=Name'),
+        _devPromise = ngFetch(apiUrl('type=command&param=getdevices&filter=all&used=true&order=Name'),
                             { credentials: 'same-origin', cache: 'no-store' })
             .then(function (r) {
                 if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -195,8 +198,10 @@
         return _devPromise;
     }
 
+    var _timerPromise = null;
     function fetchTimers() {
-        return fetch(apiUrl('type=command&param=getschedules'),
+        if (_timerPromise) return _timerPromise;
+        _timerPromise = ngFetch(apiUrl('type=command&param=getschedules'),
                      { credentials: 'same-origin', cache: 'no-store' })
             .then(function (r) {
                 if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -207,7 +212,9 @@
                 _timers = Array.isArray(data.result) ? data.result : [];
                 _timersOk = true;
             })
-            .catch(function () { _timers = []; _timersOk = false; });
+            .catch(function () { _timers = []; _timersOk = false; })
+            .then(function () { _timerPromise = null; });
+        return _timerPromise;
     }
 
     function refresh() {
@@ -330,6 +337,13 @@
 
     /* ── Live patching ─────────────────────────────────────────── */
 
+    /* One low-battery scan per burst of updates (it walks every device). */
+    var _lowTimer = null;
+    function scheduleLowBatteryCheck() {
+        if (_lowTimer) return;
+        _lowTimer = setTimeout(function () { _lowTimer = null; if (_on) checkNewLowBattery(); }, 250);
+    }
+
     function onDeviceUpdate(d) {
         if (!d) return;
         var idx = String(d.idx != null ? d.idx : (d.ID != null ? d.ID : ''));
@@ -339,7 +353,7 @@
             if (d.LastUpdate   !== undefined) cur.LastUpdate   = d.LastUpdate;
             if (d.Name         !== undefined) cur.Name         = d.Name;
             cur._ngSeen = Date.now();           // any update proves the device is alive
-            checkNewLowBattery();
+            scheduleLowBatteryCheck();
         }
         scheduleRender(RENDER_DEBOUNCE);
     }

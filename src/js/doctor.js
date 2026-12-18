@@ -37,6 +37,9 @@
 (function () {
     'use strict';
 
+    /* Bounded fetch (core.js ngFetch: aborts after ~15 s); plain fetch if core.js is absent. */
+    function ngFetch(u, o) { return window.ngFetch ? window.ngFetch(u, o) : fetch(u, o); }
+
     /* Domoticz root-aware API URL (core.js ngApiUrl); relative fallback if it is not loaded. */
     function apiUrl(q) { return window.ngApiUrl ? window.ngApiUrl(q) : 'json.htm?' + q; }
 
@@ -755,7 +758,7 @@
 
     /* GET only.  Never pass a method or body here. */
     function getJson(params) {
-        return fetch(apiUrl(params), { credentials: 'same-origin', cache: 'no-store' })
+        return ngFetch(apiUrl(params), { credentials: 'same-origin', cache: 'no-store' })
             .then(function (r) {
                 if (r.status === 401 || r.status === 403) { _limited = true; throw new Error('auth'); }
                 if (!r.ok) throw new Error('HTTP ' + r.status);

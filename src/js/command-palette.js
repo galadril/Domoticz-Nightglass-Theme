@@ -1,6 +1,9 @@
 (function () {
     'use strict';
 
+    /* Bounded fetch (core.js ngFetch: aborts after ~15 s); plain fetch if core.js is absent. */
+    function ngFetch(u, o) { return window.ngFetch ? window.ngFetch(u, o) : fetch(u, o); }
+
     /* Domoticz root-aware API URL (core.js ngApiUrl); relative fallback if it is not loaded. */
     function apiUrl(q) { return window.ngApiUrl ? window.ngApiUrl(q) : 'json.htm?' + q; }
 
@@ -30,7 +33,7 @@
 
     function fetchConfig() {
         var url = apiUrl('type=command&param=getconfig');
-        fetch(url, { credentials: 'same-origin', cache: 'no-store' })
+        ngFetch(url, { credentials: 'same-origin', cache: 'no-store' })
             .then(function (r) { return r.json(); })
             .then(function (data) {
                 // Expose globally so other modules (notifications.js) can read it
@@ -53,13 +56,24 @@
         // filter=all&used=true — Domoticz's API already scopes the result to
         // devices the logged-in user has permission to access.
         var url = apiUrl('type=command&param=getdevices&filter=all&used=true&order=Name');
-        fetch(url, { credentials: 'same-origin', cache: 'no-store' })
+        ngFetch(url, { credentials: 'same-origin', cache: 'no-store' })
             .then(function (r) { return r.json(); })
             .then(function (data) {
                 if (data && data.result) { _allDevices = data.result; }
                 _fetched = true;
             })
             .catch(function () { _fetched = true; });
+    }
+
+    var _recentDirty = false;
+    function recentKeys() {
+        if (_recentDirty) {
+            _recentDirty = false;
+            _recentKeys = Object.keys(_recentMap)
+                .sort(function (a, b) { return _recentMap[b].ts - _recentMap[a].ts; })
+                .slice(0, 24);
+        }
+        return _recentKeys;
     }
 
     function patchDevice(d) {
@@ -77,9 +91,8 @@
         // Only track recent events for devices the user has access to.
         if (!found) return;
         _recentMap[idx] = { device: d, ts: Date.now() };
-        _recentKeys = Object.keys(_recentMap)
-            .sort(function (a, b) { return _recentMap[b].ts - _recentMap[a].ts; })
-            .slice(0, 24);
+        _recentDirty = true;                 // sorted lazily by recentKeys()
+        if (document.hidden) return;         // nothing to redraw in a hidden tab
         if (_overlay && _input && !_input.value.trim()) {
             // Don't re-render while the user is interacting with an expanded control
             // (e.g. a dimmer slider) — it would collapse it mid-interaction.
@@ -620,7 +633,7 @@
         } else {
             cmd = 'Toggle';
         }
-        fetch(apiUrl('type=command&param=' + param +
+        ngFetch(apiUrl('type=command&param=' + param +
               '&idx=' + d.idx + '&switchcmd=' + cmd),
               { credentials: 'same-origin' })
             .then(function (r) { return r.json(); })
@@ -637,7 +650,7 @@
 
     function apiCommand(d, cmd, cb) {
         var param = (d.Type === 'Scene' || d.Type === 'Group') ? 'switchscene' : 'switchlight';
-        fetch(apiUrl('type=command&param=' + param +
+        ngFetch(apiUrl('type=command&param=' + param +
               '&idx=' + d.idx + '&switchcmd=' + encodeURIComponent(cmd)),
               { credentials: 'same-origin' })
             .then(function (r) { return r.json(); })
@@ -646,7 +659,7 @@
     }
 
     function apiSetLevel(d, level, cb) {
-        fetch(apiUrl('type=command&param=switchlight&idx=' + d.idx +
+        ngFetch(apiUrl('type=command&param=switchlight&idx=' + d.idx +
               '&switchcmd=Set+Level&level=' + level),
               { credentials: 'same-origin' })
             .then(function () { if (cb) cb(); })
@@ -654,7 +667,7 @@
     }
 
     function apiSetSelector(d, level, cb) {
-        fetch(apiUrl('type=command&param=switchlight&idx=' + d.idx +
+        ngFetch(apiUrl('type=command&param=switchlight&idx=' + d.idx +
               '&switchcmd=Set+Level&level=' + level),
               { credentials: 'same-origin' })
             .then(function () { if (cb) cb(); })
@@ -760,7 +773,7 @@
                 items = favs.slice(0, 12);
             } else {
                 // No favorites set — fall back to recently changed
-                var recentDevices = _recentKeys
+                var recentDevices = recentKeys()
                     .map(function (k) { return _recentMap[k] && _recentMap[k].device; })
                     .filter(Boolean)
                     .slice(0, 8);
@@ -1068,12 +1081,22 @@
         var buttonAdded = false;
 
         // Add the command palette trigger button to the search bar
+        /* One pending retry at most, and a bounded one: pages without a
+           search bar used to start a new 50 ms loop per route change that
+           never ended (#325). */
+        var _retryTimer = null, _retries = 0;
         function addCommandPaletteTrigger() {
             var searchBar = document.getElementById('tbFiltSearch');
             if (!searchBar) {
-                setTimeout(addCommandPaletteTrigger, 50);
+                if (_retryTimer || _retries >= 100) return;
+                _retries++;
+                _retryTimer = setTimeout(function () {
+                    _retryTimer = null;
+                    addCommandPaletteTrigger();
+                }, 50);
                 return;
             }
+            _retries = 0;
 
             // Check if button already exists
             var existing = searchBar.querySelector('.dz-cmd-palette-trigger');
@@ -1176,6 +1199,7 @@
             window.ngWhenAngular(function ($rootScope) {
                 $rootScope.$on('$routeChangeSuccess', function() {
                     // Re-add button after route change
+                    _retries = 0;
                     setTimeout(addCommandPaletteTrigger, 50);
                 });
             }, { name: 'command-palette-routes', immediate: true, delay: 300 });

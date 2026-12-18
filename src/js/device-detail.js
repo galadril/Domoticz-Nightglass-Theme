@@ -30,6 +30,9 @@
 (function () {
     'use strict';
 
+    /* Bounded fetch (core.js ngFetch: aborts after ~15 s); plain fetch if core.js is absent. */
+    function ngFetch(u, o) { return window.ngFetch ? window.ngFetch(u, o) : fetch(u, o); }
+
     /* Domoticz root-aware API URL (core.js ngApiUrl); relative fallback if it is not loaded. */
     function apiUrl(q) { return window.ngApiUrl ? window.ngApiUrl(q) : 'json.htm?' + q; }
 
@@ -101,7 +104,7 @@
     function probeNativeStorage(cb) {
         if (_nativeStore) { cb(true); return; }
         if (!_probe) {
-            _probe = fetch('app/icons/dzIconService.js',
+            _probe = ngFetch('app/icons/dzIconService.js',
                            { method: 'HEAD', credentials: 'same-origin' })
                 .then(function (r) { return !!(r && r.ok); })
                 .catch(function () { return false; });
@@ -163,7 +166,7 @@
 
     function fetchCustomSet(cb) {
         if (_customSet) { cb(_customSet); return; }
-        fetch(apiUrl('type=command&param=getcustomiconset'), { credentials: 'same-origin' })
+        ngFetch(apiUrl('type=command&param=getcustomiconset'), { credentials: 'same-origin' })
             .then(function (r) { return r.json(); })
             .then(function (d) { _customSet = (d && d.result) || []; cb(_customSet); })
             .catch(function () { _customSet = []; cb(_customSet); });
@@ -171,7 +174,7 @@
 
     function fetchDevice(idx, cb) {
         if (_devByIdx[idx]) { cb(_devByIdx[idx]); return; }
-        fetch(apiUrl('type=command&param=getdevices&rid=' + encodeURIComponent(idx)),
+        ngFetch(apiUrl('type=command&param=getdevices&rid=' + encodeURIComponent(idx)),
               { credentials: 'same-origin' })
             .then(function (r) { return r.json(); })
             .then(function (d) {
@@ -794,7 +797,7 @@
                   '&name=' + encodeURIComponent(device.Name) +
                   '&protected=' + (device.Protected ? 'true' : 'false'));
         var denied = false;
-        fetch(url, { credentials: 'same-origin' })
+        ngFetch(url, { credentials: 'same-origin' })
             .then(function (r) {
                 /* A non-admin session is answered with 401/403 and no JSON. */
                 if (r.status === 401 || r.status === 403) { denied = true; throw new Error('auth'); }

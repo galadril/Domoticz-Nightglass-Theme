@@ -121,6 +121,9 @@
     function initSnapLines() {
         if (!window.$) { return; }
         /* Use namespaced jQuery events to avoid conflicting with other listeners */
+        /* init() runs on every Dashboard visit: drop the previous pair first
+           or the handlers stack up for the life of the page (#325). */
+        $(document).off('.ddEnhance');
         $(document)
             .on('dragstart.ddEnhance', '.dd-grid .grid-stack-item', function () {
                 var p = document.querySelector('.dd-page');

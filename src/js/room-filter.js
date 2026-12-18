@@ -333,7 +333,7 @@
 
     /* Fetch all used devices and plan list once on module init. */
     function initDeviceData() {
-        $.getJSON(apiUrl('type=command&param=getdevices&filter=all&used=true&order=Name'))
+        $.ajax({ url: apiUrl('type=command&param=getdevices&filter=all&used=true&order=Name'), dataType: 'json', timeout: 15000 })
             .done(function (data) {
                 buildPlanMapFromDevices(data.result || []);
             })
@@ -346,7 +346,7 @@
             });
 
         if (_planOptions.length < 2) {
-            $.getJSON(apiUrl('type=command&param=getplans&order=name&used=true'))
+            $.ajax({ url: apiUrl('type=command&param=getplans&order=name&used=true'), dataType: 'json', timeout: 15000 })
                 .done(function (data) {
                     if (!data.result || !data.result.length) return;
                     var opts = [{ label: 'All', index: 0, planIdx: '0' }];
@@ -1797,8 +1797,12 @@
                 });
             });
 
+            /* A burst of device updates needs one pass, not one per update. */
+            var _updTimer = null;
             $rs.$on('device_update', function () {
-                setTimeout(function () {
+                if (_updTimer) return;
+                _updTimer = setTimeout(function () {
+                    _updTimer = null;
                     if (isAnyFilterActive()) applyFilter(); else syncPills();
                 }, 80);
             });

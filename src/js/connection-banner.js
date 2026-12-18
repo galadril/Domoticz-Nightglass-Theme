@@ -15,6 +15,9 @@
 (function () {
     'use strict';
 
+    /* Bounded fetch (core.js ngFetch: aborts after ~15 s); plain fetch if core.js is absent. */
+    function ngFetch(u, o) { return window.ngFetch ? window.ngFetch(u, o) : fetch(u, o); }
+
     var SHOW_DELAY_MS = 3000;   /* brief reconnects never flash the toast */
     var DONE_MS       = 2500;   /* how long "Reconnected" stays */
 
@@ -176,7 +179,7 @@
             btn.disabled = false;
         };
         try {
-            fetch(url, { cache: 'no-store', credentials: 'same-origin' })
+            ngFetch(url, { cache: 'no-store', credentials: 'same-origin' })
                 .then(function (r) { done(!!(r && r.ok)); }, function () { done(false); });
         } catch (err) { done(false); }
     }
