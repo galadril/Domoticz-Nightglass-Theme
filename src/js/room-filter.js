@@ -1797,8 +1797,12 @@
                 });
             });
 
+            /* A burst of device updates needs one pass, not one per update. */
+            var _updTimer = null;
             $rs.$on('device_update', function () {
-                setTimeout(function () {
+                if (_updTimer) return;
+                _updTimer = setTimeout(function () {
+                    _updTimer = null;
                     if (isAnyFilterActive()) applyFilter(); else syncPills();
                 }, 80);
             });

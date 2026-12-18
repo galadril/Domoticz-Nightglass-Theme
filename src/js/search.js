@@ -2600,7 +2600,8 @@
         var settingsContent = document.getElementById('settingscontent');
         if (!settingsContent) return;
         var subTabs = settingsContent.querySelector('.sub-tabs');
-        if (!subTabs) return;
+        if (!subTabs || subTabs._ngTabsHooked) return;
+        subTabs._ngTabsHooked = true;   // called on every route event: bind once per element (#325)
 
         subTabs.addEventListener('click', function (e) {
             var li = e.target.closest('li');
@@ -4797,13 +4798,18 @@
             });
         });
 
-        // Close popover when clicking outside
-        document.addEventListener('click', function (e) {
+        // Close popover when clicking outside.  The panel is rebuilt on every
+        // visit to the settings page, so the previous document listener (and
+        // the detached panel it closes over) is dropped first (#325).
+        if (_popoverDocHandler) document.removeEventListener('click', _popoverDocHandler);
+        _popoverDocHandler = function (e) {
             if (!e.target.closest('.ng-color-wrap')) {
                 closeAllPopovers(container);
             }
-        });
+        };
+        document.addEventListener('click', _popoverDocHandler);
     }
+    var _popoverDocHandler = null;
 
     function closeAllPopovers(container) {
         container.querySelectorAll('.ng-cp-popover').forEach(function (p) {
@@ -4937,7 +4943,9 @@
             finishLoad: function (s) { _settings = s || _settings; _finishLoad(); },
             setApiAvailable: function (v) { _apiAvailable = v; },
             token: function () { return _lastupdate; },
-            save: function (quiet) { return _postThemeSettings(null, 0, quiet); }
+            save: function (quiet) { return _postThemeSettings(null, 0, quiet); },
+            initColorPickers: initColorPickers,
+            hookOtherTabs: hookOtherTabs
         }
     };
 

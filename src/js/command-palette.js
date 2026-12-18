@@ -1068,12 +1068,22 @@
         var buttonAdded = false;
 
         // Add the command palette trigger button to the search bar
+        /* One pending retry at most, and a bounded one: pages without a
+           search bar used to start a new 50 ms loop per route change that
+           never ended (#325). */
+        var _retryTimer = null, _retries = 0;
         function addCommandPaletteTrigger() {
             var searchBar = document.getElementById('tbFiltSearch');
             if (!searchBar) {
-                setTimeout(addCommandPaletteTrigger, 50);
+                if (_retryTimer || _retries >= 100) return;
+                _retries++;
+                _retryTimer = setTimeout(function () {
+                    _retryTimer = null;
+                    addCommandPaletteTrigger();
+                }, 50);
                 return;
             }
+            _retries = 0;
 
             // Check if button already exists
             var existing = searchBar.querySelector('.dz-cmd-palette-trigger');
@@ -1176,6 +1186,7 @@
             window.ngWhenAngular(function ($rootScope) {
                 $rootScope.$on('$routeChangeSuccess', function() {
                     // Re-add button after route change
+                    _retries = 0;
                     setTimeout(addCommandPaletteTrigger, 50);
                 });
             }, { name: 'command-palette-routes', immediate: true, delay: 300 });

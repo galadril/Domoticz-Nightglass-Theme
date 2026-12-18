@@ -490,6 +490,9 @@
         if (!device) return;
         var st = window.dzNightglassSettings;
         if (st && st.get('stateFlash') === false) return;
+        /* A hidden tab runs no CSS animations, so animationend never fires
+           there: flashing would only pile up listeners and timers (#325). */
+        if (document.hidden) return;
         var idx = String(device.idx || device.ID || '');
         if (!idx) return;
         var now = Date.now();
@@ -518,10 +521,16 @@
             flashEl.classList.remove('dz-flash-on', 'dz-flash-off');
             void flashEl.offsetWidth; // reflow so animation restarts if already playing
             flashEl.classList.add(cls);
-            flashEl.addEventListener('animationend', function rm() {
+            /* One cleanup listener per card: if the animation never ends
+               (reduced motion, card hidden) the next flash replaces it
+               instead of stacking another (#325). */
+            if (flashEl._dzFlashRm) flashEl.removeEventListener('animationend', flashEl._dzFlashRm);
+            flashEl._dzFlashRm = function rm() {
                 flashEl.removeEventListener('animationend', rm);
+                flashEl._dzFlashRm = null;
                 flashEl.classList.remove('dz-flash-on', 'dz-flash-off');
-            });
+            };
+            flashEl.addEventListener('animationend', flashEl._dzFlashRm);
         }, 0);
     }
 
